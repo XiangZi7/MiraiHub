@@ -145,19 +145,16 @@ export function useSshTerminal() {
 
       // 输出通道随 openShell 一起交给后端，shell 启动瞬间的登录 banner 也能收到。
       // 断开或换会话后 sessionId 变了，迟到的输出直接丢弃。
-      await ssh.openShell(
-        id,
-        {
-          term: options.terminalType || 'xterm-256color',
-          cols: terminal.cols,
-          rows: terminal.rows,
-        },
-        data => {
-          if (state.sessionId !== id) return
-          recordOutput(terminal, data)
-          writeOutput(data)
-        }
-      )
+      const pty = {
+        term: options.terminalType || 'xterm-256color',
+        cols: terminal.cols,
+        rows: terminal.rows,
+      }
+      await ssh.openShell(id, pty, data => {
+        if (state.sessionId !== id) return
+        recordOutput(terminal, data)
+        writeOutput(data)
+      })
 
       if (!isActive(currentOperation)) {
         await discardSession(id)
@@ -165,8 +162,8 @@ export function useSshTerminal() {
       }
 
       state.status = 'connected'
-      syncedSize = `${id}:${terminal.cols}x${terminal.rows}`
-      // 连接期间容器可能已变化，补一次适配
+      // 只记录实际发给远端的初始网格，连接期间变化的尺寸需要重新同步。
+      syncedSize = `${id}:${pty.cols}x${pty.rows}`
       resize()
 
       const startupCommand = options.startupCommand?.trim()

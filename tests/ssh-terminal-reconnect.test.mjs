@@ -21,9 +21,12 @@ const nativeModule = dataModule(`
     native.status.set(id, callback)
     return () => native.status.delete(id)
   }
-  export async function openShell(id, options, callback) { native.output.set(id, callback) }
+  export async function openShell(id, options, callback) {
+    native.output.set(id, callback)
+    await native.handlers.openShell?.(options)
+  }
   export async function writeToShell(id, data) { native.written.push({id,data}) }
-  export async function resizeShell() {}
+  export async function resizeShell(id, cols, rows) { native.handlers.resize?.(id, cols, rows) }
   export const errorMessage = error => error.message
 `)
 const xtermModule = dataModule(`
@@ -31,7 +34,7 @@ const xtermModule = dataModule(`
   export function useXterm() {
     const term = shallowRef()
     return {
-      term, fit() { return false }, stopSettingsWatch() {},
+      term, fit() { return true }, stopSettingsWatch() {},
       writeOutput(data) { term.value.write(data) }, resetOutput() {},
       open() {
         term.value = {
@@ -187,6 +190,26 @@ test('重叠的连接请求只保留最新会话，旧请求迟到时只回收�
   assert.equal(api.status.value, 'connected')
   assert.equal(api.term.value.screen, 'latest prompt')
   assert.deepEqual(native.closed, ['ssh-1'])
+})
+
+test('打开远端 PTY 期间网格变化时，连接后重新同步列数和行数', async t => {
+  const api = fixture(t)
+  const frame = t.mock.method(globalThis, 'requestAnimationFrame', () => 1)
+  const resize = t.mock.fn()
+  native.handlers.resize = resize
+  native.handlers.openShell = options => {
+    assert.equal(options.cols, 80)
+    assert.equal(options.rows, 24)
+    Object.assign(api.term.value, { cols: 120, rows: 32 })
+  }
+
+  await api.connect(config)
+  frame.mock.calls.at(-1).arguments[0]()
+  assert.deepEqual(resize.mock.calls[0]?.arguments, [
+    api.sessionId.value,
+    120,
+    32,
+  ])
 })
 
 test('补全纠正路径大小写时，合并的退格与替换文本保持输入镜像和提交命令一致', async t => {

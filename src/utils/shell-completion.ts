@@ -6,6 +6,8 @@ export interface ShellCompletionToken {
   value: string
   commandPosition: boolean
   home: boolean
+  quote: '' | "'" | '"'
+  canAppend: boolean
 }
 
 /** 扫描末尾 shell token，保留完整替换范围；只解析引用和转义，不求值变量、命令替换或通配符。 */
@@ -14,7 +16,8 @@ export function shellCompletionToken(
 ): ShellCompletionToken | undefined {
   let start = -1
   let value = ''
-  let quote: '' | "'" | '"' = ''
+  let quote: ShellCompletionToken['quote'] = ''
+  let canAppend = true
   let commandPosition = true
   let tokenCommand = true
 
@@ -36,7 +39,10 @@ export function shellCompletionToken(
         tokenCommand = commandPosition
       }
       const next = line[index + 1]
-      if (next === undefined) continue
+      if (next === undefined) {
+        canAppend = false
+        continue
+      }
       if (next < ' ' && next !== '\n') return
       if (quote === '"' && !['$', '`', '"', '\\', '\n'].includes(next)) {
         value += '\\'
@@ -46,6 +52,8 @@ export function shellCompletionToken(
       if (next !== '\n') value += next
       continue
     }
+    // 已输入的历史展开需要整词转义，不能保留原样拼接。
+    if (character === '!') canAppend = false
     if (quote === '"') {
       if (character === '"') quote = ''
       else if (character === '$' || character === '`') return
@@ -56,12 +64,14 @@ export function shellCompletionToken(
       if (start >= 0) commandPosition = false
       start = -1
       value = ''
+      canAppend = true
       if (character === '\n') commandPosition = true
       continue
     }
     if (';|&()<>'.includes(character)) {
       start = -1
       value = ''
+      canAppend = true
       commandPosition = character !== '<' && character !== '>'
       continue
     }
@@ -87,7 +97,15 @@ export function shellCompletionToken(
   const raw = line.slice(start)
   const home = raw === '~' || raw.startsWith('~/')
   if (raw.startsWith('~') && !home) return
-  return { start, raw, value, commandPosition: tokenCommand, home }
+  return {
+    start,
+    raw,
+    value,
+    commandPosition: tokenCommand,
+    home,
+    quote,
+    canAppend,
+  }
 }
 
 /** 在相同参数和目录前缀内复用候选，输入收窄时即时筛选，不展示另一目录或上一条命令的结果。 */
@@ -107,7 +125,7 @@ export function filterShellSuggestions(
   })
 }
 
-/** 构造仅插入文本的 PTY 补全输入；引用或大小写变化时替换整个原始 token，绝不注入控制字符。 */
+/** 优先追加转义后的补全后缀，避免远端逐字节退格时破坏已输入的多字节路径。 */
 export function shellSuggestionInput(
   line: string,
   item: ShellSuggestion
@@ -128,7 +146,21 @@ export function shellSuggestionInput(
   )
     return
   const value = item.value + (item.kind === 'directory' ? '' : ' ')
-  return value.startsWith(token.raw)
-    ? value.slice(token.raw.length)
-    : '\x7f'.repeat([...token.raw].length) + value
+  if (value.startsWith(token.raw)) return value.slice(token.raw.length)
+
+  if (
+    token.canAppend &&
+    token.home === candidate.home &&
+    candidate.value.startsWith(token.value)
+  ) {
+    const suffix = candidate.value.slice(token.value.length)
+    let continuation = suffix + token.quote
+    if (token.quote === "'" || !/^[-\p{L}\p{M}\p{N}_@%+:,./]*$/u.test(suffix)) {
+      const opening = token.quote === "'" ? '' : token.quote + "'"
+      continuation = opening + suffix.replace(/'/g, "'\\''") + "'"
+    }
+    return continuation + (item.kind === 'directory' ? '' : ' ')
+  }
+
+  return '\x7f'.repeat([...token.raw].length) + value
 }

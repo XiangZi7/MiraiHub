@@ -58,13 +58,11 @@ test('命令分隔符和重定向保留正确参数位置，空整行和不支�
   assert.equal(shellCompletionToken("cat '$HOME/file'").value, '$HOME/file')
 })
 
-test('SSH 候选按解码后的路径匹配，接受时正确替换引用和大小写而不自动执行', () => {
+test('SSH 候选按解码后的路径匹配，保留原有引用，必要时纠正大小写', () => {
   assert.equal(shellSuggestionInput('cd /var/lo', item('/var/log/')), 'g/')
-  const line = 'cd "/srv/My F'
-  const raw = shellCompletionToken(line).raw
   assert.equal(
-    shellSuggestionInput(line, item("'/srv/My Folder/'")),
-    '\x7f'.repeat([...raw].length) + "'/srv/My Folder/'"
+    shellSuggestionInput('cd "/srv/My F', item("'/srv/My Folder/'")),
+    'older/"'
   )
   assert.equal(shellSuggestionInput('doc', item('docker', 'command')), 'ker ')
   assert.equal(
@@ -84,6 +82,25 @@ test('SSH 候选按解码后的路径匹配，接受时正确替换引用和大�
       filterShellSuggestions([item(value)], shellCompletionToken('to')).length,
       0,
       value
+    )
+  }
+})
+
+test('SSH 中文路径补全保留已输入的多字节前缀，不向远端发送退格', () => {
+  for (const [line, candidate, expected] of [
+    ['cd 智', "'智能投放工具/'", '能投放工具/'],
+    ['cd ~/智', "~/'智能投放工具/'", '能投放工具/'],
+    ['cd "智', "'智能投放工具/'", '能投放工具/"'],
+    ["cd '智", "'智能投放工具/'", "能投放工具/'"],
+    ['cd 智', "'智能 投放/'", "'能 投放/'"],
+    ['cd 智', "'智能 !$()'\\''工具/'", "'能 !$()'\\''工具/'"],
+  ]) {
+    const input = shellSuggestionInput(line, item(candidate))
+    assert.equal(input, expected, line)
+    assert.equal(
+      shellCompletionToken(line + input).value,
+      shellCompletionToken(candidate).value,
+      line
     )
   }
 })
