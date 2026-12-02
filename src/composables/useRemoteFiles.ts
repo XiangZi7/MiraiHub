@@ -19,6 +19,7 @@ import type { SshRemoteFile } from '@/types/ssh'
 
 const fileCollator = new Intl.Collator()
 
+/** 管理远端目录导航、历史和刷新，优先完成用户最近选择的导航。 */
 export function useRemoteFiles(sessionId: Ref<string>) {
   // 响应式状态
   const state = reactive({
@@ -65,6 +66,16 @@ export function useRemoteFiles(sessionId: Ref<string>) {
 
   // 后一次导航使前一次失效，避免慢目录的旧响应覆盖用户刚切到的新目录/新服务器。
   let requestId = 0
+  let disposed = false
+  let queuedRefresh: Promise<void> | undefined
+  let finishReading: (() => void) | undefined
+
+  /** 最新读取完成或会话关闭时，唤醒所有等待同一次刷新的调用方。 */
+  function releaseQueuedRefresh(): void {
+    finishReading?.()
+    finishReading = undefined
+    queuedRefresh = undefined
+  }
 
   /**
    * 列出目录。
@@ -74,7 +85,7 @@ export function useRemoteFiles(sessionId: Ref<string>) {
    */
   async function load(target: string, record = true): Promise<boolean> {
     const id = sessionId.value
-    if (!id) return false
+    if (!id || disposed) return false
 
     const currentRequest = ++requestId
 
@@ -101,7 +112,10 @@ export function useRemoteFiles(sessionId: Ref<string>) {
       // 而不是连当前位置也一起清空
       return false
     } finally {
-      if (currentRequest === requestId) state.loading = false
+      if (currentRequest === requestId) {
+        state.loading = false
+        releaseQueuedRefresh()
+      }
     }
   }
 
@@ -143,9 +157,24 @@ export function useRemoteFiles(sessionId: Ref<string>) {
       state.cursor = targetCursor
   }
 
-  /** 重新列一次当前目录 */
+  /** 列表读取期间合并刷新；等导航结束后，仅补读仍在显示的原目录。 */
   async function refresh(): Promise<void> {
-    await load(state.path || '', false)
+    const id = sessionId.value
+    if (!id || disposed) return
+    const directory = state.path
+    if (!state.loading) {
+      await load(directory, !directory)
+      return
+    }
+    if (!queuedRefresh) {
+      const idle = new Promise<void>(resolve => {
+        finishReading = resolve
+      })
+      queuedRefresh = idle.then(() => {
+        if (sessionId.value === id && state.path === directory) return refresh()
+      })
+    }
+    return queuedRefresh
   }
 
   /** 会话变化时重置并回到家目录 */
@@ -160,6 +189,7 @@ export function useRemoteFiles(sessionId: Ref<string>) {
       state.selected = ''
       state.history = []
       state.cursor = -1
+      releaseQueuedRefresh()
 
       // 传空串让后端解析成家目录 —— 前端不该猜远端用户的 home 在哪
       if (id) await load('')
@@ -167,8 +197,11 @@ export function useRemoteFiles(sessionId: Ref<string>) {
     { immediate: true }
   )
 
+  // 卸载时让在途读取失效，并结束仍在等待刷新结果的调用方。
   onBeforeUnmount(() => {
+    disposed = true
     requestId += 1
+    releaseQueuedRefresh()
   })
 
   return {

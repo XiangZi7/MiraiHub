@@ -576,7 +576,7 @@ function runContextAction(action: string): void {
   }
 }
 
-/** 粘贴到右键选定的目录，异步完成时仅刷新发起操作的面板位置。 */
+/** 粘贴到选定目录，完成后由目录浏览器协调刷新与正在进行的导航。 */
 async function pasteFiles(directory: string): Promise<void> {
   const sessionId = props.sessionId
   const current = path.value
@@ -592,8 +592,7 @@ async function pasteFiles(directory: string): Promise<void> {
     connectionName: props.connectionName,
     directory,
   })
-  if (props.sessionId === sessionId && path.value === current && !loading.value)
-    await refresh()
+  if (props.sessionId === sessionId && path.value === current) await refresh()
 }
 
 /** 仅在文件列表聚焦时处理复制、粘贴快捷键，键盘粘贴使用当前目录。 */
@@ -767,7 +766,7 @@ function openRename(file: SshRemoteFile): void {
     state.renaming = file
 }
 
-/** 验证名称并保存，失败时保留输入，切换目录后只更新原操作结果。 */
+/** 验证并保存名称；仍在原目录时请求刷新，失败时保留输入。 */
 async function renameFile(draft: string): Promise<void> {
   const file = state.renaming
   if (!file || loading.value || state.renamePending) return
@@ -786,11 +785,7 @@ async function renameFile(draft: string): Promise<void> {
   try {
     await ssh.renamePath(sessionId, file.path, remoteChildPath(name))
     if (state.renaming === file) state.renaming = null
-    if (
-      props.sessionId === sessionId &&
-      path.value === directory &&
-      !loading.value
-    )
+    if (props.sessionId === sessionId && path.value === directory)
       await refresh()
     toast.success(t('已重命名为“{value0}”', { value0: name }))
   } catch (renameError) {

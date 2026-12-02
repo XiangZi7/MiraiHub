@@ -122,8 +122,14 @@ export function useSshTerminal() {
 
       state.sessionId = id
 
+      // shell 很快退出时，原生就绪通知可能晚于断开通知到达。
       const stopStatus = await ssh.onStatus(id, payload => {
         if (state.sessionId !== id) return
+        if (
+          state.status === 'disconnected' &&
+          payload.status !== 'disconnected'
+        )
+          return
 
         state.status = payload.status
 
@@ -161,6 +167,8 @@ export function useSshTerminal() {
         return
       }
 
+      // 打开 PTY 的响应可能晚于退出事件；保留退出原因，也跳过启动命令。
+      if (status.value === 'disconnected') return
       state.status = 'connected'
       // 只记录实际发给远端的初始网格，连接期间变化的尺寸需要重新同步。
       syncedSize = `${id}:${pty.cols}x${pty.rows}`
@@ -171,7 +179,8 @@ export function useSshTerminal() {
 
       // 面板会在连接中隐藏输出层，等待 Vue 恢复可见后再聚焦输入。
       await nextTick()
-      if (isActive(currentOperation)) terminal.focus()
+      if (isActive(currentOperation) && status.value === 'connected')
+        terminal.focus()
     } catch (err) {
       // 关闭标签/改配置导致的过期流程不应覆盖新连接的状态或打印伪错误。
       if (!isActive(currentOperation)) {
@@ -224,15 +233,21 @@ export function useSshTerminal() {
     void ssh
       .resizeShell(state.sessionId, terminal.cols, terminal.rows)
       .catch(err => {
+        if (syncedSize !== size) return
         syncedSize = ''
         console.warn('同步终端尺寸失败：', ssh.errorMessage(err))
       })
   }, 120)
 
-  // 广播输入使用：原样写入远端，不参与补全的输入镜像
+  /** 将输入写入当前会话，重连后忽略旧会话迟到的写入错误。广播输入也走此路径。 */
   function writeRaw(data: string): void {
-    if (state.status !== 'connected' || !state.sessionId) return
-    void ssh.writeToShell(state.sessionId, data).catch(handleWriteError)
+    const id = state.sessionId
+    if (state.status !== 'connected' || !id) return
+    void ssh.writeToShell(id, data).catch(err => {
+      if (state.sessionId !== id || state.status !== 'connected') return
+      state.status = 'disconnected'
+      state.error = translateNativeMessage(ssh.errorMessage(err))
+    })
   }
 
   /** 主动断开 */
@@ -265,20 +280,12 @@ export function useSshTerminal() {
     state.sessionId = ''
   }
 
-  /** 写入失败通常意味着连接已断，提示一次即可，不必每个按键都刷屏 */
-  function handleWriteError(err: unknown): void {
-    if (state.status !== 'connected') return
-
-    state.status = 'disconnected'
-    state.error = translateNativeMessage(ssh.errorMessage(err))
-  }
-
   /** 统一发送用户输入，并同步维护一份轻量的当前行镜像供补全使用。 */
   function sendInput(data: string): void {
     if (state.status !== 'connected' || !state.sessionId) return
 
+    writeRaw(data)
     trackInput(data)
-    void ssh.writeToShell(state.sessionId, data).catch(handleWriteError)
   }
 
   /** 同步当前行镜像；未知历史或光标操作后暂停补全直到提交/取消，终端自动报告不改变用户输入。 */

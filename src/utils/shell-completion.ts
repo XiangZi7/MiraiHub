@@ -7,7 +7,7 @@ export interface ShellCompletionToken {
   commandPosition: boolean
   home: boolean
   quote: '' | "'" | '"'
-  canAppend: boolean
+  appendMode: 'append' | 'remove-escape' | 'replace'
 }
 
 /** 扫描末尾 shell token，保留完整替换范围；只解析引用和转义，不求值变量、命令替换或通配符。 */
@@ -17,7 +17,7 @@ export function shellCompletionToken(
   let start = -1
   let value = ''
   let quote: ShellCompletionToken['quote'] = ''
-  let canAppend = true
+  let appendMode: ShellCompletionToken['appendMode'] = 'append'
   let commandPosition = true
   let tokenCommand = true
 
@@ -40,7 +40,7 @@ export function shellCompletionToken(
       }
       const next = line[index + 1]
       if (next === undefined) {
-        canAppend = false
+        if (appendMode === 'append') appendMode = 'remove-escape'
         continue
       }
       if (next < ' ' && next !== '\n') return
@@ -53,7 +53,7 @@ export function shellCompletionToken(
       continue
     }
     // 已输入的历史展开需要整词转义，不能保留原样拼接。
-    if (character === '!') canAppend = false
+    if (character === '!') appendMode = 'replace'
     if (quote === '"') {
       if (character === '"') quote = ''
       else if (character === '$' || character === '`') return
@@ -64,14 +64,14 @@ export function shellCompletionToken(
       if (start >= 0) commandPosition = false
       start = -1
       value = ''
-      canAppend = true
+      appendMode = 'append'
       if (character === '\n') commandPosition = true
       continue
     }
     if (';|&()<>'.includes(character)) {
       start = -1
       value = ''
-      canAppend = true
+      appendMode = 'append'
       commandPosition = character !== '<' && character !== '>'
       continue
     }
@@ -104,7 +104,7 @@ export function shellCompletionToken(
     commandPosition: tokenCommand,
     home,
     quote,
-    canAppend,
+    appendMode,
   }
 }
 
@@ -149,7 +149,7 @@ export function shellSuggestionInput(
   if (value.startsWith(token.raw)) return value.slice(token.raw.length)
 
   if (
-    token.canAppend &&
+    token.appendMode !== 'replace' &&
     token.home === candidate.home &&
     candidate.value.startsWith(token.value)
   ) {
@@ -159,7 +159,8 @@ export function shellSuggestionInput(
       const opening = token.quote === "'" ? '' : token.quote + "'"
       continuation = opening + suffix.replace(/'/g, "'\\''") + "'"
     }
-    return continuation + (item.kind === 'directory' ? '' : ' ')
+    const eraseEscape = token.appendMode === 'remove-escape' ? '\x7f' : ''
+    return eraseEscape + continuation + (item.kind === 'directory' ? '' : ' ')
   }
 
   return '\x7f'.repeat([...token.raw].length) + value

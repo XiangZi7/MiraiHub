@@ -4,7 +4,6 @@ import { useI18n } from 'vue-i18n'
 import {
   computed,
   markRaw,
-  nextTick,
   onBeforeUnmount,
   reactive,
   toRefs,
@@ -168,6 +167,7 @@ const ready = computed(
     (state.sources.length > 0 && !mappingErrors.value.some(Boolean))
 )
 let planRevision = 0
+let dialogRevision = 0
 // 上传预检的 Excel 解析在 Worker 内执行；新预检或弹窗销毁时中止旧任务。
 let workbookAbort: AbortController | undefined
 
@@ -231,6 +231,7 @@ async function prepareImport(): Promise<void> {
 /** 下载当前目标表或整库的空白 Excel 模板；每张表保留真实字段名和填写说明，并通过传输中心保存。 */
 async function downloadTemplate(): Promise<void> {
   if (busy.value || !state.targets.length) return
+  const revision = dialogRevision
   const targets = state.targets.filter(
     target =>
       state.templateTarget === '*' ||
@@ -244,7 +245,7 @@ async function downloadTemplate(): Promise<void> {
       defaultPath: `${safeFileName(databaseName.value)}_template.xlsx`,
       filters: [{ name: 'Excel', extensions: ['xlsx'] }],
     })
-    if (!path) return
+    if (!path || revision !== dialogRevision) return
     // 用户可关闭弹窗，模板任务自己的 Worker 不参与上传预检的生命周期。
     void transfers.exportFile({
       fileName: path.split(/[\\/]/u).at(-1)!,
@@ -280,49 +281,62 @@ async function downloadTemplate(): Promise<void> {
         }),
     })
   } catch (error) {
-    state.error = database.errorMessage(error)
+    if (revision === dialogRevision) state.error = database.errorMessage(error)
   } finally {
-    state.pickingPath = false
+    if (revision === dialogRevision) state.pickingPath = false
   }
 }
 
 // 组件销毁时释放上传预检 Worker，已入队的导入导出任务独立运行。
 onBeforeUnmount(() => {
+  dialogRevision++
   planRevision++
   workbookAbort?.abort()
 })
 
-// 每次打开重置上一次文件和映射，目标库的元数据在本次弹窗内复用。
-watch([() => props.open, () => props.mode], ([open]) => {
-  if (!open) return
+// 每次打开或更换目标库时重置文件和映射；后台任务继续使用入队时的配置。
+const dialogContext = [
+  () => props.open,
+  () => props.mode,
+  () => props.sessionId,
+  databaseName,
+  () => props.connection?.id,
+] as const
+watch(
+  dialogContext,
+  () => {
+    dialogRevision++
+    if (!props.open) return
 
-  state.path = ''
-  state.taskId = ''
-  state.importFormat = 'sql'
-  state.sources = []
-  state.targets = []
-  state.selectedTargets = {}
-  state.selectedColumns = {}
-  state.catalogLoaded = false
-  state.preparing = false
-  state.fileBase = databaseName.value
-  state.fileTime = new Date()
-  state.content = 'all'
-  state.includeDatabase = false
-  state.dropExisting = false
-  state.pickingPath = false
-  state.running = false
-  state.cancelling = false
-  state.confirmingImport = false
-  state.finished = false
-  state.resultSummary = ''
-  state.error = ''
-})
+    state.path = ''
+    state.taskId = ''
+    state.importFormat = 'sql'
+    state.sources = []
+    state.targets = []
+    state.selectedTargets = {}
+    state.selectedColumns = {}
+    state.catalogLoaded = false
+    state.preparing = false
+    state.fileBase = databaseName.value
+    state.fileTime = new Date()
+    state.content = 'all'
+    state.includeDatabase = false
+    state.dropExisting = false
+    state.pickingPath = false
+    state.running = false
+    state.cancelling = false
+    state.confirmingImport = false
+    state.finished = false
+    state.resultSummary = ''
+    state.error = ''
+  },
+  { immediate: true }
+)
 
 // 上传格式或数据范围改变后清空旧预览，Excel 始终按纯数据方式导入。
 watch(
   [
-    () => props.open,
+    ...dialogContext,
     () => state.path,
     () => state.importFormat,
     () => state.content,
@@ -366,6 +380,7 @@ function defaultExportName(): string {
 /** 选择导出位置或待上传文件；选择完成后由预检监听器生成表和字段匹配。 */
 async function choosePath(): Promise<void> {
   if (busy.value) return
+  const revision = dialogRevision
   state.pickingPath = true
   state.error = ''
   try {
@@ -375,7 +390,7 @@ async function choosePath(): Promise<void> {
         defaultPath: defaultExportName(),
         filters: [{ name: t('SQL 文件'), extensions: ['sql'] }],
       })
-      if (selected) state.path = selected
+      if (selected && revision === dialogRevision) state.path = selected
       return
     }
 
@@ -391,12 +406,14 @@ async function choosePath(): Promise<void> {
           ? [{ name: 'Excel', extensions: ['xlsx'] }]
           : [{ name: t('SQL 文件'), extensions: ['sql'] }],
     })
-    if (typeof selected === 'string') state.path = selected
+    if (typeof selected === 'string' && revision === dialogRevision)
+      state.path = selected
   } catch (error) {
+    if (revision !== dialogRevision) return
     state.error = database.errorMessage(error)
     toast.error(state.error)
   } finally {
-    state.pickingPath = false
+    if (revision === dialogRevision) state.pickingPath = false
   }
 }
 
@@ -427,17 +444,17 @@ async function confirmImport(): Promise<void> {
 
 /** 通过现有文件传输队列执行导入导出；使用独立连接固定目标库，结束后始终释放连接。 */
 async function runTransfer(): Promise<void> {
-  if (state.running) return
+  if (!props.open || state.running) return
+  const revision = dialogRevision
+  const mode = props.mode
   state.running = true
   state.cancelling = false
   state.finished = false
   state.error = ''
   state.resultSummary = ''
-  // 先刷新禁用与加载状态，再发起原生任务。
-  await nextTick()
-
   try {
-    if (isExport.value) {
+    let summary: string
+    if (mode === 'export') {
       const sessionId = props.sessionId
       const path = state.path
       const source = databaseName.value
@@ -481,7 +498,7 @@ async function runTransfer(): Promise<void> {
           transfers.tasks.find(task => task.id === taskId)?.error ||
             t('导出已取消')
         )
-      state.resultSummary = t(
+      summary = t(
         '已导出 {value0} 个对象、{value1} 行数据（{value2}），耗时 {value3} ms。',
         {
           value0: result.objects,
@@ -490,10 +507,6 @@ async function runTransfer(): Promise<void> {
           value3: result.elapsedMs,
         }
       )
-      toast.success({
-        title: t('数据库导出完成'),
-        description: state.resultSummary,
-      })
     } else {
       const sourcePath = state.path
       const rootSession = props.sessionId
@@ -539,9 +552,11 @@ async function runTransfer(): Promise<void> {
           : {}),
       }
       let result: Awaited<ReturnType<typeof database.importSql>> | undefined
+      let taskId = ''
       const saved = await transfers.exportFile({
         kind: 'database-import',
         onQueued: id => {
+          taskId = id
           state.taskId = id
         },
         fileName: sourcePath.split(/[\\/]/u).at(-1)!,
@@ -550,7 +565,6 @@ async function runTransfer(): Promise<void> {
         connectionName: props.connection?.name || targetDatabase,
         run: context =>
           withDatabaseExportTransfer(context, async () => {
-            state.taskId = context.taskId
             const owned = await database.forkSession(
               rootSession,
               targetDatabase
@@ -580,10 +594,10 @@ async function runTransfer(): Promise<void> {
       })
       if (!saved || !result)
         throw new Error(
-          transfers.tasks.find(task => task.id === state.taskId)?.error ||
+          transfers.tasks.find(task => task.id === taskId)?.error ||
             t('导入已取消')
         )
-      state.resultSummary = t(
+      summary = t(
         '已执行 {value0} 条 SQL，影响 {value1} 行，耗时 {value2} ms。',
         {
           value0: result.statements,
@@ -592,38 +606,44 @@ async function runTransfer(): Promise<void> {
         }
       )
       if (result.skippedStatements > 0)
-        state.resultSummary +=
+        summary +=
           ' ' +
           t('已按选项跳过 {count} 条 SQL。', {
             count: result.skippedStatements,
           })
-      toast.success({
-        title: t('数据导入完成'),
-        description: state.resultSummary,
-      })
     }
+    toast.success({
+      title: mode === 'export' ? t('数据库导出完成') : t('数据导入完成'),
+      description: summary,
+    })
+    if (revision !== dialogRevision) return
+    state.resultSummary = summary
     state.finished = true
-    emit('finished', props.mode)
+    emit('finished', mode)
   } catch (error) {
-    state.error = database.errorMessage(error)
+    const description = database.errorMessage(error)
+    if (revision === dialogRevision) state.error = description
     toast.error({
-      title: isExport.value ? t('数据库导出失败') : t('数据导入失败'),
-      description: state.error,
+      title: mode === 'export' ? t('数据库导出失败') : t('数据导入失败'),
+      description,
     })
   } finally {
-    state.running = false
-    state.cancelling = false
+    if (revision === dialogRevision) {
+      state.running = false
+      state.cancelling = false
+    }
   }
 }
 
 /** 取消当前入队或运行的导入，Excel 会在事务提交前回滚全部行。 */
 async function cancelImport(): Promise<void> {
   if (!state.running || isExport.value || state.cancelling) return
-
+  const revision = dialogRevision
   state.cancelling = true
   try {
     if (state.taskId) await transfers.cancel(state.taskId)
   } catch (error) {
+    if (revision !== dialogRevision) return
     toast.error({
       title: t('取消导入失败'),
       description: database.errorMessage(error),

@@ -11,51 +11,50 @@ const boundary = dataModule(`
     mock.calls.push([name, args]); return mock.handlers[name]?.(args)
   }
 `)
-const load = sourceLoader(
-  {
-    vue: dataModule(`
+const overrides = {
+  vue: dataModule(`
       export * from ${vue}
       export const Transition = { inheritAttrs: false, setup: (_, { slots }) => () => slots.default?.() }
     `),
-    '@tauri-apps/api/core': dataModule(`
+  '@tauri-apps/api/core': dataModule(`
       import { call } from ${JSON.stringify(boundary)}
       export const invoke = call
     `),
-    '@tauri-apps/plugin-dialog': dataModule(`
+  '@tauri-apps/plugin-dialog': dataModule(`
       import { call } from ${JSON.stringify(boundary)}
       export const open = options => call('open', options)
       export const save = options => call('save', options)
     `),
-    '@/api/ssh': dataModule(
-      'export const onTransfer = async () => () => {}; export const cancelTransfer = async () => {}; export const errorMessage = error => error.message ?? String(error)'
-    ),
-    '@/stores/settings': dataModule(
-      'export const useSettingsStore = () => ({ values: { maxFileTransfers: 3, notifyTransferComplete: true } })'
-    ),
-    '@/utils/window': dataModule('export const IS_TAURI = true'),
-    '@/composables/useSettings': dataModule(
-      'export const settingNumber = (_key, fallback) => fallback; export const settingsSnapshot = () => ({})'
-    ),
-    './ssh': dataModule(
-      'export const errorMessage = error => error.message ?? String(error); export const isAppError = () => false; export const resolveSshRoute = async config => config'
-    ),
-    '@/composables/useToast': dataModule(`
+  '@/api/ssh': dataModule(
+    'export const onTransfer = async () => () => {}; export const cancelTransfer = async () => {}; export const errorMessage = error => error.message ?? String(error)'
+  ),
+  '@/stores/settings': dataModule(
+    'export const useSettingsStore = () => ({ values: { maxFileTransfers: 3, notifyTransferComplete: true } })'
+  ),
+  '@/utils/window': dataModule('export const IS_TAURI = true'),
+  '@/composables/useSettings': dataModule(
+    'export const settingNumber = (_key, fallback) => fallback; export const settingsSnapshot = () => ({})'
+  ),
+  './ssh': dataModule(
+    'export const errorMessage = error => error.message ?? String(error); export const isAppError = () => false; export const resolveSshRoute = async config => config'
+  ),
+  '@/composables/useToast': dataModule(`
       import { mock } from ${JSON.stringify(boundary)}
       export const toast = Object.fromEntries(['success','warning','error'].map(kind =>
         [kind, value => mock.notices.push([kind, value])]))
     `),
-    '@/components/ui/AppIcon.vue': dataModule(`
+  '@/components/ui/AppIcon.vue': dataModule(`
       import { h } from ${vue}
       export default { props: ['name'], setup: props => () => h('i', { 'data-icon': props.name }) }
     `),
-    '@/components/ui/AppDialog.vue': dataModule(`
+  '@/components/ui/AppDialog.vue': dataModule(`
       import { h } from ${vue}
       export default { props: ['title','description'], emits: ['close'], setup: (props, { slots, emit }) => () =>
         h('section', { role: 'dialog' }, [h('h2', props.title), h('p', props.description),
           h('button', { 'aria-label': '关闭弹窗', onClick: () => emit('close') }, '关闭'),
           slots.default?.(), h('footer', slots.footer?.())]) }
     `),
-    '@/components/ui/AppConfirmDialog.vue': dataModule(`
+  '@/components/ui/AppConfirmDialog.vue': dataModule(`
       import { h } from ${vue}
       export default { props: ['open','title','description','confirmLabel'], emits: ['confirm','close'],
         setup: (props, { emit }) => () => props.open ? h('section', { role: 'alertdialog' }, [
@@ -63,20 +62,36 @@ const load = sourceLoader(
           h('button', { onClick: () => emit('close') }, '返回'),
           h('button', { onClick: () => emit('confirm') }, props.confirmLabel)]) : null }
     `),
-  },
-  [
-    'src/components/workspace/database/DatabaseTransferDialog.vue',
-    'src/components/workspace/database/DatabaseTransferOptions.vue',
-    'src/components/ui/AppButton.vue',
-    'src/components/ui/AppCheckbox.vue',
-  ]
-)
+}
+const load = sourceLoader(overrides, [
+  'src/components/workspace/database/DatabaseTransferDialog.vue',
+  'src/components/workspace/database/DatabaseTransferOptions.vue',
+  'src/components/ui/AppButton.vue',
+  'src/components/ui/AppCheckbox.vue',
+])
 const { mock } = await import(boundary)
 const { i18n } = await load('src/i18n/index.ts')
 const { default: TransferDialog } = await load(
   'src/components/workspace/database/DatabaseTransferDialog.vue'
 )
 const api = await load('src/api/database.ts')
+const menuFile = 'src/components/workspace/database/DatabaseExportMenu.vue'
+const menuLoad = sourceLoader(
+  {
+    ...overrides,
+    '@/services/database-export': dataModule(`
+    import {call} from ${JSON.stringify(boundary)}
+    export const enqueueDatabaseDataExport = options => call('enqueue', options)
+  `),
+    '@/components/ui/AppContextMenu.vue': dataModule(`
+    import {h} from ${vue}
+    export default { props:['open','items'], emits:['select','close'], setup:(p,{emit})=>()=>
+      p.open ? h('nav',p.items.map(item=>h('button',{disabled:item.disabled,onClick:()=>{emit('select',item.id);emit('close')}},item.id))) : null }
+  `),
+  },
+  [menuFile, 'src/components/ui/AppButton.vue']
+)
+const { default: ExportMenu } = await menuLoad(menuFile)
 i18n.global.locale.value = 'zh-CN'
 
 const node = (type, text = '') =>
@@ -444,6 +459,173 @@ test('an import can be cancelled once while running and recovers when the operat
   assert.match(view.text(), /导入已取消/)
   assert.equal(view.button('开始导入').props.disabled, false)
   assert.deepEqual(view.events, [])
+})
+
+test('后台导出完成后，重新打开的导入任务仍显示自己的进度和结果', async t => {
+  const view = await fixture(t)
+  const older = deferred()
+  const newer = deferred()
+  mock.handlers.db_export_sql = () => older.promise
+  mock.handlers.db_import_sql = () => newer.promise
+  await view.click('浏览…')
+  await view.click('开始导出')
+  await view.click('后台运行')
+  view.props.open = false
+  await flush()
+  view.props.mode = 'import'
+  view.props.open = true
+  await flush()
+  await view.click('浏览…')
+  await view.click('开始导入')
+  await view.click('确认导入')
+
+  older.resolve(exportResult)
+  await flush()
+  assert.ok(view.button('导入中…')?.props.disabled)
+  assert.doesNotMatch(view.text(), /已导出 3 个对象/)
+  assert.deepEqual(view.events, ['close'])
+  assert.ok(
+    mock.notices.some(([, notice]) => notice.title === '数据库导出完成')
+  )
+  newer.resolve(importResult)
+  await flush()
+  assert.match(view.text(), /已执行 4 条 SQL/)
+  assert.deepEqual(view.events, ['close', 'import'])
+})
+
+/** 挂载真实行导出菜单，记录文件选择与入队边界，允许测试驱动表源更新。 */
+async function menuFixture(t, { rowsAvailable, query = false } = {}) {
+  mock.calls = []
+  mock.handlers = { save: async () => 'C:/chosen.csv' }
+  const root = node('root')
+  const props = reactive({
+    data: {
+      name: query ? 'query_result' : 'first',
+      schema: 'alpha',
+      databaseKind: 'mysql',
+      columns: [{ name: 'id', dataType: 'int' }],
+      rows: [['one']],
+    },
+    rowsAvailable,
+  })
+  // 工厂在打开配置时记录表名，入队后仍能辨别从哪张表分批取数。
+  const loadAll = () => {
+    const table = props.data.name
+    return () => table
+  }
+  const app = renderer.createApp({
+    render: () =>
+      h(ExportMenu, { ...props, loadAll: query ? undefined : loadAll }),
+  })
+  app.use(i18n).mount(root)
+  t.after(() => app.unmount())
+  const button = label =>
+    all(root).find(el => el.type === 'button' && textOf(el).trim() === label)
+  const open = async () => {
+    button('导出').props.onClick({
+      currentTarget: { getBoundingClientRect: () => ({ left: 0, bottom: 10 }) },
+    })
+    await flush()
+  }
+  const submit = () =>
+    all(root)
+      .find(el => el.type === 'section')
+      .children.flatMap(all)
+      .find(el => el.type === 'button' && textOf(el).trim() === '导出')
+      .props.onClick()
+  return { root, props, button, open, submit }
+}
+
+test('表导出配置使用打开时的行、列、文件名和全量查询条件', async t => {
+  const view = await menuFixture(t)
+  await view.open()
+  view.button('csv').props.onClick()
+  await flush()
+  view.props.data = {
+    name: 'second',
+    schema: 'beta',
+    databaseKind: 'mysql',
+    columns: [{ name: 'other', dataType: 'int' }],
+    rows: [['two']],
+  }
+  await flush()
+  assert.match(textOf(view.root), /alpha\.first/)
+  assert.doesNotMatch(textOf(view.root), /beta\.second/)
+  view.submit()
+  await flush()
+  assert.match(calls('save')[0][1].defaultPath, /alpha_first/)
+  const selection = calls('enqueue')[0][1]
+  assert.deepEqual(selection.data.rows, [['one']])
+  assert.equal(selection.data.columns[0].name, 'id')
+  assert.equal(selection.loadAll(), 'first')
+})
+
+test('仅有表结构时可以导出带备注的字段字典，行导出继续禁用', async t => {
+  const view = await menuFixture(t, { rowsAvailable: false })
+  const columns = [
+    { name: 'full_column', dataType: 'text', comment: '字段备注' },
+  ]
+  view.props.data.detail = { columns }
+  await view.open()
+  assert.equal(view.button('csv').props.disabled, true)
+  view.button('csv').props.onClick()
+  await flush()
+  assert.equal(
+    all(view.root).some(el => el.type === 'section'),
+    false
+  )
+  await view.open()
+  assert.equal(view.button('dictionary').props.disabled, false)
+  view.button('dictionary').props.onClick()
+  await flush()
+  view.submit()
+  await flush()
+  const transfer = calls('enqueue')[0][1]
+  assert.equal(transfer.format, 'dictionary')
+  assert.equal(transfer.loadAll, undefined)
+  assert.deepEqual(transfer.data.columns, columns)
+  assert.deepEqual(transfer.data.rows, [])
+})
+
+test('取消导出配置再打开时，旧文件选择器返回的位置不会入队或关闭新弹窗', async t => {
+  const view = await menuFixture(t)
+  await view.open()
+  view.button('csv').props.onClick()
+  await flush()
+  const pending = deferred()
+  mock.handlers.save = () => pending.promise
+  view.submit()
+  await flush()
+  view.button('取消').props.onClick()
+  await flush()
+  await view.open()
+  view.button('json').props.onClick()
+  await flush()
+  pending.resolve('C:/discarded.csv')
+  await flush()
+  assert.equal(calls('enqueue').length, 0)
+  assert.match(textOf(view.root), /JSON/)
+})
+
+test('查询结果重新执行后，已打开的配置仍导出原语句的行和截断状态', async t => {
+  const view = await menuFixture(t, { query: true })
+  view.props.data.truncated = true
+  await view.open()
+  view.button('json').props.onClick()
+  await flush()
+  view.props.data = {
+    ...view.props.data,
+    rows: [['new query result']],
+    truncated: false,
+  }
+  await flush()
+  assert.match(textOf(view.root), /查询结果已达行数上限/)
+  view.submit()
+  await flush()
+  const transfer = calls('enqueue')[0][1]
+  assert.equal(transfer.loadAll, undefined)
+  assert.deepEqual(transfer.data.rows, [['one']])
+  assert.equal(transfer.data.truncated, true)
 })
 
 test('the native API boundary suppresses schema and drop flags in data-only mode for all callers', async () => {

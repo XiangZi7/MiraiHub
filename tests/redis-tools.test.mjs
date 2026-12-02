@@ -12,7 +12,7 @@ import {
 import { dataModule, sourceLoader } from './helpers/source-module.mjs'
 
 const boundary = dataModule(`
-  export const calls = { scans: [], subscriptions: [], publishes: [], stops: [], toasts: [], stopErrors: new Map() }
+  export const calls = { scans: [], subscriptions: [], publishes: [], previews: [], deletions: [], stops: [], toasts: [], stopErrors: new Map() }
   /** 记录可由测试手动结束的 IPC 请求，保持真实的先回调后 ID 竞态。 */
   function request(list, fields) {
     return new Promise((resolve, reject) => list.push({ ...fields, resolve, reject }))
@@ -23,6 +23,10 @@ const boundary = dataModule(`
   export function pubsubSubscribe(sessionId, channels, patterns, emit) { return request(calls.subscriptions, { sessionId, channels, patterns, emit }) }
   /** 发布请求保留目标与原文快照。 */
   export function publish(sessionId, channel, message) { return request(calls.publishes, { sessionId, channel, message }) }
+  /** 记录预览和确认请求，测试只返回样本与数量。 */
+  export function previewPattern(sessionId, pattern) { return request(calls.previews, { sessionId, pattern }) }
+  /** 在模拟边界中记录实际确认的匹配模式。 */
+  export function deletePattern(sessionId, pattern) { return request(calls.deletions, { sessionId, pattern }) }
   /** 模拟停止后端任务，并允许验证清理失败不会造成未处理拒绝。 */
   export async function stopJob(job) {
     calls.stops.push(job)
@@ -45,11 +49,16 @@ const components = [
   'src/components/ui/AppInput.vue',
   'src/components/ui/AppTextarea.vue',
   'src/components/ui/IconButton.vue',
+  'src/components/workspace/redis/RedisBatchDeleteDialog.vue',
 ]
 const load = sourceLoader(
   {
     '@/api/redis': boundary,
     '@/composables/useToast': boundary,
+    '@/components/ui/AppDialog.vue': dataModule(`
+      import {h} from ${JSON.stringify(import.meta.resolve('vue'))}
+      export default {setup(_, {slots}) { return () => h('section', [slots.default?.(), slots.footer?.()]) }}
+    `),
     '@/components/ui/AppIcon.vue': dataModule(
       'export default { render() { return null } }'
     ),
@@ -59,6 +68,7 @@ const load = sourceLoader(
 const { i18n } = await load('src/i18n/index.ts')
 const { default: BigKeys } = await load(components[0])
 const { default: PubSub } = await load(components[1])
+const { default: BatchDelete } = await load(components.at(-1))
 
 /** 虚拟 DOM 保留实际输入监听、焦点/根节点和滚动能力，不修改共享源码测试 helper。 */
 function element(tag, text = '') {
@@ -99,7 +109,9 @@ function element(tag, text = '') {
     },
   })
 }
+const dialogBody = element('body')
 const renderer = createRenderer({
+  querySelector: selector => (selector === 'body' ? dialogBody : null),
   createElement: tag => element(tag),
   createText: text => element('#text', text),
   createComment: text => element('#comment', text),
@@ -159,6 +171,8 @@ function fixture(t, Component) {
   calls.scans.length = 0
   calls.subscriptions.length = 0
   calls.publishes.length = 0
+  calls.previews.length = 0
+  calls.deletions.length = 0
   calls.stops.length = 0
   calls.toasts.length = 0
   calls.stopErrors.clear()
@@ -169,8 +183,14 @@ function fixture(t, Component) {
   globalThis.Document ??= class {}
   globalThis.ShadowRoot ??= class {}
   i18n.global.locale.value = 'zh-CN'
-  const props = reactive({ sessionId: 'redis-a', database: '0', hidden: false })
+  const props = reactive({
+    sessionId: 'redis-a',
+    database: '0',
+    hidden: false,
+    open: true,
+  })
   const opened = []
+  const deleted = []
   const root = element('root')
   const app = renderer.createApp({
     render: () =>
@@ -179,7 +199,15 @@ function fixture(t, Component) {
           h(Component, {
             sessionId: props.sessionId,
             database: props.database,
-            onOpen: key => opened.push(key),
+            ...(Component === BatchDelete
+              ? {
+                  open: props.open,
+                  onDeleted: count => deleted.push(count),
+                  onClose: () => {
+                    props.open = false
+                  },
+                }
+              : { onOpen: key => opened.push(key) }),
           }),
         ]),
         [[vShow, !props.hidden]]
@@ -200,7 +228,13 @@ function fixture(t, Component) {
       else globalThis[key] = value
     }
   })
-  return { root, props, opened, unmount }
+  return {
+    root: Component === BatchDelete ? dialogBody : root,
+    props,
+    opened,
+    deleted,
+    unmount,
+  }
 }
 
 /** 生成实际事件处理器使用的最小 DOM 事件。 */
@@ -219,14 +253,15 @@ function dispatch(node, name, extra = {}) {
     handler(event(node, extra))
 }
 
-/** 通过原生 v-model 的实际 input 监听输入文本。 */
-async function fill(root, placeholder, value) {
-  const input = nodes(root).find(
-    node =>
-      ['input', 'textarea'].includes(node.tag) &&
-      node.props.placeholder === placeholder
+/** 按提示文字或无障碍名称定位输入框，通过原生 v-model 输入文本。 */
+async function fill(root, label, value) {
+  const fields = nodes(root).filter(node =>
+    ['input', 'textarea'].includes(node.tag)
   )
-  assert.ok(input, `找不到输入框 ${placeholder}`)
+  const input =
+    fields.find(node => node.props.placeholder === label) ??
+    fields.find(node => node.props['aria-label'] === label)
+  assert.ok(input, `找不到输入框 ${label}`)
   assert.notEqual(input.props.disabled, true)
   input.value = value
   for (const listener of input.listeners.get('input') ?? [])
@@ -282,6 +317,78 @@ function progress({
       },
     ],
   }
+}
+
+test('批量删除按发起预览的模式确认，预览期间编辑模式后须重新预览', async t => {
+  const { root, props, deleted } = fixture(t, BatchDelete)
+  await fill(root, '匹配模式', 'first:*')
+  click(root, '预览')
+  await fill(root, '匹配模式', 'second:*')
+  calls.previews[0].resolve({
+    count: 1,
+    keys: [{ id: 'one', name: 'first:one' }],
+    complete: true,
+  })
+  await flush()
+  assert.match(text(root), /模式已修改，请重新预览/)
+  assert.equal(click(root, '删除匹配的键'), false)
+  assert.equal(calls.deletions.length, 0)
+
+  click(root, '预览')
+  assert.equal(calls.previews[1].pattern, 'second:*')
+  calls.previews[1].resolve({ count: 2, keys: [], complete: true })
+  await flush()
+  await fill(root, '确认数量', '1')
+  assert.equal(click(root, '删除匹配的键'), false)
+  await fill(root, '确认数量', '2')
+  click(root, '删除匹配的键')
+  assert.equal(calls.deletions[0].sessionId, 'redis-a')
+  assert.equal(calls.deletions[0].pattern, 'second:*')
+  calls.deletions[0].resolve(2)
+  await flush()
+  assert.deepEqual(deleted, [2])
+  assert.equal(props.open, false)
+})
+
+for (const change of ['切库', '重连', '关闭重开']) {
+  test(`批量删除${change}后，旧预览和旧删除都不能更新新对话框`, async t => {
+    const { root, props, deleted } = fixture(t, BatchDelete)
+    /** 推进本用例的上下文，使晚到响应与当前预览交错。 */
+    async function changeContext() {
+      if (change === '切库') props.database = String(Number(props.database) + 1)
+      else if (change === '重连') props.sessionId += '-new'
+      else {
+        props.open = false
+        await flush()
+        props.open = true
+      }
+      await flush()
+    }
+    await fill(root, '匹配模式', 'old:*')
+    click(root, '预览')
+    await changeContext()
+    await fill(root, '匹配模式', 'new:*')
+    assert.equal(click(root, '预览'), true)
+    calls.previews[0].resolve({
+      count: 1,
+      keys: [{ id: 'stale', name: 'old:stale' }],
+      complete: true,
+    })
+    await flush()
+    assert.doesNotMatch(text(root), /old:stale/)
+    assert.equal(button(root, '预览').props.disabled, true)
+    calls.previews[1].resolve({ count: 1, keys: [], complete: true })
+    await flush()
+    await fill(root, '确认数量', '1')
+    assert.equal(click(root, '删除匹配的键'), true)
+    await changeContext()
+    calls.deletions[0].resolve(1)
+    await flush()
+    assert.equal(props.open, true)
+    assert.equal(click(root, '删除匹配的键'), false)
+    assert.deepEqual(deleted, [])
+    assert.deepEqual(calls.toasts, [])
+  })
 }
 
 /** 构造完整文本消息，保留实际订阅 API 的消息结构。 */

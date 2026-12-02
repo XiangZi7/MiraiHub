@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, reactive, toRefs, watch } from 'vue'
+import { computed, onScopeDispose, reactive, toRefs, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import AppButton from '@/components/ui/AppButton.vue'
 import AppIcon from '@/components/ui/AppIcon.vue'
@@ -18,24 +18,43 @@ const emit = defineEmits<{ close: []; deleted: [count: number] }>()
 const { t } = useI18n()
 // 响应式状态
 const state = reactive({
+  // 用户当前编辑的匹配模式。
   pattern: '',
   // 预览结果对应的模式；输入变化后需重新预览
   previewed: '',
+  // 最近一次成功扫描的数量与样本。
   preview: null as RedisPatternPreview | null,
+  // 本次打开对话框时是否有请求在途。
   loading: false,
   // 二次确认：输入匹配数量
   confirmText: '',
 })
 const { pattern, preview, loading, confirmText } = toRefs(state)
+let generation = 0
+// 关闭、重开、重连或切库会使已有预览和进行中的确认失效。
 watch(
-  () => props.open,
-  open => {
-    if (!open) return
+  [() => props.open, () => props.sessionId, () => props.database],
+  () => {
+    generation++
     state.pattern = ''
     state.previewed = ''
     state.preview = null
     state.confirmText = ''
-  }
+    state.loading = false
+  },
+  { flush: 'sync' }
+)
+// 关闭连接会直接卸载对话框，迟到的请求不再通知或触发刷新。
+onScopeDispose(() => {
+  generation++
+})
+// 即使改回原模式，也需要再次输入数量确认。
+watch(
+  () => state.pattern,
+  () => {
+    state.confirmText = ''
+  },
+  { flush: 'sync' }
 )
 const stale = computed(() => state.previewed !== state.pattern)
 const canDelete = computed(
@@ -46,31 +65,40 @@ const canDelete = computed(
     state.confirmText.trim() === String(state.preview.count) &&
     !state.loading
 )
+/** 将扫描结果绑定到发起请求时的模式，编辑期间返回的样本只能作为过期预览。 */
 async function runPreview() {
-  if (!state.pattern || state.loading) return
+  const pattern = state.pattern
+  if (!props.open || !pattern || state.loading) return
+  const current = generation
   state.loading = true
+  state.preview = null
+  state.confirmText = ''
   try {
-    state.preview = await redis.previewPattern(props.sessionId, state.pattern)
-    state.previewed = state.pattern
-    state.confirmText = ''
+    const result = await redis.previewPattern(props.sessionId, pattern)
+    if (current !== generation) return
+    state.preview = result
+    state.previewed = pattern
   } catch (error) {
-    toast.error(redis.errorMessage(error))
+    if (current === generation) toast.error(redis.errorMessage(error))
   } finally {
-    state.loading = false
+    if (current === generation) state.loading = false
   }
 }
+/** 删除本次预览并确认的模式，原会话响应不能关闭新对话框或刷新其他数据库。 */
 async function remove() {
-  if (!canDelete.value) return
+  if (!props.open || !canDelete.value) return
+  const current = generation
   state.loading = true
   try {
     const count = await redis.deletePattern(props.sessionId, state.previewed)
+    if (current !== generation) return
     toast.success(t('已删除 {count} 个键', { count }))
     emit('deleted', count)
     emit('close')
   } catch (error) {
-    toast.error(redis.errorMessage(error))
+    if (current === generation) toast.error(redis.errorMessage(error))
   } finally {
-    state.loading = false
+    if (current === generation) state.loading = false
   }
 }
 </script>

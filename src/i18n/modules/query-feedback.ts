@@ -23,5 +23,11 @@ export const en: Record<string, string> = {
   定位到语句: 'Go to statement',
   复制错误: 'Copy error',
   已复制错误信息: 'Error copied',
-  '显示的是上一次成功读取的数据': 'Showing the last successfully loaded data',
+  显示的是上一次成功读取的数据: 'Showing the last successfully loaded data',
+  全表: 'Entire table',
+  '导出期间列已改变，请刷新表后重新导出':
+    'Columns changed during export. Refresh the table and export again.',
+  目标页码: 'Page number',
+  跳转到指定页: 'Go to page',
+  '第 {page} 页，跳转到指定页': 'Page {page}, go to page',
 }

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, reactive, toRefs } from 'vue'
+import { computed, onBeforeUnmount, reactive, shallowRef, toRefs } from 'vue'
 import { save } from '@tauri-apps/plugin-dialog'
 import { useI18n } from 'vue-i18n'
 import AppButton from '@/components/ui/AppButton.vue'
@@ -23,12 +23,24 @@ import {
 import { enqueueDatabaseDataExport } from '@/services/database-export'
 import { IS_TAURI } from '@/utils/window'
 
-const props = defineProps<{
-  data: DatabaseExportData
-  disabled?: boolean
-  loadAll?: () => DatabaseExportLoader
-}>()
+const props = withDefaults(
+  defineProps<{
+    data: DatabaseExportData
+    disabled?: boolean
+    /** 表的行数据尚未成功读取时，仍可导出已加载的字段字典。 */
+    rowsAvailable?: boolean
+    loadAll?: () => DatabaseExportLoader | undefined
+  }>(),
+  { rowsAvailable: true }
+)
 const { t } = useI18n()
+// 当前配置所指向的已提交结果。后台刷新表或重新执行查询会替换父组件的数据。
+const selection = shallowRef<{
+  format: DatabaseDataExportFormat
+  data: DatabaseExportData
+  loadAll?: DatabaseExportLoader
+} | null>(null)
+const format = computed(() => selection.value?.format)
 // 响应式状态
 const state = reactive({
   // 导出格式菜单及其定位。
@@ -37,8 +49,6 @@ const state = reactive({
   x: 0,
   // 菜单纵坐标。
   y: 0,
-  // 待确认的文件格式。
-  format: null as DatabaseDataExportFormat | null,
   // 表格默认导出符合筛选的全部已提交数据。
   scope: 'all',
   // SQL 插入语句的目标表名。
@@ -54,7 +64,7 @@ const state = reactive({
   // 导出失败的原因。
   error: '',
 })
-const { menu, x, y, format, scope, tableName, busy, error } = toRefs(state)
+const { menu, x, y, scope, tableName, busy, error } = toRefs(state)
 // 格式图标直接放在菜单旁边，复用现有图标与主题颜色，便于集中调整。
 const formatIcons = {
   sql: { icon: 'lucide:database', iconTone: 'blue' },
@@ -72,15 +82,18 @@ const items = computed<ContextMenuItem[]>(() =>
     id: format.id,
     ...formatIcons[format.id],
     label: format.id === 'dictionary' ? t('数据字典') : format.label,
+    disabled: format.id !== 'dictionary' && !props.rowsAvailable,
   }))
 )
 const fileName = computed(() =>
   databaseExportFileName(
     state.fileBase,
-    databaseExportFormats.find(item => item.id === state.format)?.extension ||
+    databaseExportFormats.find(item => item.id === format.value)?.extension ||
       'sql',
     {
-      database: state.includeDatabaseName ? props.data.schema : undefined,
+      database: state.includeDatabaseName
+        ? selection.value?.data.schema
+        : undefined,
       date: state.includeDate,
       time: state.includeTime,
     },
@@ -110,12 +123,25 @@ function open(event: MouseEvent): void {
   state.menu = true
 }
 /**
- * 选择导出格式后打开范围确认弹窗，并用当前表名初始化 SQL 目标表名。
- * 同时清除上一次导出选择中的错误信息，便于用户重新配置并重试。
+ * 选定格式时固定显示的列、行和查询条件，文件名和导出任务始终使用这一次选择。
  */
 function choose(id: string): void {
-  state.format =
-    databaseExportFormats.find(format => format.id === id)?.id ?? null
+  const format = databaseExportFormats.find(item => item.id === id)?.id
+  if (!format || props.disabled || !props.data.columns.length) return
+  if (format !== 'dictionary' && !props.rowsAvailable) return
+  const columns =
+    format === 'dictionary'
+      ? (props.data.detail?.columns ?? props.data.columns)
+      : props.data.columns
+  selection.value = {
+    format,
+    data: {
+      ...props.data,
+      columns: columns.map(column => ({ ...column })),
+      rows: format === 'dictionary' ? [] : props.data.rows.slice(),
+    },
+    loadAll: format === 'dictionary' ? undefined : props.loadAll?.(),
+  }
   state.tableName = props.data.name
   state.fileBase = props.data.name
   state.fileTime = new Date()
@@ -123,27 +149,26 @@ function choose(id: string): void {
 }
 /** 关闭当前导出配置弹窗；已加入文件传输队列的后台任务继续运行。 */
 function close(): void {
-  state.format = null
+  selection.value = null
+  state.busy = false
 }
+// 关闭表标签后忽略未返回的保存位置，已入队的任务由传输中心接管。
+onBeforeUnmount(close)
 /**
- * 确认导出时固定当前数据、筛选条件与格式，选择保存位置后加入文件传输队列。
+ * 将当前导出配置和打开时固定的数据交给传输中心，选择保存位置后再入队。
  * 取消文件选择时不创建任务；选定路径后关闭配置弹窗，由传输中心展示后续进度。
  * 文件选择期间阻止重复提交，选择失败时保留弹窗并显示错误原因。
  */
 async function run(): Promise<void> {
-  const format = state.format
-  if (!format || state.busy || (format === 'sql' && !state.tableName.trim()))
+  const selected = selection.value
+  if (
+    !selected ||
+    state.busy ||
+    (selected.format === 'sql' && !state.tableName.trim())
+  )
     return
-  // 入队前拍下数据和筛选条件，排队期间切页或关闭标签不改变导出目标。
-  const source = {
-    ...props.data,
-    columns: props.data.columns.map(column => ({ ...column })),
-    rows: props.data.rows.slice(),
-  }
-  const loadAll =
-    format !== 'dictionary' && state.scope === 'all'
-      ? props.loadAll?.()
-      : undefined
+  const { data, format } = selected
+  const loadAll = state.scope === 'all' ? selected.loadAll : undefined
   const tableName = state.tableName.trim()
   const definition = databaseExportFormats.find(item => item.id === format)!
   const defaultPath = fileName.value
@@ -158,19 +183,19 @@ async function run(): Promise<void> {
           ],
         })
       : defaultPath
-    if (!path) return
+    if (!path || selection.value !== selected) return
     void enqueueDatabaseDataExport({
-      data: source,
+      data,
       format,
       tableName,
       path,
       loadAll,
     })
-    state.format = null
+    close()
   } catch (error) {
-    state.error = errorMessage(error)
+    if (selection.value === selected) state.error = errorMessage(error)
   } finally {
-    state.busy = false
+    if (selection.value === selected) state.busy = false
   }
 }
 </script>
@@ -202,7 +227,7 @@ async function run(): Promise<void> {
     @select="choose"
   />
   <AppDialog
-    v-if="format !== null"
+    v-if="selection && format"
     :title="t('导出数据')"
     @close="close"
   >
@@ -224,7 +249,11 @@ async function run(): Promise<void> {
             {{ databaseExportFormats.find(item => item.id === format)?.label }}
           </p>
           <p class="text-txt-3 mt-1 truncate font-mono text-[11px]">
-            {{ data.schema ? `${data.schema}.${data.name}` : data.name }}
+            {{
+              selection.data.schema
+                ? `${selection.data.schema}.${selection.data.name}`
+                : selection.data.name
+            }}
           </p>
         </div>
         <AppIcon
@@ -235,7 +264,7 @@ async function run(): Promise<void> {
       </div>
       <AppSelect
         icon="lucide:scan"
-        v-if="loadAll && format !== 'dictionary'"
+        v-if="selection.loadAll"
         v-model="scope"
         :label="t('导出范围')"
         :options="scopeOptions"
@@ -259,7 +288,7 @@ async function run(): Promise<void> {
         />
         <div class="flex flex-wrap gap-x-4 gap-y-2">
           <AppCheckbox
-            v-if="data.schema"
+            v-if="selection.data.schema"
             v-model="state.includeDatabaseName"
             :label="t('包含数据库名')"
             :disabled="busy"
@@ -302,7 +331,7 @@ async function run(): Promise<void> {
         }}
       </p>
       <p
-        v-if="data.truncated"
+        v-if="selection.data.truncated"
         class="text-amber text-xs"
       >
         {{ t('查询结果已达行数上限，导出仅包含已返回的数据') }}
@@ -314,7 +343,7 @@ async function run(): Promise<void> {
         :disabled="busy"
       />
       <p
-        v-if="loadAll && format !== 'dictionary'"
+        v-if="selection.loadAll"
         class="text-txt-4 text-xs"
       >
         {{ t('导出已提交的数据，未提交的单元格修改不包含在内') }}

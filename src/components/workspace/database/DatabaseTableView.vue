@@ -50,6 +50,7 @@ import type {
   DatabaseReferencingKey,
   DatabaseRowPage,
   DatabaseTableDetail,
+  MutationRequest,
   RowFilter,
   RowFilterOperator,
   RowMutation,
@@ -80,6 +81,7 @@ import {
 } from '@/utils/database-grid'
 import DatabaseValueInput from '@/components/workspace/database/database-value-input.vue'
 import DatabaseExportMenu from '@/components/workspace/database/DatabaseExportMenu.vue'
+import DatabasePageJump from '@/components/workspace/database/database-page-jump.vue'
 import type {
   DatabaseExportData,
   DatabaseExportLoader,
@@ -115,6 +117,10 @@ const emit = defineEmits<{
  * 翻页时也只触发一次更新。修改一律走 edits / deletedRows，不直接改 rows。
  */
 const page = shallowRef<DatabaseRowPage | null>(null)
+type PageQuery = ReturnType<typeof currentPageQuery>
+/** 已显示的行与其查询条件必须一起更新；重试单独保留失败时的目标。 */
+const displayedQuery = shallowRef<PageQuery | null>(null)
+let failedQuery: PageQuery | undefined
 
 const state = reactive({
   detail: null as DatabaseTableDetail | null,
@@ -145,7 +151,11 @@ const whereDraft = reactive({ open: false, value: '' })
 const edits = reactive(new Map<string, string | null>())
 const deletedRows = reactive(new Set<number>())
 const insertedRows = reactive<Array<Record<string, string | null>>>([])
-const confirmOpen = shallowRef(false)
+// 一次确认对应一次预览，提交时使用相同的会话、目标和改动快照。
+const pendingSave = shallowRef<{
+  sessionId: string
+  request: MutationRequest
+} | null>(null)
 // 确认弹窗里展示的待执行 SQL；预览失败时为空，不阻塞提交
 const previewStatements = shallowRef<string[]>([])
 const previewText = computed(() =>
@@ -154,6 +164,7 @@ const previewText = computed(() =>
 
 let loadRevision = 0
 let pageRevision = 0
+let countRevision = 0
 /** 已应用过的 filterNonce，手动刷新时不再把跳转条件重新套回来。 */
 let appliedFilterNonce: number | undefined
 
@@ -161,34 +172,39 @@ const exportData = computed<DatabaseExportData>(() => ({
   name: props.object.name,
   schema: props.object.schema,
   databaseKind: props.databaseKind ?? 'mysql',
-  columns: state.detail?.columns ?? page.value?.columns ?? [],
+  columns: page.value?.columns.length
+    ? page.value.columns
+    : (state.detail?.columns ?? []),
   rows: page.value?.rows ?? [],
   detail: state.detail,
 }))
-/** 固定导出目标与筛选，每次最多读取 200 行；等待编码写入后再取下一批，关闭标签也不影响任务。 */
-function loadAllExportRows(): DatabaseExportLoader {
+/** 固定可见页的查询与列顺序，按批写入；表结构变更时停止，避免值落在错误的列下。 */
+function loadAllExportRows(): DatabaseExportLoader | undefined {
+  const query = displayedQuery.value
+  if (!query) return
   const data = { ...exportData.value, rows: [] as Array<Array<string | null>> }
   const sessionId = props.sessionId
   const databaseName = props.databaseName || props.object.schema
-  const request = {
-    schema: props.object.schema,
-    table: props.object.name,
-    filters: state.filters.map(filter => ({ ...filter })),
-    matchAny: state.matchAny,
-    whereSql: state.whereSql || undefined,
-    sort: state.sort ? { ...state.sort } : undefined,
-    limit: 200,
-  }
   return async ({ signal, onProgress, onRows }) => {
+    signal.throwIfAborted()
     const owned = await database.forkSession(sessionId, databaseName)
     try {
       let offset = 0
       while (!signal.aborted) {
         const page = await database.fetchRows(owned.sessionId, {
-          ...request,
+          ...query,
           offset,
+          limit: 200,
         })
         if (signal.aborted) throw new Error('Export cancelled')
+        if (
+          page.rows.length &&
+          (page.columns.length !== data.columns.length ||
+            page.columns.some(
+              (column, index) => column.name !== data.columns[index]?.name
+            ))
+        )
+          throw new Error(t('导出期间列已改变，请刷新表后重新导出'))
         if (onRows) await onRows(page.rows)
         else data.rows.push(...page.rows)
         onProgress(offset + page.rows.length)
@@ -271,6 +287,8 @@ const OPERATOR_SYMBOLS: Record<RowFilterOperator, string> = {
 const hasActiveFilter = computed(
   () => state.filters.length > 0 || Boolean(state.whereSql)
 )
+// 数据上方的条件标签跟随已经显示的行，新的筛选仍可在读取期间继续输入。
+const visibleFilter = computed(() => displayedQuery.value ?? state)
 /** 空结果的文案：区分筛选无结果、翻过末页和表本身为空。 */
 const emptyMessage = computed(() => {
   if (hasActiveFilter.value) return t('没有符合筛选条件的数据')
@@ -368,12 +386,22 @@ usePublishDatabaseSelection(
   () => toStatusSelection(selection.stats.value),
   () => scroller.value
 )
-const canInsert = computed(() => state.detail?.kind === 'table')
+/** 只有完整加载的当前页接受改动，以免按旧页行号暂存的输入落到下一页。 */
+const canInsert = computed(
+  () =>
+    state.detail?.kind === 'table' &&
+    !!page.value &&
+    !state.loading &&
+    !state.pageLoading &&
+    !state.error &&
+    !state.mutationLoading &&
+    !pendingSave.value
+)
 const canEditExisting = computed(
   () => canInsert.value && Boolean(state.detail?.primaryKey.length)
 )
-const pageNumber = computed(
-  () => Math.floor(state.offset / Number(state.pageSize)) + 1
+const pageNumber = computed(() =>
+  page.value ? Math.floor(page.value.offset / page.value.limit) + 1 : 1
 )
 const estimatedCount = computed(
   () =>
@@ -418,7 +446,6 @@ const columnMenuItems = computed<ContextMenuItem[]>(() => {
   ]
 })
 const rowMenuItems = computed<ContextMenuItem[]>(() => {
-  const busy = state.pageLoading || state.mutationLoading
   if (rowMenu.inserted)
     return [
       {
@@ -426,7 +453,7 @@ const rowMenuItems = computed<ContextMenuItem[]>(() => {
         label: t('移除新增行'),
         icon: 'lucide:trash-2',
         danger: true,
-        disabled: busy || !insertedRows[rowMenu.row],
+        disabled: !canInsert.value || !insertedRows[rowMenu.row],
       },
     ]
   const deleted = deletedRows.has(rowMenu.row)
@@ -436,8 +463,7 @@ const rowMenuItems = computed<ContextMenuItem[]>(() => {
       label: deleted ? t('撤销删除') : t('标记删除'),
       icon: deleted ? 'lucide:undo-2' : 'lucide:trash-2',
       danger: !deleted,
-      disabled:
-        busy || !canEditExisting.value || !page.value?.rows[rowMenu.row],
+      disabled: !canEditExisting.value || !page.value?.rows[rowMenu.row],
     },
   ]
 })
@@ -573,6 +599,7 @@ function cancelEdit(): void {
 
 /** Tab / Shift+Tab：编辑焦点移到相邻单元格，行尾折到下一行，跳过已标记删除的行。 */
 function moveEdit(rowIndex: number, columnIndex: number, delta: 1 | -1): void {
+  if (!canEditExisting.value) return
   const columns = gridColumns.value.length
   const rows = page.value?.rows.length ?? 0
   let row = rowIndex
@@ -604,8 +631,13 @@ function clearChanges(): void {
   viewerGeneration.value += 1
 }
 
+/** 切换或重载表结构时立即废弃上一视图的分页读取和重试条件。 */
 async function loadDetailAndRows(): Promise<void> {
   const revision = ++loadRevision
+  pageRevision++
+  state.pageLoading = false
+  displayedQuery.value = null
+  failedQuery = undefined
   state.loading = true
   state.error = ''
   state.detail = null
@@ -622,7 +654,7 @@ async function loadDetailAndRows(): Promise<void> {
   state.whereSql = ''
   whereDraft.value = ''
   whereDraft.open = false
-  state.exactCount = null
+  invalidateRowCount()
   clearChanges()
   if (
     isView.value &&
@@ -653,35 +685,66 @@ async function loadDetailAndRows(): Promise<void> {
   }
 }
 
-async function loadRows(): Promise<void> {
+/** 固定本次读取的表、分页、排序和筛选，后续输入不改变在途或待重试的请求。 */
+function currentPageQuery() {
+  return {
+    schema: props.object.schema,
+    table: props.object.name,
+    offset: state.offset,
+    limit: Number(state.pageSize),
+    sort: state.sort ? { ...state.sort } : undefined,
+    filters: state.filters.map(filter => ({ ...filter })),
+    matchAny: state.matchAny,
+    whereSql: state.whereSql || undefined,
+  }
+}
+
+/** 将分页和筛选控件对齐可见的页，保留仍在编辑的 WHERE 草稿。 */
+function showPageQuery(query: PageQuery): void {
+  state.offset = query.offset
+  state.pageSize = String(query.limit)
+  state.sort = query.sort ? { ...query.sort } : null
+  state.filters = query.filters.map(filter => ({ ...filter }))
+  state.matchAny = query.matchAny
+  state.whereSql = query.whereSql ?? ''
+}
+
+/** 仅采用最新一次读行响应；失败时恢复已显示页的条件，并记住用户想重试的请求。 */
+async function loadRows(request = currentPageQuery()): Promise<void> {
   if (!props.sessionId) return
   const revision = ++pageRevision
+  failedQuery = undefined
   state.pageLoading = true
   state.error = ''
   try {
-    const next = await database.fetchRows(props.sessionId, {
-      schema: props.object.schema,
-      table: props.object.name,
-      offset: state.offset,
-      limit: Number(state.pageSize),
-      sort: state.sort ?? undefined,
-      filters: state.filters,
-      matchAny: state.matchAny,
-      whereSql: state.whereSql || undefined,
-    })
+    const next = await database.fetchRows(props.sessionId, request)
     if (revision === pageRevision) {
+      displayedQuery.value = {
+        ...request,
+        offset: next.offset,
+        limit: next.limit,
+      }
+      showPageQuery(displayedQuery.value)
       page.value = next
       flashRows.value = new Set()
       resetScroll()
     }
   } catch (error) {
     if (revision === pageRevision) {
+      failedQuery = request
+      if (displayedQuery.value) showPageQuery(displayedQuery.value)
       state.error = database.errorMessage(error)
-      toast.error({ title: t('读取表数据失败'), description: state.error })
+      if (state.activePanel !== 'data')
+        toast.error({ title: t('读取表数据失败'), description: state.error })
     }
   } finally {
     if (revision === pageRevision) state.pageLoading = false
   }
+}
+
+/** 原地重试刚才失败的请求，即使控件已回到旧页也保留用户选择的目标。 */
+function retryRows(): void {
+  if (failedQuery) void loadRows(failedQuery)
 }
 
 /** 改动筛选条件的统一入口：经未提交改动确认后修改条件，并回到第一页重新读取。 */
@@ -785,9 +848,18 @@ function filterValueText(filter: RowFilter): string {
   return filter.value
 }
 
-function changePage(direction: -1 | 1): void {
-  const next = Math.max(0, state.offset + direction * Number(state.pageSize))
-  if (next === state.offset) return
+/** 按可见页的实际大小跳转；输入页码和前后翻页共用未提交改动确认。 */
+function goToPage(number: number): void {
+  const current = page.value
+  if (
+    !current ||
+    state.pageLoading ||
+    !Number.isSafeInteger(number) ||
+    number < 1
+  )
+    return
+  const next = (number - 1) * current.limit
+  if (!Number.isSafeInteger(next) || next === current.offset) return
   guardChanges(() => {
     state.offset = next
     clearChanges()
@@ -795,6 +867,7 @@ function changePage(direction: -1 | 1): void {
   })
 }
 
+/** 循环切换列的排序方向，重新读取时从第一页开始。 */
 function toggleSort(column: string): void {
   guardChanges(() => {
     state.sort =
@@ -811,7 +884,7 @@ function toggleSort(column: string): void {
 
 /** 分页大小经由确认守卫切换，取消时下拉框保持原值。 */
 const pageSizeModel = computed({
-  get: () => state.pageSize,
+  get: () => (page.value ? String(page.value.limit) : state.pageSize),
   set: (value: string) => {
     if (value === state.pageSize) return
     guardChanges(() => {
@@ -840,7 +913,9 @@ let guardedAction: (() => void) | null = null
 /** 从守卫里选择“提交并继续”时，提交成功后再执行被挂起的操作。 */
 let afterCommit: (() => void) | null = null
 
+/** 确认或提交期间固定当前草稿，其余切页和筛选先经过未提交改动确认。 */
 function guardChanges(action: () => void): void {
+  if (state.mutationLoading || pendingSave.value) return
   if (!hasChanges.value) {
     action()
     return
@@ -880,28 +955,19 @@ function commitAndContinue(): void {
 /** 放弃时保留一份快照（连同当时的页数据与查询条件），可以撤销一次。 */
 interface DiscardedChanges {
   page: DatabaseRowPage | null
-  offset: number
-  pageSize: string
-  sort: RowSort | null
-  filters: RowFilter[]
-  matchAny: boolean
-  whereSql: string
+  query: PageQuery
   edits: Array<[string, string | null]>
   deleted: number[]
   inserted: Array<Record<string, string | null>>
 }
 const discarded = shallowRef<DiscardedChanges | null>(null)
 
+/** 暂存用户放弃的草稿和视图，以便稍后恢复到原页。 */
 function discardChanges(): void {
-  if (!hasChanges.value) return
+  if (!hasChanges.value || state.mutationLoading || pendingSave.value) return
   discarded.value = {
     page: page.value,
-    offset: state.offset,
-    pageSize: state.pageSize,
-    sort: state.sort ? { ...state.sort } : null,
-    filters: state.filters.map(filter => ({ ...filter })),
-    matchAny: state.matchAny,
-    whereSql: state.whereSql,
+    query: displayedQuery.value ?? currentPageQuery(),
     edits: [...edits],
     deleted: [...deletedRows],
     inserted: insertedRows.map(row => ({ ...row })),
@@ -916,14 +982,12 @@ function restoreDiscarded(): void {
   if (!snapshot || hasChanges.value) return
   pageRevision += 1
   state.pageLoading = false
+  state.error = ''
+  failedQuery = undefined
+  displayedQuery.value = snapshot.query
+  showPageQuery(snapshot.query)
   page.value = snapshot.page
-  state.offset = snapshot.offset
-  state.pageSize = snapshot.pageSize
-  state.sort = snapshot.sort
-  state.filters = snapshot.filters
-  state.matchAny = snapshot.matchAny
-  state.whereSql = snapshot.whereSql
-  whereDraft.value = snapshot.whereSql
+  whereDraft.value = state.whereSql
   clearChanges()
   for (const [key, value] of snapshot.edits) edits.set(key, value)
   for (const row of snapshot.deleted) deletedRows.add(row)
@@ -956,7 +1020,13 @@ function handleScroll(): void {
     scrollTop.value = scroller.value?.scrollTop ?? 0
   })
 }
-onBeforeUnmount(() => cancelAnimationFrame(scrollFrame))
+// 关闭标签后不再采纳迟到的结构、分页、计数及关联写入回调。
+onBeforeUnmount(() => {
+  loadRevision++
+  pageRevision++
+  invalidateRowCount()
+  cancelAnimationFrame(scrollFrame)
+})
 
 /** 换页或恢复快照后把表格滚回顶部，并同步虚拟窗口的滚动位置。 */
 function resetScroll(): void {
@@ -1015,22 +1085,33 @@ function revealRow(rowIndex: number): void {
   scrollTop.value = element.scrollTop
 }
 
+/** 刷新表结构或提交增删后废弃旧的全表计数，防止迟到的结果覆盖新统计。 */
+function invalidateRowCount(): void {
+  countRevision++
+  state.countLoading = false
+  state.exactCount = null
+}
+
+/** 仅应用户请求统计整表行数，统计成功或失败均保留网格自己的读取状态。 */
 async function calculateCount(): Promise<void> {
+  if (!props.sessionId || !state.detail || state.countLoading) return
+  const revision = ++countRevision
   state.countLoading = true
-  state.error = ''
   try {
-    state.exactCount = await database.countRows(
+    const count = await database.countRows(
       props.sessionId,
       props.object.schema,
       props.object.name
     )
+    if (revision === countRevision) state.exactCount = count
   } catch (error) {
+    if (revision !== countRevision) return
     toast.error({
       title: t('统计行数失败'),
       description: database.errorMessage(error),
     })
   } finally {
-    state.countLoading = false
+    if (revision === countRevision) state.countLoading = false
   }
 }
 
@@ -1038,11 +1119,13 @@ function cellKey(rowIndex: number, columnIndex: number): string {
   return `${rowIndex}:${columnIndex}`
 }
 
+/** 仅在当前可编辑页按行列写入草稿，忽略旧编辑器迟到的提交。 */
 function setCellValue(
   rowIndex: number,
   columnIndex: number,
   value: string | null
 ): void {
+  if (!canEditExisting.value) return
   const original = page.value?.rows[rowIndex]?.[columnIndex] ?? null
   const key = cellKey(rowIndex, columnIndex)
   if (value === original) edits.delete(key)
@@ -1056,7 +1139,7 @@ function setInsertedValue(
   value: string | null
 ): void {
   const row = insertedRows[rowIndex]
-  if (row) row[column] = value
+  if (canInsert.value && row) row[column] = value
 }
 
 /** 使用可追踪的属性存在判断，未填写字段仍交给数据库默认值。 */
@@ -1082,17 +1165,21 @@ function primaryKeys(row: Array<string | null>): CellValue[] {
   })
 }
 
-/** 生成当前暂存变更；显式 NULL、空字符串与未填写字段保持区分。 */
+/** 按表格顺序生成暂存变更，只遍历有草稿的行；显式 NULL、空字符串与未填写字段保持区分。 */
 function buildMutations(): RowMutation[] {
   const detail = state.detail
   const current = page.value
   if (!detail || !current) return []
 
   const mutations: RowMutation[] = []
-  current.rows.forEach((row, rowIndex) => {
+  const changedRows = new Set(deletedRows)
+  for (const key of edits.keys()) changedRows.add(parseInt(key, 10))
+  for (const rowIndex of [...changedRows].sort((a, b) => a - b)) {
+    const row = current.rows[rowIndex]
+    if (!row) continue
     if (deletedRows.has(rowIndex)) {
       mutations.push({ type: 'delete', keys: primaryKeys(row) })
-      return
+      continue
     }
 
     const changes: CellValue[] = []
@@ -1103,7 +1190,7 @@ function buildMutations(): RowMutation[] {
     })
     if (changes.length)
       mutations.push({ type: 'update', keys: primaryKeys(row), changes })
-  })
+  }
 
   for (const row of insertedRows) {
     const values = detail.columns.flatMap((column): CellValue[] => {
@@ -1117,25 +1204,29 @@ function buildMutations(): RowMutation[] {
   return mutations
 }
 
-/** 打开提交确认，并异步渲染将要执行的 SQL 供用户核对。 */
+/** 取消当前确认及其后续导航，晚到的 SQL 预览随快照失效。 */
 function cancelSave(): void {
-  confirmOpen.value = false
+  pendingSave.value = null
   afterCommit = null
 }
 
+/** 固定即将提交的改动；只在相同确认框内展示对应的 SQL。 */
 function requestSave(): void {
-  if (!pendingMutationCount.value) return
+  if (!canInsert.value || !pendingMutationCount.value) return
   previewStatements.value = []
-  confirmOpen.value = true
-  const mutations = buildMutations()
-  database
-    .previewMutations(props.sessionId, {
+  const save = {
+    sessionId: props.sessionId,
+    request: {
       schema: props.object.schema,
       table: props.object.name,
-      mutations,
-    })
+      mutations: buildMutations(),
+    },
+  }
+  pendingSave.value = save
+  database
+    .previewMutations(save.sessionId, save.request)
     .then(statements => {
-      if (confirmOpen.value) previewStatements.value = statements
+      if (pendingSave.value === save) previewStatements.value = statements
     })
     .catch(() => {
       // 预览只是辅助信息，失败时仍可直接提交
@@ -1200,28 +1291,31 @@ function changedRowIndexes(mutations: RowMutation[]): Set<number> {
   return indexes
 }
 
+/** 只提交用户确认过的快照，迟到的写入结果不影响已切换的连接或表。 */
 async function commitChanges(): Promise<void> {
-  const mutations = buildMutations()
-  confirmOpen.value = false
-  if (!mutations.length) return
+  const save = pendingSave.value
+  if (!save || state.mutationLoading) return
+  const revision = loadRevision
+  const { mutations } = save.request
+  pendingSave.value = null
 
   state.mutationLoading = true
-  state.error = ''
   try {
-    const result = await database.mutateRows(props.sessionId, {
-      schema: props.object.schema,
-      table: props.object.name,
-      mutations,
-    })
+    const result = await database.mutateRows(save.sessionId, save.request)
+    if (revision !== loadRevision) return
+    if (mutations.some(item => item.type !== 'update')) invalidateRowCount()
     clearChanges()
     discarded.value = null
     const next = afterCommit
     afterCommit = null
-    if (next) next()
-    else {
+    if (next) {
+      state.mutationLoading = false
+      next()
+    } else {
       // 提交后接着切页/筛选等操作时数据已换，不再闪烁；原地刷新才标出改动的行
       await loadRows()
-      flashRows.value = changedRowIndexes(mutations)
+      if (revision !== loadRevision) return
+      flashRows.value = state.error ? new Set() : changedRowIndexes(mutations)
       if (flashRows.value.size) startRowFlash()
     }
     toast.success(
@@ -1232,13 +1326,14 @@ async function commitChanges(): Promise<void> {
       })
     )
   } catch (error) {
+    if (revision !== loadRevision) return
     afterCommit = null
     toast.error({
       title: t('提交数据改动失败'),
       description: database.errorMessage(error),
     })
   } finally {
-    state.mutationLoading = false
+    if (revision === loadRevision) state.mutationLoading = false
   }
 }
 
@@ -1294,7 +1389,7 @@ function openCell(rowIndex: number, columnIndex: number): void {
 
 /** 选区内的单元格设为 NULL；跳过已删除行和不允许 NULL 的字段。 */
 function setRangeNull(range: GridRange): void {
-  if (!canEditExisting.value || state.mutationLoading) return
+  if (!canEditExisting.value) return
   let skipped = 0
   for (let row = range.top; row <= range.bottom; row += 1) {
     if (deletedRows.has(row)) continue
@@ -1557,17 +1652,19 @@ watch(
   [() => props.sessionId, () => props.object.schema, () => props.object.name],
   () => {
     discarded.value = null
-    afterCommit = null
+    cancelSave()
+    closeGuard()
+    state.mutationLoading = false
     void loadDetailAndRows()
   },
   { immediate: true }
 )
 
-/** 已打开的标签再次被外键跳转命中：替换条件，有未提交改动时先确认。 */
+/** 外键跳转复用标签时，等当前提交结束再应用最新条件；仍有草稿则先确认。 */
 watch(
-  () => props.filterNonce,
-  nonce => {
-    if (nonce === appliedFilterNonce) return
+  [() => props.filterNonce, () => state.mutationLoading, pendingSave],
+  ([nonce, saving, confirming]) => {
+    if (saving || confirming || nonce === appliedFilterNonce) return
     appliedFilterNonce = nonce
     const filters = (props.presetFilters ?? []).map(item => ({ ...item }))
     updateFilters(() => {
@@ -1627,11 +1724,12 @@ watch(
       <div class="flex-1" />
       <DatabaseExportMenu
         :data="exportData"
+        :rows-available="!!page"
         :load-all="loadAllExportRows"
         :disabled="state.loading || state.pageLoading || state.mutationLoading"
       />
       <span
-        v-if="!canEditExisting && state.detail?.kind === 'table'"
+        v-if="state.detail?.kind === 'table' && !state.detail.primaryKey.length"
         class="text-amber mr-1 text-[10px]"
         :title="t('当前表没有主键，现有行无法安全定位')"
       >
@@ -1776,8 +1874,9 @@ watch(
               @click="viewerOpen = !viewerOpen"
             />
             <AppButton
-              v-if="canInsert"
+              v-if="state.detail?.kind === 'table'"
               size="sm"
+              :disabled="!canInsert"
               @click="insertedRows.push({})"
             >
               <AppIcon
@@ -1788,7 +1887,7 @@ watch(
             </AppButton>
             <AppButton
               size="sm"
-              :disabled="!pendingMutationCount || state.mutationLoading"
+              :disabled="!pendingMutationCount || !canInsert"
               @click="requestSave"
             >
               <AppIcon
@@ -1804,13 +1903,15 @@ watch(
               icon="lucide:undo-2"
               :size="12"
               :title="t('放弃未提交改动')"
-              :disabled="!pendingMutationCount && !insertedRows.length"
+              :disabled="!hasChanges || state.mutationLoading || !!pendingSave"
               @click="discardChanges"
             />
             <AppButton
               v-if="discarded && !hasChanges"
               size="sm"
-              :disabled="state.loading || state.pageLoading"
+              :disabled="
+                state.loading || state.pageLoading || state.mutationLoading
+              "
               :title="t('撤销刚才的放弃，恢复当时的页面和改动')"
               @click="restoreDiscarded"
             >
@@ -1822,11 +1923,11 @@ watch(
             </AppButton>
           </div>
           <div
-            v-if="state.filters.length || state.whereSql"
+            v-if="visibleFilter.filters.length || visibleFilter.whereSql"
             class="border-line-soft flex shrink-0 flex-wrap items-center gap-1 border-b px-2 py-1"
           >
             <div
-              v-if="state.filters.length > 1"
+              v-if="visibleFilter.filters.length > 1"
               class="border-line-soft mr-1 flex overflow-hidden rounded border"
               role="group"
               :aria-label="t('条件之间的关系')"
@@ -1841,19 +1942,20 @@ watch(
                 :class="
                   cn(
                     'px-1.5 py-0.5 font-mono text-[10px] transition-colors',
-                    state.matchAny === option.value
+                    visibleFilter.matchAny === option.value
                       ? 'bg-violet/15 text-violet'
                       : 'text-txt-4 hover:bg-hover hover:text-txt-2'
                   )
                 "
-                :aria-pressed="state.matchAny === option.value"
+                :aria-pressed="visibleFilter.matchAny === option.value"
+                :disabled="state.pageLoading || state.mutationLoading"
                 @click="setMatchAny(option.value)"
               >
                 {{ option.label }}
               </AppButton>
             </div>
             <span
-              v-for="(filter, index) in state.filters"
+              v-for="(filter, index) in visibleFilter.filters"
               :key="`${filter.column}:${filter.operator}:${index}`"
               class="border-line-soft bg-raised text-txt-2 flex max-w-72 items-center gap-1 rounded border py-0.5 pr-0.5 pl-1.5 font-mono text-[10.5px]"
             >
@@ -1870,14 +1972,15 @@ watch(
                 icon="lucide:x"
                 :size="10"
                 :title="t('移除条件')"
+                :disabled="state.pageLoading || state.mutationLoading"
                 @click="removeFilter(index)"
               />
             </span>
             <span
-              v-if="state.whereSql"
+              v-if="visibleFilter.whereSql"
               class="border-violet/30 bg-violet/8 text-txt-2 max-w-96 truncate rounded border px-1.5 py-0.5 font-mono text-[10.5px]"
-              :title="state.whereSql"
-              >WHERE {{ state.whereSql }}</span
+              :title="visibleFilter.whereSql"
+              >WHERE {{ visibleFilter.whereSql }}</span
             >
           </div>
           <div
@@ -1914,7 +2017,7 @@ watch(
             @keydown="selection.handleKeydown"
           >
             <div
-              v-if="state.error && page && !state.pageLoading"
+              v-if="state.error && !state.pageLoading"
               role="alert"
               class="border-danger/30 bg-danger/10 sticky top-0 left-0 z-30 flex items-center gap-2 border-b px-3 py-1.5 text-[11px] backdrop-blur"
             >
@@ -1931,14 +2034,17 @@ watch(
                 :title="state.error"
                 >{{ state.error }}</span
               >
-              <span class="text-txt-4 shrink-0">
+              <span
+                v-if="page"
+                class="text-txt-4 shrink-0"
+              >
                 · {{ t('显示的是上一次成功读取的数据') }}</span
               >
               <div class="flex-1" />
               <AppButton
                 size="sm"
                 class="h-5 shrink-0"
-                @click="loadRows"
+                @click="retryRows"
               >
                 <AppIcon
                   name="lucide:rotate-cw"
@@ -1991,8 +2097,8 @@ watch(
                     "
                     tabindex="0"
                     :aria-sort="
-                      state.sort?.column === column.name
-                        ? state.sort.descending
+                      displayedQuery?.sort?.column === column.name
+                        ? displayedQuery.sort.descending
                           ? 'descending'
                           : 'ascending'
                         : 'none'
@@ -2005,9 +2111,9 @@ watch(
                     <span class="block truncate">
                       <span>{{ column.name }}</span>
                       <AppIcon
-                        v-if="state.sort?.column === column.name"
+                        v-if="displayedQuery?.sort?.column === column.name"
                         :name="
-                          state.sort?.descending
+                          displayedQuery.sort.descending
                             ? 'lucide:arrow-down'
                             : 'lucide:arrow-up'
                         "
@@ -2059,7 +2165,7 @@ watch(
                   :key="rowIndex"
                   :row="row"
                   :row-index="rowIndex"
-                  :number="state.offset + rowIndex + 1"
+                  :number="page.offset + rowIndex + 1"
                   :columns="gridColumns"
                   :can-edit="canEditExisting"
                   :deleted="deletedRows.has(rowIndex)"
@@ -2121,9 +2227,8 @@ watch(
                     class="group/cell border-line-soft relative border-r border-b p-0 last:border-r-0"
                   >
                     <DatabaseValueInput
-                        :model-value="
-                          insertedValue(rowIndex, column.name) ?? ''
-                        "
+                      :disabled="!canInsert"
+                      :model-value="insertedValue(rowIndex, column.name) ?? ''"
                       :data-type="column.dataType"
                       :placeholder="
                         column.autoIncrement
@@ -2146,6 +2251,7 @@ watch(
                           : 'right-1'
                       "
                       :title="t('设为 NULL')"
+                      :disabled="!canInsert"
                       @click="setInsertedValue(rowIndex, column.name, null)"
                       >NULL</AppButton
                     >
@@ -2158,7 +2264,8 @@ watch(
                 page &&
                 !page.rows.length &&
                 !insertedRows.length &&
-                !state.pageLoading
+                !state.pageLoading &&
+                !state.error
               "
               class="text-txt-4 flex flex-col items-center gap-3 py-12 text-xs"
             >
@@ -2196,22 +2303,28 @@ watch(
               icon="lucide:chevron-left"
               :size="12"
               :title="t('上一页')"
-              :disabled="state.offset === 0 || state.pageLoading"
-              @click="changePage(-1)"
+              :disabled="pageNumber <= 1 || state.pageLoading || state.mutationLoading"
+              @click="goToPage(pageNumber - 1)"
             />
-            <span>{{ t('database.page', { page: pageNumber }) }}</span>
+            <DatabasePageJump
+              :page="pageNumber"
+              :page-size="Number(pageSizeModel)"
+              :disabled="!page || state.loading || state.pageLoading || state.mutationLoading"
+              @jump="goToPage"
+            />
             <IconButton
               icon="lucide:chevron-right"
               :size="12"
               :title="t('下一页')"
-              :disabled="!page?.hasMore || state.pageLoading"
-              @click="changePage(1)"
+              :disabled="!page?.hasMore || state.pageLoading || state.mutationLoading"
+              @click="goToPage(pageNumber + 1)"
             />
             <div class="w-25">
               <AppSelect
                 icon="lucide:list-ordered"
                 v-model="pageSizeModel"
                 :label="t('分页大小')"
+                :disabled="state.pageLoading || state.mutationLoading"
                 :options="pageSizeOptions"
                 hide-label
                 compact
@@ -2225,8 +2338,10 @@ watch(
               variant="bare"
               class="text-txt-4 hover:bg-hover hover:text-txt-2 ml-1 rounded px-1.5 py-1"
               :disabled="state.countLoading"
+              :title="t('统计总行数')"
               @click="calculateCount"
             >
+              <span v-if="hasActiveFilter">{{ t('全表') }} · </span>
               {{
                 state.countLoading
                   ? t('统计中…')
@@ -2535,7 +2650,7 @@ watch(
     />
 
     <AppConfirmDialog
-      :open="confirmOpen"
+      :open="!!pendingSave"
       :title="t('提交数据改动？')"
       :description="
         t(
@@ -2590,10 +2705,8 @@ watch(
       :x="gridMenu.x"
       :y="gridMenu.y"
       :can-filter="menuCanFilter"
-      :can-edit="
-        canEditExisting && !state.pageLoading && !state.mutationLoading
-      "
-      :can-insert="canInsert && !state.mutationLoading"
+      :can-edit="canEditExisting"
+      :can-insert="canInsert"
       :can-follow="menuCanFollow"
       :referencing="menuReferencing"
       :deleted="menuRangeDeleted"

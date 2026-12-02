@@ -131,6 +131,7 @@
           }
           if (command === 'db_describe_object') return columns
           if (command === 'db_completion_columns') return ['id', 'message']
+          if (command === 'db_referencing_keys') return []
           if (command === 'db_table_detail')
             return {
               schema: args.schema,

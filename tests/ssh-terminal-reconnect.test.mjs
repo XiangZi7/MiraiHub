@@ -25,8 +25,11 @@ const nativeModule = dataModule(`
     native.output.set(id, callback)
     await native.handlers.openShell?.(options)
   }
-  export async function writeToShell(id, data) { native.written.push({id,data}) }
-  export async function resizeShell(id, cols, rows) { native.handlers.resize?.(id, cols, rows) }
+  export async function writeToShell(id, data) {
+    native.written.push({ id, data })
+    await native.handlers.write?.(id, data)
+  }
+  export async function resizeShell(id, cols, rows) { await native.handlers.resize?.(id, cols, rows) }
   export const errorMessage = error => error.message
 `)
 const xtermModule = dataModule(`
@@ -211,6 +214,79 @@ test('打开远端 PTY 期间网格变化时，连接后重新同步列数和行
     32,
   ])
 })
+
+test('PTY 打开期间远端已退出，迟到的就绪通知不会恢复连接或执行启动命令', async t => {
+  const api = fixture(t)
+  native.handlers.openShell = () => {
+    const notify = native.status.get(api.sessionId.value)
+    notify({ status: 'disconnected', reason: '会话已结束', exitCode: 1 })
+    notify({ status: 'connected' })
+  }
+
+  await api.connect(config, { startupCommand: 'pwd' })
+  assert.equal(api.status.value, 'disconnected')
+  assert.equal(api.error.value, '会话已结束')
+  assert.equal(api.term.value.focuses, 0)
+  assert.deepEqual(native.written, [])
+})
+
+test('旧会话调整窗口失败后，新会话只同步发生变化的网格', async t => {
+  const api = fixture(t)
+  const frame = t.mock.method(globalThis, 'requestAnimationFrame', () => 1)
+  const pending = Promise.withResolvers()
+  const resize = t.mock.fn(() => pending.promise)
+  native.handlers.resize = resize
+  await api.connect(config)
+  api.term.value.cols = 100
+  api.resize()
+  frame.mock.calls.at(-1).arguments[0]()
+  assert.deepEqual(resize.mock.calls[0].arguments, [
+    api.sessionId.value,
+    100,
+    24,
+  ])
+
+  await api.connect(config)
+  pending.reject(new Error('旧会话已关闭'))
+  await new Promise(resolve => setImmediate(resolve))
+  frame.mock.calls.at(-1).arguments[0]()
+  assert.equal(resize.mock.callCount(), 1)
+
+  resize.mock.mockImplementation(() => {})
+  api.term.value.cols = 110
+  api.resize()
+  frame.mock.calls.at(-1).arguments[0]()
+  assert.deepEqual(resize.mock.calls[1].arguments, [
+    api.sessionId.value,
+    110,
+    24,
+  ])
+})
+
+for (const method of ['sendInput', 'writeRaw']) {
+  test(`重连后忽略旧会话的 ${method} 写入错误，当前会话失败仍提示`, async t => {
+    const api = fixture(t)
+    await api.connect(config)
+    const pending = Promise.withResolvers()
+    native.handlers.write = () => pending.promise
+    api[method]('a')
+    await api.connect(config)
+    pending.reject(new Error('旧会话已关闭'))
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(api.status.value, 'connected')
+    assert.equal(api.error.value, '')
+
+    native.handlers.write = () => Promise.reject(new Error('当前会话写入失败'))
+    api[method]('b')
+    await new Promise(resolve => setImmediate(resolve))
+    assert.deepEqual(native.written.at(-1), {
+      id: api.sessionId.value,
+      data: 'b',
+    })
+    assert.equal(api.status.value, 'disconnected')
+    assert.equal(api.error.value, '当前会话写入失败')
+  })
+}
 
 test('补全纠正路径大小写时，合并的退格与替换文本保持输入镜像和提交命令一致', async t => {
   const api = fixture(t)

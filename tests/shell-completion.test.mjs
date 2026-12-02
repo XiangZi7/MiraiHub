@@ -105,6 +105,31 @@ test('SSH 中文路径补全保留已输入的多字节前缀，不向远端发�
   }
 })
 
+test('中文路径末尾的转义尚未写完时只撤回反斜杠，保留原有引用和完整字符', () => {
+  for (const [line, candidate, kind, expected] of [
+    ['cd 中文\\', "'中文 目录/'", 'directory', "\x7f' 目录/'"],
+    ['cat "中文\\', "'中文.txt'", 'file', '\x7f.txt" '],
+    ['cd 中文\\\\', "'中文\\目录/'", 'directory', '目录/'],
+    ["cd '中文\\", "'中文\\目录/'", 'directory', "目录/'"],
+  ]) {
+    const input = shellSuggestionInput(line, item(candidate, kind))
+    assert.equal(input, expected, line)
+    const completed = input.startsWith('\x7f')
+      ? line.slice(0, -1) + input.slice(1)
+      : line + input
+    assert.equal(
+      shellCompletionToken(completed.trimEnd()).value,
+      shellCompletionToken(candidate).value,
+      line
+    )
+  }
+  assert.equal(
+    shellSuggestionInput('cd A!B\\', item("'A!B dir/'")),
+    '\x7f'.repeat(4) + "'A!B dir/'",
+    '前缀含有未引用的历史展开时，仍需整词引用'
+  )
+})
+
 test('文件地址按实际父目录查询，不把当前目录项拼到其他路径上', () => {
   assert.deepEqual(filePathCompletionContext('/var/lo', '/root'), {
     directory: '/var/',

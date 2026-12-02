@@ -1,113 +1,9 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { createRenderer, h, markRaw, nextTick } from 'vue'
-import { dataModule, sourceLoader } from './helpers/source-module.mjs'
-// 表格虚拟滚动依赖动画帧，测试环境用定时器模拟。
-globalThis.requestAnimationFrame ??= callback => setTimeout(callback, 0)
-globalThis.cancelAnimationFrame ??= id => clearTimeout(id)
-const vue = JSON.stringify(import.meta.resolve('vue'))
-const api = dataModule(`
-  export const mock={preview:null};
-  const columns=[{name:'id',dataType:'int',autoIncrement:true,nullable:false},{name:'name',dataType:'varchar(100)',nullable:true},{name:'created_at',dataType:'datetime',nullable:true}];
-  export const tableDetail=async()=>({schema:'demo',name:'items',kind:'table',columns,primaryKey:['id'],indexes:[],foreignKeys:[]});
-  export const fetchRows=async()=>({columns,rows:[],offset:0,limit:100,hasMore:false});
-  export const previewMutations=async(_id,request)=>{mock.preview=request;return ['INSERT INTO items ...']};
-  export const errorMessage=String;
-`)
-const load = sourceLoader(
-  {
-    '@/api/database': api,
-    '@/composables/useToast': dataModule(
-      'export const toast={error(){},success(){}}'
-    ),
-    '@/components/workspace/database/database-value-input.vue': dataModule(
-      `import {h} from ${vue}; export default {props:['modelValue','dataType'],emits:['update:modelValue'],setup:(p,{emit})=>()=>h('input',{'data-type':p.dataType,value:p.modelValue,onInput:value=>emit('update:modelValue',value)})}`
-    ),
-  },
-  [
-    'src/components/workspace/database/DatabaseTableView.vue',
-    'src/components/ui/AppButton.vue',
-  ]
-)
-const { i18n } = await load('src/i18n/index.ts')
-const { default: Table } = await load(
-  'src/components/workspace/database/DatabaseTableView.vue'
-)
-const { mock } = await import(api)
-const node = (type, text = '') =>
-  markRaw({
-    type,
-    text,
-    props: {},
-    children: [],
-    parent: null,
-    querySelector: () => null,
-  })
-const renderer = createRenderer({
-  createElement: node,
-  createText: text => node('#text', text),
-  createComment: text => node('#comment', text),
-  setText: (el, text) => {
-    el.text = text
-  },
-  setElementText: (el, text) => {
-    el.text = text
-    el.children = []
-  },
-  patchProp: (el, key, _old, value) => {
-    el.props[key] = value
-  },
-  parentNode: el => el.parent,
-  // 插槽切换会删除 Fragment，宿主需返回真实兄弟节点并支持节点移动。
-  nextSibling: el =>
-    el.parent?.children[el.parent.children.indexOf(el) + 1] ?? null,
-  insert(el, parent, anchor) {
-    if (el.parent) el.parent.children.splice(el.parent.children.indexOf(el), 1)
-    el.parent = parent
-    const index = anchor ? parent.children.indexOf(anchor) : -1
-    parent.children.splice(index < 0 ? parent.children.length : index, 0, el)
-  },
-  remove(el) {
-    el.parent?.children.splice(el.parent.children.indexOf(el), 1)
-    el.parent = null
-  },
-})
-const all = el => [el, ...el.children.flatMap(all)]
-const text = el => el.text + el.children.map(text).join('')
-const flush = async () => {
-  for (let index = 0; index < 12; index++) await nextTick()
-}
+import { all, flush, mountTable, text } from './helpers/database-table.mjs'
+
 test('新增行第一次填写字段就启用提交，预览包含当前字段值，不需要额外新增行', async t => {
-  i18n.global.locale.value = 'zh-CN'
-  const root = node('root')
-  const app = renderer.createApp({
-    render: () =>
-      h(Table, {
-        sessionId: 'demo',
-        databaseKind: 'mysql',
-        object: {
-          schema: 'demo',
-          name: 'items',
-          kind: 'table',
-          identity: 'demo.items',
-        },
-      }),
-  })
-  const errors = []
-  app.config.errorHandler = error => errors.push(error)
-  app.use(i18n).mount(root)
-  t.after(() => {
-    try {
-      app.unmount()
-    } finally {
-      assert.deepEqual(errors, [])
-    }
-  })
-  await flush()
-  const button = label =>
-    all(root).find(
-      el => el.type === 'button' && text(el).trim().startsWith(label)
-    )
+  const { root, button, calls } = await mountTable(t)
   assert.equal(button('提交').props.disabled, true)
   button('新增行').props.onClick()
   await flush()
@@ -122,7 +18,7 @@ test('新增行第一次填写字段就启用提交，预览包含当前字段�
   await flush()
   button('提交').props.onClick()
   await flush()
-  assert.deepEqual(mock.preview.mutations, [
+  assert.deepEqual(calls.previewMutations[0][1].mutations, [
     {
       type: 'insert',
       values: [
@@ -131,4 +27,174 @@ test('新增行第一次填写字段就启用提交，预览包含当前字段�
       ],
     },
   ])
+})
+
+test('首次读行失败可以直接重试，读取成功后才显示空表状态', async t => {
+  let failure = 'row request timed out'
+  const { root, button, calls } = await mountTable(t, {
+    handlers: {
+      fetchRows(_id, { offset, limit }) {
+        if (failure) throw new Error(failure)
+        return {
+          columns: [{ name: 'id', dataType: 'int' }],
+          rows: [],
+          offset,
+          limit,
+          hasMore: false,
+        }
+      },
+    },
+  })
+  const alert = () => all(root).find(el => el.props.role === 'alert')
+  assert.ok(alert())
+  assert.match(text(alert()), /row request timed out/)
+  assert.doesNotMatch(text(alert()), /上一次成功读取的数据/)
+  assert.doesNotMatch(text(root), /这张表还没有数据/)
+
+  failure = ''
+  button('重试').props.onClick()
+  await flush()
+  assert.equal(alert(), undefined)
+  assert.match(text(root), /这张表还没有数据/)
+  assert.equal(calls.tableDetail.length, 1)
+  assert.equal(calls.fetchRows.length, 2)
+
+  failure = 'sort request timed out'
+  all(root)
+    .find(el => el.props['data-column'] === 'id')
+    .props.onClick()
+  await flush()
+  assert.match(text(alert()), /显示的是上一次成功读取的数据/)
+  assert.doesNotMatch(text(root), /这张表还没有数据/)
+})
+
+/** 通过实际行号和内容区分哪一份分页请求已经显示。 */
+function rowsFor({ offset, limit, sort, filters }) {
+  return {
+    columns: [{ name: 'id', dataType: 'int' }],
+    rows: [
+      [String(offset + 1) + (sort?.column || '') + (filters[0]?.value || '')],
+    ],
+    hasMore: true,
+    offset,
+    limit,
+    elapsedMs: 1,
+  }
+}
+
+test('翻页、换页大小和排序失败仍显示旧页，重试精确重放刚才的请求', async t => {
+  const { root, button, calls, handlers } = await mountTable(t, {
+    handlers: { fetchRows: (_id, request) => rowsFor(request) },
+  })
+  const find = predicate => all(root).find(predicate)
+  const byTitle = title => find(el => el.props.title === title)
+  const rowNumber = () => text(find(el => 'data-row-header' in el.props)).trim()
+  const pageSize = () => find(el => el.props['aria-label'] === '分页大小')
+  const header = () => find(el => el.props['data-column'] === 'id')
+  const pending = Promise.withResolvers()
+  handlers.fetchRows = () => pending.promise
+  byTitle('下一页').props.onClick()
+  await flush()
+  assert.match(text(root), /第 1 页/)
+  assert.equal(rowNumber(), '1')
+  pending.reject(new Error('timeout'))
+  await flush()
+  const failed = calls.fetchRows.at(-1)[1]
+  assert.equal(failed.offset, 100)
+  assert.match(text(root), /第 1 页/)
+  assert.equal(byTitle('上一页').props.disabled, true)
+  handlers.fetchRows = (_id, request) => rowsFor(request)
+  button('重试').props.onClick()
+  await flush()
+  assert.deepEqual(calls.fetchRows.at(-1)[1], failed)
+  assert.match(text(root), /第 2 页/)
+  assert.equal(rowNumber(), '101')
+
+  handlers.fetchRows = () => {
+    throw new Error('page size failed')
+  }
+  pageSize().props.onChange('50')
+  await flush()
+  assert.equal(pageSize().props.value, '100')
+  assert.equal(rowNumber(), '101')
+  header().props.onClick()
+  await flush()
+  assert.equal(header().props['aria-sort'], 'none')
+  assert.equal(calls.fetchRows.at(-1)[1].limit, 100)
+  handlers.fetchRows = (_id, request) => rowsFor(request)
+  button('重试').props.onClick()
+  await flush()
+  assert.equal(header().props['aria-sort'], 'ascending')
+  assert.equal(rowNumber(), '1')
+})
+
+test('外键跳转筛选失败后保留旧筛选，重试后才切换筛选和行', async t => {
+  const original = { column: 'id', operator: 'equals', value: 'original' }
+  const next = { ...original, value: 'updated' }
+  const { root, props, button, handlers, calls } = await mountTable(t, {
+    props: { filterNonce: 1, presetFilters: [original] },
+    handlers: { fetchRows: (_id, request) => rowsFor(request) },
+  })
+  handlers.fetchRows = () => {
+    throw new Error('filter failed')
+  }
+  props.presetFilters = [next]
+  props.filterNonce = 2
+  await flush()
+  assert.ok(all(root).some(el => el.props.title === 'original'))
+  assert.ok(!all(root).some(el => el.props.title === 'updated'))
+  handlers.fetchRows = (_id, request) => rowsFor(request)
+  button('重试').props.onClick()
+  await flush()
+  assert.deepEqual(calls.fetchRows.at(-1)[1].filters, [next])
+  assert.ok(all(root).some(el => el.props.title === 'updated'))
+  assert.match(text(root), /1updated/)
+
+  const pending = Promise.withResolvers()
+  handlers.fetchRows = () => pending.promise
+  all(root)
+    .find(el => el.props['aria-label'] === '筛选方式')
+    .props.onChange('isNull')
+  await flush()
+  button('添加条件').props.onClick()
+  await flush()
+  const remove = all(root).filter(el => el.props.title === '移除条件')
+  assert.equal(remove.length, 1)
+  assert.equal(remove[0].props.disabled, true)
+  pending.reject(new Error('append filter failed'))
+  await flush()
+  const request = calls.fetchRows.at(-1)[1]
+  assert.deepEqual(
+    request.filters.map(filter => filter.operator),
+    ['equals', 'isNull']
+  )
+  assert.equal(all(root).filter(el => el.props.title === '移除条件').length, 1)
+  assert.ok(all(root).some(el => el.props.title === 'updated'))
+})
+
+test('重连读取新结构期间旧行先返回，不会在新连接首次读行失败时展示旧页', async t => {
+  const { root, props, handlers } = await mountTable(t)
+  const old = Promise.withResolvers()
+  const detail = Promise.withResolvers()
+  const readDetail = handlers.tableDetail
+  handlers.fetchRows = () => old.promise
+  all(root)
+    .find(el => el.props['data-column'] === 'id')
+    .props.onClick()
+  props.sessionId = 'new'
+  handlers.tableDetail = async (...args) => {
+    await detail.promise
+    return readDetail(...args)
+  }
+  await flush()
+  old.resolve(rowsFor({ offset: 100, limit: 100, filters: [] }))
+  await flush()
+  handlers.fetchRows = () => {
+    throw new Error('new connection failed')
+  }
+  detail.resolve()
+  await flush()
+  assert.match(text(root), /new connection failed/)
+  assert.doesNotMatch(text(root), /显示的是上一次成功读取的数据/)
+  assert.ok(!all(root).some(el => 'data-row-header' in el.props))
 })
