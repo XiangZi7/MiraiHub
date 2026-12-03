@@ -577,22 +577,50 @@ test('preparing a database export shows feedback and prevents changing its targe
   )
 })
 
-test('switching changes the overview and ignores a late response from the previous database', async t => {
-  const oldObjects = deferred()
-  let requests = 0
+test('连续点击的数据库分别加载并展开，表清单跟随最后一次选择', async t => {
+  const alpha = deferred()
+  const beta = deferred()
+  const pending = { alpha, beta }
   const view = await fixture(t, {
     handlers: {
-      listObjects: () =>
-        ++requests === 1
-          ? oldObjects.promise
-          : Promise.resolve([object('beta')]),
+      listObjects: (_id, name) => pending[name].promise,
     },
   })
+  const row = name =>
+    all(view.tree()).find(
+      el => el.props['aria-level'] === '1' && el.props['data-tree-label'] === name
+    )
+
   await view.select('alpha')
   await view.select('beta')
-  assert.match(textOf(view.overview()), /beta_table/)
-  oldObjects.resolve([object('alpha')])
+  await view.select('alpha')
+  assert.equal(row('alpha').props['aria-selected'], true)
+  await view.select('beta')
+  for (const name of ['alpha', 'beta']) {
+    assert.equal(row(name).props['aria-busy'], true)
+    assert.equal(row(name).props['aria-expanded'], false)
+  }
+  assert.deepEqual(
+    mock.calls.filter(([method]) => method === 'listObjects'),
+    [
+      ['listObjects', 'db-browse', 'alpha'],
+      ['listObjects', 'db-browse', 'beta'],
+    ]
+  )
+
+  beta.resolve([object('beta')])
   await flush()
+  assert.equal(row('beta').props['aria-expanded'], true)
+  assert.equal(row('alpha').props['aria-busy'], true)
+  assert.match(textOf(view.overview()), /beta_table/)
+
+  alpha.resolve([object('alpha')])
+  await flush()
+  assert.equal(row('alpha').props['aria-expanded'], true)
+  assert.equal(row('alpha').props['aria-busy'], false)
+  assert.equal(row('beta').props['aria-selected'], true)
+  assert.match(textOf(view.tree()), /alpha_table/)
+  assert.match(textOf(view.tree()), /beta_table/)
   assert.match(textOf(view.overview()), /beta_table/)
   assert.doesNotMatch(textOf(view.overview()), /alpha_table/)
 })
@@ -703,6 +731,11 @@ test('rapid database changes serialize pool switches and keep the last selection
     mock.calls.filter(([name]) => name === 'useDatabase').map(call => call[2]),
     ['alpha']
   )
+  assert.deepEqual(
+    mock.calls.filter(([name]) => name === 'listObjects').map(call => call[2]),
+    ['alpha', 'beta'],
+    '两次点击立即开始读取各自的目录'
+  )
   firstSwitch.resolve(session('alpha'))
   await flush()
   assert.deepEqual(
@@ -711,6 +744,31 @@ test('rapid database changes serialize pool switches and keep the last selection
   )
   assert.match(textOf(view.overview()), /beta_table/)
   assert.doesNotMatch(textOf(view.overview()), /alpha_table/)
+})
+
+test('前一个数据库的目录失败后可重试，当前库仍可正常查看', async t => {
+  const firstLoad = deferred()
+  let attempts = 0
+  const view = await fixture(t, {
+    handlers: {
+      listObjects: async (_id, name) => {
+        if (name === 'alpha' && ++attempts === 1) return firstLoad.promise
+        return [object(name)]
+      },
+    },
+  })
+  await view.select('alpha')
+  await view.select('beta')
+  firstLoad.reject(new Error('fixture metadata failure'))
+  await flush()
+  assert.match(textOf(view.overview()), /beta_table/)
+  assert.doesNotMatch(textOf(view.overview()), /表列表加载失败/)
+  assert.doesNotMatch(textOf(view.tree()), /alpha_table/)
+
+  await view.select('alpha')
+  assert.equal(attempts, 2)
+  assert.match(textOf(view.overview()), /alpha_table/)
+  assert.match(textOf(view.tree()), /beta_table/)
 })
 
 test('a failed database selection can be retried from the table overview', async t => {

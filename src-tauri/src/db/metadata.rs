@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 
 use sqlx::mysql::{MySqlPool, MySqlRow};
 use sqlx::postgres::PgPool;
-use sqlx::{Decode, MySql, Row, ValueRef};
+use sqlx::{Decode, MySql, QueryBuilder, Row, ValueRef};
 
 use super::error::{DatabaseError, DatabaseResult};
 use super::manager::DatabasePool;
@@ -138,16 +138,49 @@ pub async fn list_databases(pool: &DatabasePool) -> DatabaseResult<Vec<String>> 
 
 /// 当前库里的表、视图、存储过程与函数。行数是统计信息里的估算值，不做精确 COUNT。
 pub async fn list_objects(pool: &DatabasePool) -> DatabaseResult<Vec<DatabaseObject>> {
+    list_objects_in_scope(pool, None).await
+}
+
+/// 读取目录对象；MySQL 可按明确的库名查询，空库名表示列出可见的非系统库对象。
+pub(crate) async fn list_objects_in_scope(
+    pool: &DatabasePool,
+    mysql_schema: Option<&str>,
+) -> DatabaseResult<Vec<DatabaseObject>> {
     match pool {
-        DatabasePool::Mysql(pool) => list_mysql_objects(pool).await,
+        DatabasePool::Mysql(pool) => list_mysql_objects(pool, mysql_schema).await,
         DatabasePool::Postgresql(pool) => list_postgresql_objects(pool).await,
         DatabasePool::Sqlite(pool) => sqlite_meta::list_objects(pool).await,
     }
 }
 
-/// 在同一次目录查询中读取表列表及其存储统计，避免逐表加载设计器详情。
-async fn list_mysql_objects(pool: &MySqlPool) -> DatabaseResult<Vec<DatabaseObject>> {
-    let table_rows = sqlx::query(&format!(
+/// 为 MySQL 表或例程目录添加库范围。列名来自固定的系统表字段，用户选择的库名作为参数绑定。
+fn push_mysql_object_scope<'a>(
+    query: &mut QueryBuilder<'a, MySql>,
+    column: &str,
+    schema: Option<&'a str>,
+) {
+    query.push(" WHERE ").push(column);
+    match schema {
+        Some("") => {
+            query.push(format!(" NOT IN ({MYSQL_SYSTEM_SCHEMAS})"));
+        }
+        Some(schema) => {
+            query.push(" = ").push_bind(schema);
+        }
+        None => {
+            query.push(format!(
+                " = DATABASE() OR (DATABASE() IS NULL AND {column} NOT IN ({MYSQL_SYSTEM_SCHEMAS}))"
+            ));
+        }
+    }
+}
+
+/// 按目标库读取表、存储统计和例程；内部调用未指定库时沿用连接的默认库。
+async fn list_mysql_objects(
+    pool: &MySqlPool,
+    schema: Option<&str>,
+) -> DatabaseResult<Vec<DatabaseObject>> {
+    let mut table_query = QueryBuilder::<MySql>::new(
         r#"
         SELECT TABLE_SCHEMA, TABLE_NAME, TABLE_TYPE,
                CAST(TABLE_ROWS AS SIGNED) AS ROW_ESTIMATE,
@@ -159,14 +192,15 @@ async fn list_mysql_objects(pool: &MySqlPool) -> DatabaseResult<Vec<DatabaseObje
                CAST(CREATE_TIME AS CHAR) AS CREATED_AT,
                CAST(UPDATE_TIME AS CHAR) AS UPDATED_AT
         FROM information_schema.tables
-        WHERE TABLE_SCHEMA = DATABASE()
-           OR (DATABASE() IS NULL AND TABLE_SCHEMA NOT IN ({MYSQL_SYSTEM_SCHEMAS}))
-        ORDER BY TABLE_SCHEMA, TABLE_TYPE, TABLE_NAME
-        "#
-    ))
-    .fetch_all(pool)
-    .await
-    .map_err(DatabaseError::Query)?;
+        "#,
+    );
+    push_mysql_object_scope(&mut table_query, "TABLE_SCHEMA", schema);
+    let table_rows = table_query
+        .push(" ORDER BY TABLE_SCHEMA, TABLE_TYPE, TABLE_NAME")
+        .build()
+        .fetch_all(pool)
+        .await
+        .map_err(DatabaseError::Query)?;
 
     let mut objects = table_rows
         .into_iter()
@@ -197,21 +231,22 @@ async fn list_mysql_objects(pool: &MySqlPool) -> DatabaseResult<Vec<DatabaseObje
         })
         .collect::<DatabaseResult<Vec<_>>>()?;
 
-    let routine_rows = sqlx::query(&format!(
+    let mut routine_query = QueryBuilder::<MySql>::new(
         r#"
         SELECT ROUTINE_SCHEMA, ROUTINE_NAME, ROUTINE_TYPE,
                NULLIF(ROUTINE_COMMENT, '') AS ROUTINE_COMMENT,
                CAST(CREATED AS CHAR) AS CREATED_AT,
                CAST(LAST_ALTERED AS CHAR) AS UPDATED_AT
         FROM information_schema.routines
-        WHERE ROUTINE_SCHEMA = DATABASE()
-           OR (DATABASE() IS NULL AND ROUTINE_SCHEMA NOT IN ({MYSQL_SYSTEM_SCHEMAS}))
-        ORDER BY ROUTINE_SCHEMA, ROUTINE_TYPE, ROUTINE_NAME
-        "#
-    ))
-    .fetch_all(pool)
-    .await
-    .map_err(DatabaseError::Query)?;
+        "#,
+    );
+    push_mysql_object_scope(&mut routine_query, "ROUTINE_SCHEMA", schema);
+    let routine_rows = routine_query
+        .push(" ORDER BY ROUTINE_SCHEMA, ROUTINE_TYPE, ROUTINE_NAME")
+        .build()
+        .fetch_all(pool)
+        .await
+        .map_err(DatabaseError::Query)?;
 
     for row in routine_rows {
         let routine_type = mysql_metadata_text(&row, "ROUTINE_TYPE")?;

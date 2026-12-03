@@ -10,6 +10,7 @@ import {
   useId,
   useTemplateRef,
   watch,
+  watchEffect,
 } from 'vue'
 import AppButton from '@/components/ui/AppButton.vue'
 import AppContextMenu from '@/components/ui/AppContextMenu.vue'
@@ -44,7 +45,8 @@ const props = defineProps<{
   selectedSavedQueryId: string
   columnsByObject: Record<string, DatabaseColumn[] | undefined>
   inspectingKeys: Set<string>
-  loadedDatabases?: ReadonlySet<string>
+  loadedDatabases: ReadonlySet<string>
+  loadingDatabases: ReadonlySet<string>
   switchingDisabled?: boolean
   loading: boolean
   databasesLoading?: boolean
@@ -100,14 +102,14 @@ type ContextTarget =
 const expanded = reactive(new Set<string>())
 // 响应式状态
 const state = reactive({
-  // 只展开最后一次请求且已加载成功的数据库，连续双击不重复切换。
-  pendingSchema: '',
+  // 记录用户点开的待加载库，各库读完后独立展开。
+  pendingSchemas: new Set<string>(),
   // 点击放大镜或使用快捷键时，在标题栏内展开筛选框。
   searchOpen: false,
   // 当前对象树的过滤词，收起输入框时一起清除。
   search: '',
 })
-const { searchOpen, search } = toRefs(state)
+const { pendingSchemas, searchOpen, search } = toRefs(state)
 const selectedKey = shallowRef('')
 const context = reactive({
   open: false,
@@ -455,7 +457,9 @@ function kindLabel(kind: DatabaseObjectKind): string {
   return t('函数')
 }
 
+/** 获取库下面的对象分类加载状态，MySQL 分类只跟随对应库的请求。 */
 function schemaLoading(name: string): boolean {
+  if (props.databaseKind === 'mysql') return props.loadingDatabases.has(name)
   return (
     props.loading &&
     (props.databaseKind === 'postgresql' || name === props.activeDatabase)
@@ -474,45 +478,28 @@ function toggle(key: string): void {
 }
 
 /**
- * 点击数据库时先判断缓存；未加载的库保持折叠，只在箭头处展示加载图标。
- * 已缓存的库立即切换展开状态，连续点击同一个待加载库不会重复请求或闪烁。
+ * 点击数据库时先判断缓存；未加载的库在各自的箭头处展示进度。
+ * 已缓存的库立即切换展开状态，正在加载的库可以重新选中。
  */
 function selectSchema(name: string): void {
-  if (
-    props.preparingTransfer ||
-    props.switchingDisabled ||
-    state.pendingSchema === name
-  )
-    return
-  if (props.databaseKind === 'mysql' && !props.loadedDatabases?.has(name)) {
-    state.pendingSchema = name
+  if (props.preparingTransfer || props.switchingDisabled) return
+  if (props.databaseKind === 'mysql' && !props.loadedDatabases.has(name)) {
+    state.pendingSchemas.add(name)
     emit('selectSchema', name)
     return
   }
-  state.pendingSchema = ''
   toggle(`schema:${name}`)
   emit('selectSchema', name)
 }
 
-// 成功后才展开当前请求；切换目标或请求失败时停止等待，保留其他库的展开缓存。
-watch(
-  () =>
-    [
-      props.loading,
-      props.activeDatabase,
-      props.loadedDatabases?.has(state.pendingSchema),
-      props.error,
-      props.switchingDisabled,
-    ] as const,
-  ([loading, active, loaded, error, disabled]) => {
-    const pending = state.pendingSchema
-    if (!pending || loading) return
-    if (active === pending && loaded && !error) {
-      expanded.add(`schema:${pending}`)
-      state.pendingSchema = ''
-    } else if (error || disabled) state.pendingSchema = ''
+// 每个点开的库读完后独立展开，读取失败时清除该行的等待状态以便重试。
+watchEffect(() => {
+  for (const name of state.pendingSchemas) {
+    if (props.loadingDatabases.has(name)) continue
+    if (props.loadedDatabases.has(name)) expanded.add(`schema:${name}`)
+    state.pendingSchemas.delete(name)
   }
-)
+})
 
 function selectObject(object: DatabaseObject): void {
   selectedKey.value = databaseObjectKey(object)
@@ -848,7 +835,7 @@ function handleContextAction(id: string): void {
           :data-tree-key="`schema:${schema.name}`"
           :data-tree-label="schema.name"
           :disabled="preparingTransfer || switchingDisabled"
-          :aria-busy="state.pendingSchema === schema.name"
+          :aria-busy="pendingSchemas.has(schema.name)"
           @click.stop="selectSchema(schema.name)"
           @keydown="schemaKeydown($event, schema.name)"
           @contextmenu.prevent.stop="
@@ -857,7 +844,7 @@ function handleContextAction(id: string): void {
         >
           <AppIcon
             :name="
-              state.pendingSchema === schema.name
+              pendingSchemas.has(schema.name)
                 ? 'lucide:loader-circle'
                 : 'lucide:chevron-right'
             "
@@ -865,7 +852,7 @@ function handleContextAction(id: string): void {
             :class="
               cn(
                 'text-txt-4 motion-safe:transition-transform',
-                state.pendingSchema === schema.name &&
+                pendingSchemas.has(schema.name) &&
                   'text-accent animate-spin',
                 expanded.has(`schema:${schema.name}`) && 'rotate-90'
               )
@@ -899,7 +886,9 @@ function handleContextAction(id: string): void {
             :selected-key="selectedKey"
             :columns-by-object="columnsByObject"
             :inspecting-keys="inspectingKeys"
-            :default-expanded="schema.name === activeDatabase"
+            :default-expanded="
+              databaseKind === 'mysql' || schema.name === activeDatabase
+            "
             @select-category="emit('selectSchema', schema.name)"
             @select="selectObject"
             @open="emit('open', $event)"

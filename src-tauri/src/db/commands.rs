@@ -10,7 +10,7 @@ use super::manager::DatabaseManager;
 use super::metadata;
 use super::models::{
     DatabaseColumn, DatabaseConfig, DatabaseExecution, DatabaseExportResult, DatabaseImportOptions,
-    DatabaseImportResult, DatabaseObject, DatabaseObjectKind, DatabaseReferencingKey,
+    DatabaseImportResult, DatabaseKind, DatabaseObject, DatabaseObjectKind, DatabaseReferencingKey,
     DatabaseRoutineDetail, DatabaseRowPage, DatabaseSession, DatabaseTableDetail,
     DatabaseTableOptions, MutationRequest, MutationResult, RowPageRequest, TableAlterOptions,
 };
@@ -171,13 +171,26 @@ pub async fn db_disconnect(
     Ok(manager.disconnect(&session_id).await?)
 }
 
+/// 读取数据库对象；MySQL 浏览指定库时将目标绑定到此次请求，省略时使用活动库。
 #[tauri::command]
 pub async fn db_list_objects(
     manager: State<'_, DatabaseManager>,
     session_id: String,
+    schema: Option<String>,
 ) -> AppResult<Vec<DatabaseObject>> {
+    let session = manager.describe_session(&session_id).await?;
     let pool = manager.meta_pool(&session_id).await?;
-    Ok(metadata::list_objects(&pool).await?)
+    let schema =
+        schema.or_else(|| (session.kind == DatabaseKind::Mysql).then_some(session.database));
+    let objects = metadata::list_objects_in_scope(&pool, schema.as_deref()).await;
+    // 独立小池建池失败时可能退回主池，若恰逢切库关闭旧主池，按原目标再读一次。
+    if session.kind == DatabaseKind::Mysql
+        && matches!(&objects, Err(DatabaseError::Query(sqlx::Error::PoolClosed)))
+    {
+        let pool = manager.meta_pool(&session_id).await?;
+        return Ok(metadata::list_objects_in_scope(&pool, schema.as_deref()).await?);
+    }
+    Ok(objects?)
 }
 
 #[tauri::command]

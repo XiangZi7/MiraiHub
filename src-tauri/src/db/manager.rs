@@ -460,8 +460,8 @@ impl DatabaseManager {
             .ok_or_else(|| DatabaseError::SessionNotFound(id.to_owned()))
     }
 
-    /// 元数据读取用的独立小池。用户查询占满主池（或长事务阻塞）时，
-    /// 对象树与补全仍然能响应；建池失败就退回主池，不影响功能。
+    /// 对象树、补全等元数据读取使用独立小池，建池失败时退回主池。
+    /// MySQL 通过完整库名读取元数据，使用不绑定活动库的小池，便于切库时继续读取其他库。
     pub(crate) async fn meta_pool(&self, id: &str) -> DatabaseResult<DatabasePool> {
         let (config, revision) = {
             let sessions = self.sessions.read().await;
@@ -475,7 +475,11 @@ impl DatabaseManager {
                 return Ok(entry.pool.clone());
             }
             let mut config = entry.config.clone();
-            config.database = entry.database.clone();
+            config.database = if config.kind == DatabaseKind::Mysql {
+                String::new()
+            } else {
+                entry.database.clone()
+            };
             config.max_connections = META_POOL_CONNECTIONS;
             (config, entry.revision)
         };
@@ -492,8 +496,10 @@ impl DatabaseManager {
         let entry = sessions
             .get_mut(id)
             .ok_or_else(|| DatabaseError::SessionNotFound(id.to_owned()))?;
-        // 建池期间切了库或另一个请求抢先建好，丢弃这份。
-        if entry.revision != revision || entry.meta.is_some() {
+        // MySQL 元数据池不随活动库变化；PostgreSQL 切库后才需要放弃旧库的池。
+        if entry.meta.is_some()
+            || (config.kind != DatabaseKind::Mysql && entry.revision != revision)
+        {
             let current = entry.meta.clone().unwrap_or_else(|| entry.pool.clone());
             drop(sessions);
             pool.close().await;
@@ -585,8 +591,8 @@ impl DatabaseManager {
         })
     }
 
-    /// 切换活动库：用新的 database 重建连接池并替换。
-    /// `USE` 只作用于单条连接，池化场景下必须换池才可靠。
+    /// 用目标库重建活动连接池，避免 `USE` 只影响池内的一条连接。
+    /// MySQL 保留独立的元数据池，让已经开始的库结构读取继续进行。
     pub async fn use_database(&self, id: &str, database: &str) -> DatabaseResult<DatabaseSession> {
         let mut config = {
             let sessions = self.sessions.read().await;
@@ -614,7 +620,12 @@ impl DatabaseManager {
             entry.config = config.clone();
             entry.database = config.database.clone();
             entry.server_version = server_version.clone();
-            (previous, entry.meta.take())
+            let previous_meta = if config.kind == DatabaseKind::Mysql {
+                None
+            } else {
+                entry.meta.take()
+            };
+            (previous, previous_meta)
         };
 
         previous.close().await;

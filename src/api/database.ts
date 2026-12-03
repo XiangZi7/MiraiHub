@@ -142,11 +142,13 @@ export async function disconnect(sessionId: string): Promise<void> {
   await invoke('db_disconnect', { sessionId })
 }
 
+/** 读取数据库对象；MySQL 对象树可以指定库名，独立于当前查询使用的数据库。 */
 export async function listObjects(
-  sessionId: string
+  sessionId: string,
+  schema?: string
 ): Promise<DatabaseObject[]> {
   ensureTauri()
-  return invoke<DatabaseObject[]>('db_list_objects', { sessionId })
+  return invoke<DatabaseObject[]>('db_list_objects', { sessionId, schema })
 }
 
 export async function listDatabases(sessionId: string): Promise<string[]> {

@@ -43,7 +43,7 @@
           if (command === 'db_list_objects')
             return [
               {
-                schema: state.active,
+                schema: args.schema ?? state.active,
                 name: 'background_text_should_be_blurred',
                 kind: 'table',
                 identity: '',

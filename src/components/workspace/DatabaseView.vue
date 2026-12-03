@@ -380,6 +380,7 @@ const {
   objects,
   objectsLoading,
   loadedDatabases,
+  loadingDatabases,
   objectsError,
   columnsByObject,
   inspectingKeys,
@@ -398,6 +399,12 @@ const {
 } = useDatabaseSession(connection, {
   onStatus: (nextStatus, nextSessionId) =>
     emit('status', nextStatus, nextSessionId),
+  // 其他库的目录读取失败时提示库名，当前表清单继续显示所选库的数据。
+  onBackgroundObjectError: (name, message) =>
+    toast.error({
+      title: t('读取数据库对象失败'),
+      description: `${name} · ${message}`,
+    }),
 })
 
 // watch 会立即读取 getter；先创建数据库会话，再派生和监听 AI 的执行目标。
@@ -2123,6 +2130,7 @@ registerDatabaseCommandSource(
           :columns-by-object="columnsByObject"
           :inspecting-keys="inspectingKeys"
           :loaded-databases="loadedDatabases"
+          :loading-databases="loadingDatabases"
           :switching-disabled="
             !connected || queryLoading || state.preparingQuery
           "

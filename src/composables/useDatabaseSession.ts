@@ -29,6 +29,7 @@ const DDL_PATTERN =
 
 interface UseDatabaseSessionOptions {
   onStatus?: (status: SshSessionStatus, sessionId: string) => void
+  onBackgroundObjectError?: (database: string, message: string) => void
 }
 
 export function databaseObjectKey(
@@ -60,7 +61,10 @@ export function useDatabaseSession(
     objects: [] as DatabaseObject[],
     // 已读取的数据库，即使没有对象也保留已加载状态。
     loadedDatabases: new Set<string>(),
-    objectsLoading: false,
+    // 按库跟踪目录请求，多个 MySQL 库可以同时读取。
+    objectRequests: new Map<string, Promise<void>>(),
+    // 未缓存目录的选中库仍在等待查询连接池切换。
+    switchingDatabase: false,
     objectsError: '',
     columnsByObject: {} as Record<string, DatabaseColumn[] | undefined>,
     inspectingKeys: new Set<string>(),
@@ -70,7 +74,6 @@ export function useDatabaseSession(
   })
 
   let generation = 0
-  let objectsRequest = 0
   let databaseRequest = 0
   let databasesRequest = 0
   let metadataGeneration = 0
@@ -79,6 +82,11 @@ export function useDatabaseSession(
 
   const connected = computed(
     () => state.status === 'connected' && Boolean(state.sessionId)
+  )
+  const loadingDatabases = computed(() => new Set(state.objectRequests.keys()))
+  const objectsLoading = computed(
+    () =>
+      state.switchingDatabase || state.objectRequests.has(state.selectedDatabase)
   )
 
   function emitStatus(): void {
@@ -108,15 +116,15 @@ export function useDatabaseSession(
   /** 连接重建或断开时清理目录缓存，并使旧会话的元数据响应失效。 */
   function resetBrowserData(): void {
     metadataGeneration++
-    objectsRequest++
     databaseRequest++
     databasesRequest++
     state.selectedDatabase = ''
     state.objects = []
     state.loadedDatabases.clear()
+    state.objectRequests.clear()
     state.databases = []
     state.databasesLoading = false
-    state.objectsLoading = false
+    state.switchingDatabase = false
     state.objectsError = ''
     state.columnsByObject = {}
     state.inspectingKeys.clear()
@@ -182,56 +190,63 @@ export function useDatabaseSession(
     await release(sessionId)
   }
 
-  /** 刷新当前库结构，只替换该库的对象与字段缓存；空库也记为已加载，并忽略过期响应。
-   *  默认同时使 SQL 补全元数据失效；DML 后的顺带刷新传 keepCompletions 保留缓存。 */
+  /** 读取指定库的目录并复用同库进行中的请求；连接重建或库被移除后忽略迟到结果。 */
+  async function loadObjects(
+    name: string,
+    keepCompletions = false
+  ): Promise<void> {
+    const sessionId = state.sessionId
+    if (!sessionId) return
+    const pending = state.objectRequests.get(name)
+    if (pending) return pending
+
+    if (!keepCompletions) invalidateCompletionCache(sessionId, name)
+    if (state.selectedDatabase === name) state.objectsError = ''
+    const mysql = connection.value?.kind === 'mysql'
+    const listing = mysql
+      ? database.listObjects(sessionId, name)
+      : database.listObjects(sessionId)
+    const request: Promise<void> = listing
+      .then(objects => {
+        if (state.objectRequests.get(name) !== request) return
+        if (mysql) {
+          state.objects = [
+            ...state.objects.filter(object => object.schema !== name),
+            ...objects.filter(object => object.schema === name),
+          ]
+        } else state.objects = objects
+        state.loadedDatabases.add(name)
+        // 只清理这次读取的库或 schema 的字段缓存。
+        const schemas = new Set([name])
+        if (!mysql) for (const object of objects) schemas.add(object.schema)
+        for (const key of Object.keys(state.columnsByObject)) {
+          const [schema = ''] = key.split('\u0000', 1)
+          if (schemas.has(schema)) delete state.columnsByObject[key]
+        }
+      })
+      .catch(error => {
+        if (state.objectRequests.get(name) !== request) return
+        const message = database.errorMessage(error)
+        if (state.selectedDatabase === name) state.objectsError ||= message
+        else options.onBackgroundObjectError?.(name, message)
+      })
+      .finally(() => {
+        if (state.objectRequests.get(name) === request)
+          state.objectRequests.delete(name)
+      })
+    state.objectRequests.set(name, request)
+    return request
+  }
+
+  /** 刷新当前库结构；DML 后传 keepCompletions 保留 SQL 补全缓存。 */
   async function refreshObjects(
     options: { keepCompletions?: boolean } = {}
   ): Promise<void> {
-    const sessionId = state.sessionId
-    const selectedDatabase = state.selectedDatabase
-    if (
-      !sessionId ||
-      !selectedDatabase ||
-      selectedDatabase !== state.session?.database
-    )
-      return
-    if (!options.keepCompletions)
-      invalidateCompletionCache(sessionId, selectedDatabase)
-    const request = ++objectsRequest
-
-    state.objectsLoading = true
-    state.objectsError = ''
-    try {
-      const objects = await database.listObjects(sessionId)
-      if (state.sessionId === sessionId && request === objectsRequest) {
-        if (connection.value?.kind === 'mysql') {
-          state.objects = [
-            ...state.objects.filter(
-              object => object.schema !== selectedDatabase
-            ),
-            ...objects.filter(object => object.schema === selectedDatabase),
-          ]
-        } else state.objects = objects
-        state.loadedDatabases.add(selectedDatabase)
-        // 刷新当前库时使其字段缓存失效，其他库的字段仍可展开。
-        const schemas = new Set(
-          connection.value?.kind === 'mysql'
-            ? [selectedDatabase]
-            : objects.map(object => object.schema)
-        )
-        for (const key of Object.keys(state.columnsByObject)) {
-          const schema = key.split('\u0000')[0]
-          if (schema === selectedDatabase || schemas.has(schema ?? ''))
-            delete state.columnsByObject[key]
-        }
-      }
-    } catch (error) {
-      if (state.sessionId === sessionId && request === objectsRequest)
-        state.objectsError = database.errorMessage(error)
-    } finally {
-      if (state.sessionId === sessionId && request === objectsRequest)
-        state.objectsLoading = false
-    }
+    const name = state.selectedDatabase
+    if (!name || name !== state.session?.database) return
+    // 显式刷新要重新读取，防止复用变更前发起的请求。
+    state.objectRequests.delete(name)
+    await loadObjects(name, options.keepCompletions)
   }
 
   /** 更新库列表并清理已经被删除的库缓存，保留其他库已展开的元数据。 */
@@ -252,6 +267,8 @@ export function useDatabaseSession(
           )
           for (const name of state.loadedDatabases)
             if (!available.has(name)) state.loadedDatabases.delete(name)
+          for (const name of state.objectRequests.keys())
+            if (!available.has(name)) state.objectRequests.delete(name)
         }
       }
     } catch (error) {
@@ -263,27 +280,29 @@ export function useDatabaseSession(
     }
   }
 
-  /** 串行切换连接池，优先使用已缓存结构；快速连续点击时只应用最后一次选择，避免旧响应覆盖新库。 */
+  /** 串行切换查询连接池，保持最后一次选择；MySQL 目录按库独立加载并缓存。 */
   async function switchDatabase(name: string): Promise<void> {
     const sessionId = state.sessionId
     if (!sessionId || !name) return
     if (name === state.selectedDatabase && !state.objectsError) {
-      await databaseSwitch
+      await Promise.all([databaseSwitch, state.objectRequests.get(name)])
       return
     }
 
+    const mysql = connection.value?.kind === 'mysql'
     const request = ++databaseRequest
-    objectsRequest++
     state.selectedDatabase = name
-    if (connection.value?.kind !== 'mysql') {
+    if (!mysql) {
+      state.objectRequests.clear()
       state.objects = []
       state.columnsByObject = {}
       state.inspectingKeys.clear()
     }
     const cached = state.loadedDatabases.has(name)
-    state.objectsLoading = !cached
+    state.switchingDatabase = !cached
     state.objectsError = ''
-    // 仅串行替换连接池，旧库的元数据请求不阻塞下一次切库。
+    const mysqlObjects = mysql && !cached ? loadObjects(name) : undefined
+    // MySQL 目录读取按库名定位，可以与查询连接池切换同时进行。
     const switched = databaseSwitch.then(async () => {
       if (state.sessionId !== sessionId || request !== databaseRequest) return
       if (name !== state.session?.database) {
@@ -295,15 +314,21 @@ export function useDatabaseSession(
     databaseSwitch = switched.catch(() => {})
     try {
       await switched
-      if (state.sessionId !== sessionId || request !== databaseRequest) return
-      if (!cached) await refreshObjects()
+      if (
+        state.sessionId === sessionId &&
+        request === databaseRequest &&
+        !mysql &&
+        !cached
+      )
+        await refreshObjects()
     } catch (error) {
       if (state.sessionId === sessionId && request === databaseRequest)
         state.objectsError = database.errorMessage(error)
     } finally {
       if (state.sessionId === sessionId && request === databaseRequest)
-        state.objectsLoading = false
+        state.switchingDatabase = false
     }
+    await mysqlObjects
   }
 
   // 字段请求绑定当前会话的目录缓存，连接重建后忽略旧会话的迟到结果。
@@ -403,6 +428,8 @@ export function useDatabaseSession(
   return {
     ...toRefs(state),
     connected,
+    loadingDatabases,
+    objectsLoading,
     connect,
     disconnect,
     refreshObjects,

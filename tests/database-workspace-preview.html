@@ -85,7 +85,7 @@
           if (command === 'db_list_databases') return ['alpha', 'beta']
           if (command === 'db_list_objects') {
             await new Promise(resolve => setTimeout(resolve, 600))
-            return objects(sessions.get(args.sessionId))
+            return objects(args.schema ?? sessions.get(args.sessionId))
           }
           if (command === 'db_import_catalog')
             return objects(sessions.get(args.sessionId) || 'alpha').map(
