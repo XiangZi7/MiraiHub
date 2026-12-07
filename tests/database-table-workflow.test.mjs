@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { all, flush, mountTable, text } from './helpers/database-table.mjs'
+import {
+  all,
+  copied,
+  flush,
+  mountTable,
+  text,
+} from './helpers/database-table.mjs'
 
 /** 返回能辨别来源、目标页和列顺序的模拟数据库读取结果。 */
 function rowPage(_id, query) {
@@ -186,4 +192,200 @@ test('整表分批导出发现列顺序变化时终止，释放会话且不写�
   )
   assert.deepEqual(written, [['items', '1']])
   assert.deepEqual(view.calls.disconnect, [['export']])
+})
+
+test('JSON 预览区分 SQL NULL，格式化复制保留大整数、转义和重复键', async t => {
+  const raw = String.raw`{"id":900719925474099312345,"id":-0,"escaped":"\u4F60\n\/"}`
+  const { root } = await mountTable(t, {
+    handlers: {
+      tableDetail: (_id, schema, name) => ({
+        schema,
+        name,
+        kind: 'table',
+        columns: [{ name: 'policy', dataType: 'JSON', nullable: true }],
+        primaryKey: [],
+        indexes: [],
+        foreignKeys: [],
+      }),
+      fetchRows: (_id, { offset, limit }) => ({
+        columns: [{ name: 'policy', dataType: 'TEXT' }],
+        rows: [[raw], ['null'], [null]],
+        offset,
+        limit,
+        hasMore: false,
+        elapsedMs: 1,
+      }),
+    },
+  })
+  const buttons = (parent, label) =>
+    all(parent).filter(
+      el => el.type === 'button' && el.props['aria-label'] === label
+    )
+  const preview = () =>
+    all(root).find(el => el.props['aria-label'] === '值查看器')
+  const entries = buttons(root, '查看 JSON')
+  assert.equal(entries.length, 2)
+  const nullRow = all(root).find(el => el.props['data-row-index'] === 2)
+  assert.equal(all(nullRow).find(el => el.type === 'span').text, 'NULL')
+
+  const event = { stopPropagation() {} }
+  entries[0].props.onClick(event)
+  await flush()
+  assert.match(text(preview()), /900719925474099312345/)
+  assert.ok(!all(preview()).some(el => el.props['aria-label'] === 'JSON 内容'))
+  buttons(preview(), '折叠')[0].props.onClick(event)
+  await flush()
+  assert.doesNotMatch(text(preview()), /900719925474099312345/)
+
+  const copies = copied.length
+  await buttons(preview(), '复制格式化 JSON')[0].props.onClick(event)
+  await buttons(preview(), '复制值')[0].props.onClick(event)
+  assert.deepEqual(copied.slice(copies), [
+    String.raw`{
+  "id": 900719925474099312345,
+  "id": -0,
+  "escaped": "\u4F60\n\/"
+}`,
+    raw,
+  ])
+
+  entries[1].props.onClick(event)
+  await flush()
+  assert.match(text(preview()), /null/u)
+  assert.equal(buttons(preview(), '复制格式化 JSON').length, 1)
+})
+
+/** 用带主键的 JSON 表验证值查看器编辑与表格提交的完整流程。 */
+function mountEditableJsonTable(t) {
+  const columns = [
+    { name: 'id', dataType: 'int', nullable: false, autoIncrement: true },
+    { name: 'policy', dataType: 'JSON', nullable: true },
+  ]
+  return mountTable(t, {
+    handlers: {
+      tableDetail: (_id, schema, name) => ({
+        schema,
+        name,
+        kind: 'table',
+        columns,
+        primaryKey: ['id'],
+        indexes: [],
+        foreignKeys: [],
+      }),
+      fetchRows: (_id, { offset, limit }) => ({
+        columns,
+        rows: [
+          ['1', '{"enabled":true}'],
+          ['2', '{"enabled":false}'],
+        ],
+        offset,
+        limit,
+        hasMore: false,
+        elapsedMs: 1,
+      }),
+    },
+  })
+}
+
+test('在 JSON 页直接编辑，应用时定位错误，修正后通过表格提交', async t => {
+  const { root, button, calls } = await mountEditableJsonTable(t)
+  const event = { stopPropagation() {} }
+  const entries = all(root).filter(el => el.props['aria-label'] === '查看 JSON')
+  const preview = () =>
+    all(root).find(el => el.props['aria-label'] === '值查看器')
+  const editor = () =>
+    all(preview()).find(
+      el => el.props['aria-label'] === 'JSON 内容' && el.type === 'textarea'
+    )
+  const previewButton = label =>
+    all(preview()).find(
+      el =>
+        el.type === 'button' &&
+        (text(el).trim() === label || el.props['aria-label'] === label)
+    )
+
+  entries[0].props.onClick(event)
+  await flush()
+  assert.equal(previewButton('JSON').props['aria-pressed'], true)
+  assert.equal(previewButton('编辑 JSON'), undefined)
+  assert.notEqual(editor().props.disabled, true)
+  assert.match(editor().props.value, /"enabled"\s*:\s*true/u)
+  const invalid = '{\n  "enabled":\n}'
+  for (const [value, line] of [
+    ['', 1],
+    [invalid, 3],
+  ]) {
+    editor().props.onInput(value)
+    await flush()
+    assert.doesNotMatch(text(preview()), /JSON 语法错误/u)
+    assert.notEqual(editor().props['aria-invalid'], true)
+    assert.equal(previewButton('应用').props.disabled, false)
+    previewButton('应用').props.onClick(event)
+    await flush()
+    assert.ok(
+      text(preview()).includes(`JSON 语法错误（第 ${line} 行，第 1 列）`)
+    )
+    assert.equal(editor().props['aria-invalid'], true)
+    assert.equal(editor().focused, true)
+    assert.equal(editor().props.value, value)
+    assert.equal(button('提交').props.disabled, true)
+  }
+
+  entries[1].props.onClick(event)
+  await flush()
+  entries[0].props.onClick(event)
+  await flush()
+  assert.equal(editor().props.value, invalid)
+  assert.equal(previewButton('应用').props.disabled, false)
+  assert.equal(calls.previewMutations.length, 0)
+  assert.equal(calls.mutateRows.length, 0)
+
+  const value = '{"enabled":false,"id":900719925474099312345}'
+  editor().props.onInput(value)
+  await flush()
+  assert.doesNotMatch(text(preview()), /JSON 语法错误/u)
+  assert.equal(previewButton('应用').props.disabled, false)
+  assert.equal(button('提交').props.disabled, true)
+  previewButton('应用').props.onClick(event)
+  await flush()
+  assert.equal(calls.previewMutations.length, 0)
+  assert.equal(calls.mutateRows.length, 0)
+  assert.equal(button('提交').props.disabled, false)
+
+  button('提交').props.onClick()
+  await flush()
+  const mutations = [
+    {
+      type: 'update',
+      keys: [{ column: 'id', value: '1' }],
+      changes: [{ column: 'policy', value }],
+    },
+  ]
+  assert.deepEqual(calls.previewMutations[0][1].mutations, mutations)
+  const confirm = all(root).find(el => el.type === 'dialog')
+  confirm.props.onConfirm()
+  await flush()
+  assert.deepEqual(calls.mutateRows[0][1].mutations, mutations)
+})
+
+test('新增行的 JSON 格式错误会阻止提交，修正后保留 JSON null', async t => {
+  const { root, button, calls } = await mountEditableJsonTable(t)
+  button('新增行').props.onClick()
+  await flush()
+  const input = all(root).find(el => el.props['data-type'] === 'JSON')
+  input.props.onInput('{"enabled":}')
+  await flush()
+  button('提交').props.onClick()
+  await flush()
+  assert.equal(calls.previewMutations.length, 0)
+  assert.equal(calls.mutateRows.length, 0)
+  assert.equal(input.props.value, '{"enabled":}')
+
+  input.props.onInput('null')
+  await flush()
+  button('提交').props.onClick()
+  await flush()
+  assert.deepEqual(calls.previewMutations[0][1].mutations, [
+    { type: 'insert', values: [{ column: 'policy', value: 'null' }] },
+  ])
 })

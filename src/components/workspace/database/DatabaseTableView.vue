@@ -58,6 +58,7 @@ import type {
 } from '@/types/database'
 import { copyText as copyClipboardText } from '@/utils/clipboard'
 import { cn } from '@/utils/cn'
+import { isJsonType, validateDatabaseJson } from '@/utils/database-value'
 import { IS_TAURI } from '@/utils/window'
 import DatabaseColumnTagDialog from '@/components/workspace/database/DatabaseColumnTagDialog.vue'
 import DatabaseDataRow from '@/components/workspace/database/DatabaseDataRow.vue'
@@ -948,8 +949,7 @@ function commitAndContinue(): void {
     action?.()
     return
   }
-  afterCommit = action
-  requestSave()
+  requestSave(action)
 }
 
 /** 放弃时保留一份快照（连同当时的页数据与查询条件），可以撤销一次。 */
@@ -1210,16 +1210,53 @@ function cancelSave(): void {
   afterCommit = null
 }
 
-/** 固定即将提交的改动；只在相同确认框内展示对应的 SQL。 */
-function requestSave(): void {
-  if (!canInsert.value || !pendingMutationCount.value) return
+/** 校验本次写入的 JSON 字段，跳过未修改的字段和作为 SQL NULL 提交的值。 */
+function validateJsonMutations(mutations: readonly RowMutation[]): boolean {
+  const jsonColumns = new Set(
+    state.detail?.columns
+      .filter(column => isJsonType(column.dataType))
+      .map(column => column.name)
+  )
+  gridColumns.value.forEach((column, index) => {
+    if (jsonColumnTypes.value[index]) jsonColumns.add(column.name)
+  })
+  if (!jsonColumns.size) return true
+
+  for (const mutation of mutations) {
+    if (mutation.type === 'delete') continue
+    const fields =
+      mutation.type === 'insert' ? mutation.values : mutation.changes
+    for (const { column, value } of fields) {
+      if (value === null || !jsonColumns.has(column)) continue
+      const error = validateDatabaseJson(value)
+      if (!error) continue
+      toast.error(
+        t('“{column}”的 JSON 格式无效（第 {line} 行，第 {columnNumber} 列）', {
+          column,
+          line: error.line,
+          columnNumber: error.column,
+        })
+      )
+      return false
+    }
+  }
+  return true
+}
+
+/** 校验后固定即将提交的改动，只为通过校验的快照生成 SQL 预览。 */
+function requestSave(next: (() => void) | null = null): void {
+  if (!canInsert.value) return
+  const mutations = buildMutations()
+  if (!mutations.length || !validateJsonMutations(mutations)) return
+
+  afterCommit = next
   previewStatements.value = []
   const save = {
     sessionId: props.sessionId,
     request: {
       schema: props.object.schema,
       table: props.object.name,
-      mutations: buildMutations(),
+      mutations,
     },
   }
   pendingSave.value = save
@@ -1347,6 +1384,16 @@ async function copyText(value: string): Promise<void> {
 const numericColumns = computed(() =>
   gridColumns.value.map(column => isNumericType(column.dataType))
 )
+const jsonColumnTypes = computed(() => {
+  const declaredTypes = new Map(
+    state.detail?.columns.map(column => [column.name, column.dataType])
+  )
+  return gridColumns.value.map(column => {
+    if (isJsonType(column.dataType)) return column.dataType
+    const declaredType = declaredTypes.get(column.name)
+    return isJsonType(declaredType) ? declaredType : undefined
+  })
+})
 
 /** 单元格当前显示的值，包含未提交的修改。 */
 function displayValue(rowIndex: number, columnIndex: number): string | null {
@@ -1370,21 +1417,23 @@ watch(
   { flush: 'post' }
 )
 
-/** 双击 / F2：可编辑时进入编辑，否则在值查看器中查看。 */
+/** 选中目标单元格，并在侧边栏展示完整值。 */
+function openViewer(row: number, column: number): void {
+  selection.select({ row, column })
+  viewerOpen.value = true
+}
+
+/** 双击或按 F2 时用侧栏处理 JSON 字段，包括以 SQL NULL 起始的字段。 */
 function openCell(rowIndex: number, columnIndex: number): void {
+  const value = displayValue(rowIndex, columnIndex)
   if (
     canEditExisting.value &&
     !deletedRows.has(rowIndex) &&
-    !isBinaryValue(
-      displayValue(rowIndex, columnIndex),
-      gridColumns.value[columnIndex]?.dataType
-    )
+    !jsonColumnTypes.value[columnIndex] &&
+    !isBinaryValue(value, gridColumns.value[columnIndex]?.dataType)
   )
     startEdit(rowIndex, columnIndex)
-  else {
-    selection.select({ row: rowIndex, column: columnIndex })
-    viewerOpen.value = true
-  }
+  else openViewer(rowIndex, columnIndex)
 }
 
 /** 选区内的单元格设为 NULL；跳过已删除行和不允许 NULL 的字段。 */
@@ -1627,7 +1676,7 @@ const viewerCell = computed(() => {
   return {
     key: `${viewerGeneration.value}:${cell.row}:${cell.column}`,
     name: column.name,
-    dataType: column.dataType,
+    dataType: jsonColumnTypes.value[cell.column] ?? column.dataType,
     value: displayValue(cell.row, cell.column),
     editable: canEditExisting.value && !deletedRows.has(cell.row),
     nullable: columnDetail(cell.column)?.nullable !== false,
@@ -1888,7 +1937,7 @@ watch(
             <AppButton
               size="sm"
               :disabled="!pendingMutationCount || !canInsert"
-              @click="requestSave"
+              @click="requestSave()"
             >
               <AppIcon
                 name="lucide:save"
@@ -2185,10 +2234,12 @@ watch(
                   "
                   :active-column="selection.activeColumn(rowIndex)"
                   :numeric="numericColumns"
+                  :json-types="jsonColumnTypes"
                   :foreign-keys="foreignKeyColumns"
                   :height-class="DENSITY_HEIGHT[density]"
                   @follow="followForeignKey(rowIndex, $event)"
                   @open="openCell(rowIndex, $event)"
+                  @view="openViewer(rowIndex, $event)"
                   @edit="startEdit(rowIndex, $event)"
                   @commit="
                     (column, value) => commitEdit(rowIndex, column, value)

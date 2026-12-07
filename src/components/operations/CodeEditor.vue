@@ -18,6 +18,8 @@ import {
 } from '@codemirror/commands'
 import {
   bracketMatching,
+  foldGutter,
+  foldKeymap,
   HighlightStyle,
   indentOnInput,
   syntaxHighlighting,
@@ -38,6 +40,14 @@ const props = defineProps<{
   disabled?: boolean
   /** 空文档时显示的占位文案 */
   placeholder?: string
+  /** 侧栏等窄空间使用精简边距、自动折行和折叠按钮 */
+  compact?: boolean
+  /** 实际编辑区的可访问名称，默认为文件路径 */
+  label?: string
+  /** 当前编辑内容是否有校验错误 */
+  invalid?: boolean
+  /** 编辑区关联的说明或错误元素 ID */
+  describedBy?: string
 }>()
 
 const model = defineModel<string>({ required: true })
@@ -52,6 +62,14 @@ let view: EditorView | null = null
 const editableCompartment = new Compartment()
 const languageCompartment = new Compartment()
 const placeholderCompartment = new Compartment()
+const contentCompartment = new Compartment()
+const layoutCompartment = new Compartment()
+const compactLayout = [
+  EditorView.lineWrapping,
+  foldGutter(),
+  keymap.of(foldKeymap),
+]
+const standardLayout = keymap.of([indentWithTab])
 
 /* 高亮配色直接绑皮肤令牌：与终端语法色同源，深浅与换肤自动跟随，不另起一套色板。 */
 const highlightStyle = HighlightStyle.define([
@@ -139,6 +157,16 @@ function reportCursor(state: EditorState): void {
   emit('cursor', line.number, head - line.from + 1)
 }
 
+/** 将字段标签和校验状态关联到 CodeMirror 的实际输入区。 */
+function contentAttributes() {
+  return EditorView.contentAttributes.of({
+    'aria-label': props.label ?? props.path,
+    ...(props.invalid ? { 'aria-invalid': 'true' } : {}),
+    ...(props.describedBy ? { 'aria-describedby': props.describedBy } : {}),
+    spellcheck: 'false',
+  })
+}
+
 // 草稿按现有文档接口统一使用 LF，远端原有 CRLF/BOM 由后端元数据保持。
 onMounted(() => {
   const host = hostRef.value
@@ -161,10 +189,7 @@ onMounted(() => {
         syntaxHighlighting(highlightStyle),
         editorTheme,
         EditorState.tabSize.of(2),
-        EditorView.contentAttributes.of({
-          'aria-label': props.path,
-          spellcheck: 'false',
-        }),
+        contentCompartment.of(contentAttributes()),
         languageCompartment.of(codeLanguage(props.path).extension),
         editableCompartment.of([
           EditorView.editable.of(!props.disabled),
@@ -175,8 +200,8 @@ onMounted(() => {
           ...defaultKeymap,
           ...historyKeymap,
           ...searchKeymap,
-          indentWithTab,
         ]),
+        layoutCompartment.of(props.compact ? compactLayout : standardLayout),
         placeholderCompartment.of(
           props.placeholder ? placeholderExtension(props.placeholder) : []
         ),
@@ -234,6 +259,28 @@ watch(
   }
 )
 
+// 说明或校验结果变化时更新无障碍属性，保留输入进度和光标。
+watch(
+  () => [props.label, props.path, props.invalid, props.describedBy],
+  () => {
+    view?.dispatch({
+      effects: contentCompartment.reconfigure(contentAttributes()),
+    })
+  }
+)
+
+// 侧栏支持 Tab 离开编辑区继续操作，文件编辑器保留原有 Tab 缩进。
+watch(
+  () => props.compact,
+  compact => {
+    view?.dispatch({
+      effects: layoutCompartment.reconfigure(
+        compact ? compactLayout : standardLayout
+      ),
+    })
+  }
+)
+
 /* 窗口卸载时释放 CodeMirror 的 DOM 和事件监听。 */
 onBeforeUnmount(() => {
   view?.destroy()
@@ -250,7 +297,8 @@ defineExpose({
   <div
     ref="host"
     class="code-editor"
-    :aria-label="path"
+    :class="{ 'code-editor--compact': compact }"
+    :aria-label="compact ? undefined : path"
   />
 </template>
 
@@ -268,6 +316,22 @@ defineExpose({
 .code-editor :deep(.cm-editor) {
   height: 100%;
   outline: none;
+}
+.code-editor--compact:focus-within {
+  outline: 1px solid var(--color-accent);
+  outline-offset: -1px;
+}
+.code-editor--compact :deep(.cm-scroller) {
+  font-size: 12px;
+}
+.code-editor--compact :deep(.cm-content) {
+  padding: 6px 8px 16px 4px;
+}
+.code-editor--compact :deep(.cm-lineNumbers .cm-gutterElement) {
+  padding: 0 4px;
+}
+.code-editor--compact :deep(.cm-foldGutter .cm-gutterElement) {
+  padding-right: 3px;
 }
 .code-editor :deep(.cm-editor .cm-scroller .cm-selectionLayer .cm-selectionBackground),
 .code-editor :deep(.cm-editor.cm-focused .cm-scroller .cm-selectionLayer .cm-selectionBackground),

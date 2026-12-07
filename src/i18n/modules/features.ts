@@ -876,8 +876,16 @@ export const en = {
   值查看器: 'Value viewer',
   关闭值查看器: 'Close value viewer',
   打开值查看器: 'Open value viewer',
+  '查看 JSON': 'View JSON',
+  'JSON 内容': 'JSON content',
+  'JSON 语法错误（第 {line} 行，第 {column} 列）':
+    'JSON syntax error at line {line}, column {column}',
+  '“{column}”的 JSON 格式无效（第 {line} 行，第 {columnNumber} 列）':
+    'Invalid JSON in “{column}” at line {line}, column {columnNumber}',
   选中一个单元格查看完整值: 'Select a cell to view its full value',
   文本: 'Text',
+  原始文本: 'Raw text',
+  '复制格式化 JSON': 'Copy formatted JSON',
   十六进制: 'Hex',
   单元格值: 'Cell value',
   展开: 'Expand',

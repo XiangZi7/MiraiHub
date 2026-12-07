@@ -32,12 +32,14 @@ import type {
   DatabaseStatementResult,
 } from '@/types/database'
 import { exportDataText } from '@/utils/database-export'
+import { isJsonType } from '@/utils/database-value'
 import {
   extractErrorCode,
   type QueryResultEntry,
 } from '@/utils/query-result-history'
 import DatabaseExportMenu from '@/components/workspace/database/DatabaseExportMenu.vue'
 import DatabaseGridContextMenu from '@/components/workspace/database/DatabaseGridContextMenu.vue'
+import DatabaseJsonCell from '@/components/workspace/database/DatabaseJsonCell.vue'
 import DatabaseValueViewer from '@/components/workspace/database/DatabaseValueViewer.vue'
 import {
   formatGridNumber,
@@ -309,6 +311,9 @@ const DENSITY_PADDING = {
 } as const
 const numericColumns = computed(() =>
   (result.value?.columns ?? []).map(column => isNumericType(column.dataType))
+)
+const jsonColumns = computed(() =>
+  (result.value?.columns ?? []).map(column => isJsonType(column.dataType))
 )
 const columnTypeLabels = computed(() =>
   databaseColumnTypeLabels(
@@ -944,13 +949,19 @@ async function copyResult(): Promise<void> {
                       'ring-violet ring-1 ring-inset'
                   )
                 "
-                :title="value ?? 'NULL'"
+                :title="jsonColumns[columnIndex] ? undefined : (value ?? 'NULL')"
               >
                 <span
                   v-if="value === null"
                   class="text-txt-4 italic"
                   >NULL</span
                 >
+                <DatabaseJsonCell
+                  v-else-if="jsonColumns[columnIndex]"
+                  :value="value"
+                  :active="selection.activeColumn(rowIndex) === columnIndex"
+                  @open="openViewer(rowIndex, columnIndex)"
+                />
                 <span
                   v-else
                   class="block truncate"

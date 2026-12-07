@@ -1,6 +1,16 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, reactive, shallowRef, watch } from 'vue'
+import { jsonLanguage } from '@codemirror/lang-json'
+import {
+  computed,
+  onBeforeUnmount,
+  reactive,
+  shallowRef,
+  useId,
+  useTemplateRef,
+  watch,
+} from 'vue'
 import { useI18n } from 'vue-i18n'
+import CodeEditor from '@/components/operations/CodeEditor.vue'
 import AppButton from '@/components/ui/AppButton.vue'
 import AppIcon from '@/components/ui/AppIcon.vue'
 import IconButton from '@/components/ui/IconButton.vue'
@@ -8,6 +18,7 @@ import { toast } from '@/composables/useToast'
 import { copyText } from '@/utils/clipboard'
 import { cn } from '@/utils/cn'
 import { decodeBinaryValue, isBinaryValue } from '@/utils/database-grid'
+import { isJsonType, validateDatabaseJson } from '@/utils/database-value'
 
 const { t } = useI18n()
 
@@ -18,7 +29,7 @@ const HEX_LIMIT = 4096
 const JSON_LINE_LIMIT = 5000
 
 const props = defineProps<{
-  /** 当前单元格的标识；切换时未应用的草稿写回原单元格。没有选中单元格时为 null。 */
+  /** 当前单元格的标识，用于区分选择切换时各单元格的草稿。 */
   cellKey: string | null
   column?: string
   dataType?: string
@@ -69,122 +80,153 @@ const imageUrl = computed(() =>
 
 /* ---------- JSON ---------- */
 
-/** 保留数字原文，雪花 ID 这类大整数不会被 JSON.parse 丢精度。 */
-class JsonNumber {
-  constructor(readonly source: string) {}
-}
+const jsonParser = jsonLanguage.parser.configure({ strict: true })
+const jsonScalarTones = new Map([
+  ['String', 'text-success'],
+  ['Number', 'text-blue'],
+  ['True', 'text-amber'],
+  ['False', 'text-amber'],
+  ['Null', 'text-amber'],
+])
 
-type JsonReviver = (key: string, value: unknown) => unknown
-const reviver = ((
-  _key: string,
-  value: unknown,
-  context?: { source?: string }
-) =>
-  typeof value === 'number' && context?.source
-    ? new JsonNumber(context.source)
-    : value) as unknown as JsonReviver
-
-const parsedJson = computed<{ value: unknown } | null>(() => {
-  const text = props.value?.trim()
-  if (!text || binary.value || !/^[[{]/u.test(text)) return null
+// JSON 列支持标量，普通文本只在内容是有效对象或数组时提供结构化视图。
+const parsedJson = computed(() => {
+  const source = props.value?.trim()
+  if (!source || binary.value) return null
+  if (!isJsonType(props.dataType) && !/^[[{]/u.test(source)) return null
   try {
-    return { value: JSON.parse(text, reviver) }
+    return { source, tree: jsonParser.parse(source) }
   } catch {
     return null
   }
 })
 
+const jsonEditable = computed(
+  () => textEditable.value && (isJsonType(props.dataType) || !!parsedJson.value)
+)
+const editingJson = computed(
+  () => activeTab.value === 'json' && jsonEditable.value
+)
+const jsonEditor = useTemplateRef<InstanceType<typeof CodeEditor>>('jsonEditor')
+const validationId = useId()
+const jsonError = shallowRef<ReturnType<typeof validateDatabaseJson>>(null)
+const jsonDrafts = reactive(
+  new Map<string, { value: string | null; text: string }>()
+)
+const jsonBaseline = computed(() =>
+  parsedJson.value ? formattedJson() : (props.value ?? '')
+)
+
+// 同一查看器内切换单元格时保留草稿，应用前草稿只存在于编辑器中。
+const jsonDraft = computed({
+  get() {
+    const saved = props.cellKey ? jsonDrafts.get(props.cellKey) : undefined
+    return saved && saved.value === props.value
+      ? saved.text
+      : jsonBaseline.value
+  },
+  set(text: string) {
+    const key = props.cellKey
+    if (!key) return
+    jsonError.value = null
+    if (text === jsonBaseline.value) jsonDrafts.delete(key)
+    else jsonDrafts.set(key, { value: props.value, text })
+  },
+})
+const jsonDirty = computed(() => jsonDraft.value !== jsonBaseline.value)
+const canApply = computed(() =>
+  editingJson.value ? jsonDirty.value : !jsonEditable.value && dirty.value
+)
+
 interface JsonLine {
-  id: string
+  offset: number
   depth: number
   key?: string
   text: string
   tone: string
-  foldPath?: string
+  foldable?: boolean
   collapsed?: boolean
 }
 
-const collapsed = reactive(new Set<string>())
+const collapsed = reactive(new Set<number>())
 
+/** 按语法树的原文位置生成预览行，保留数字精度、转义写法及重复属性。 */
 function buildJsonLines(ignoreCollapse: boolean, limit: number): JsonLine[] {
+  const document = parsedJson.value
+  if (!document) return []
+  const { source, tree } = document
+  const cursor = tree.cursor()
   const lines: JsonLine[] = []
-  const walk = (
-    value: unknown,
-    path: string,
-    depth: number,
-    key: string | undefined,
-    comma: string
-  ): void => {
-    if (lines.length >= limit) return
-    const id = path
-    if (value !== null && typeof value === 'object' && !(value instanceof JsonNumber)) {
-      const isArray = Array.isArray(value)
-      const entries: Array<[string | undefined, unknown]> = isArray
-        ? (value as unknown[]).map(item => [undefined, item])
-        : Object.entries(value)
-      const [open, close] = isArray ? ['[', ']'] : ['{', '}']
-      if (!entries.length) {
-        lines.push({ id, depth, key, text: `${open}${close}${comma}`, tone: 'text-txt-3' })
-        return
-      }
-      if (!ignoreCollapse && collapsed.has(path)) {
-        lines.push({
-          id,
-          depth,
-          key,
-          text: `${open} … ${close}${comma}  // ${entries.length}`,
-          tone: 'text-txt-4',
-          foldPath: path,
-          collapsed: true,
-        })
-        return
-      }
-      lines.push({ id, depth, key, text: open, tone: 'text-txt-3', foldPath: path })
-      entries.forEach(([childKey, child], index) =>
-        walk(
-          child,
-          `${path}/${childKey ?? index}`,
-          depth + 1,
-          childKey,
-          index < entries.length - 1 ? ',' : ''
-        )
-      )
-      lines.push({ id: `${path}:end`, depth, text: `${close}${comma}`, tone: 'text-txt-3' })
-      return
+  let depth = 0
+  let key: string | undefined
+  let enterChildren = true
+
+  do {
+    const { name, from, to } = cursor
+    enterChildren = true
+
+    if (name === 'PropertyName') {
+      key = source.slice(from, to)
+      continue
     }
-    if (value instanceof JsonNumber)
-      lines.push({ id, depth, key, text: `${value.source}${comma}`, tone: 'text-blue' })
-    else
-      lines.push({
-        id,
-        depth,
-        key,
-        text: `${JSON.stringify(value)}${comma}`,
-        tone: typeof value === 'string' ? 'text-txt-2' : 'text-amber',
-      })
-  }
-  if (parsedJson.value) walk(parsedJson.value.value, '$', 0, undefined, '')
+    if (name === ',') {
+      const previous = lines.at(-1)
+      if (previous) previous.text += ','
+      continue
+    }
+
+    const opening = name === '{' || name === '['
+    const closing = name === '}' || name === ']'
+    const scalarTone = jsonScalarTones.get(name)
+    if (!opening && !closing && !scalarTone) continue
+    if (closing) depth -= 1
+
+    const close = name === '{' ? '}' : ']'
+    const empty = opening && cursor.node.nextSibling?.name === close
+    const folded = opening && !ignoreCollapse && collapsed.has(from)
+    const token = source.slice(from, to)
+
+    lines.push({
+      offset: from,
+      depth,
+      key,
+      text: empty ? `${token}${close}` : folded ? `${token} … ${close}` : token,
+      tone: scalarTone ?? (folded ? 'text-txt-4' : 'text-txt-2'),
+      foldable: opening && !empty,
+      collapsed: folded,
+    })
+    key = undefined
+
+    if (empty || folded) {
+      // 回到容器节点，再跳过其后代，折叠的大数组也不用遍历所有元素。
+      cursor.parent()
+      enterChildren = false
+    } else if (opening) depth += 1
+  } while (lines.length < limit && cursor.next(enterChildren))
+
   return lines
 }
 
 const jsonLines = computed(() =>
-  activeTab.value === 'json' ? buildJsonLines(false, JSON_LINE_LIMIT) : []
+  activeTab.value === 'json' && !editingJson.value
+    ? buildJsonLines(false, JSON_LINE_LIMIT + 1)
+    : []
 )
 
-function toggleFold(path: string): void {
-  if (collapsed.has(path)) collapsed.delete(path)
-  else collapsed.add(path)
+/** 使用原始字符位置折叠容器，重复键也能分别展开。 */
+function toggleFold(offset: number): void {
+  if (collapsed.has(offset)) collapsed.delete(offset)
+  else collapsed.add(offset)
 }
 
-/** 用展开后的行拼出格式化文本，放进草稿，由用户确认后应用。 */
-function formatIntoDraft(): void {
-  draft.value = buildJsonLines(true, Number.POSITIVE_INFINITY)
+/** 生成完整的两空格缩进文本，当前折叠状态及预览行数上限不影响内容。 */
+function formattedJson(): string {
+  return buildJsonLines(true, Number.POSITIVE_INFINITY)
     .map(
       line =>
-        `${'  '.repeat(line.depth)}${line.key === undefined ? '' : `${JSON.stringify(line.key)}: `}${line.text}`
+        `${'  '.repeat(line.depth)}${line.key === undefined ? '' : `${line.key}: `}${line.text}`
     )
     .join('\n')
-  activeTab.value = 'text'
 }
 
 /* ---------- 十六进制 ---------- */
@@ -212,8 +254,13 @@ const hexRows = computed(() => {
 
 const tabs = computed(() => {
   const list: Array<{ id: ViewerTab; label: string }> = []
-  if (!binary.value) list.push({ id: 'text', label: t('文本') })
-  if (parsedJson.value) list.push({ id: 'json', label: 'JSON' })
+  if (parsedJson.value || jsonEditable.value)
+    list.push({ id: 'json', label: 'JSON' })
+  if (!binary.value)
+    list.push({
+      id: 'text',
+      label: parsedJson.value || jsonEditable.value ? t('原始文本') : t('文本'),
+    })
   if (imageMime.value) list.push({ id: 'image', label: t('图片') })
   if (bytes.value) list.push({ id: 'hex', label: t('十六进制') })
   return list
@@ -222,7 +269,7 @@ const tabs = computed(() => {
 function defaultTab(): ViewerTab {
   if (imageMime.value) return 'image'
   if (binary.value) return 'hex'
-  return parsedJson.value ? 'json' : 'text'
+  return parsedJson.value || jsonEditable.value ? 'json' : 'text'
 }
 
 function flush(key: string | null | undefined): void {
@@ -233,10 +280,12 @@ watch(
   () => props.cellKey,
   (_, previous) => {
     // 这里 dirty 看的是新单元格的 editable；草稿只可能在可编辑时被改过，直接比较基线
-    if (previous && draft.value !== baseline) emit('save', draft.value, previous)
+    if (previous && draft.value !== baseline)
+      emit('save', draft.value, previous)
     baseline = props.value ?? ''
     draft.value = baseline
     collapsed.clear()
+    jsonError.value = null
     activeTab.value = defaultTab()
   }
 )
@@ -245,6 +294,8 @@ watch(
   value => {
     baseline = value ?? ''
     draft.value = baseline
+    collapsed.clear()
+    jsonError.value = null
     if (!tabs.value.some(tab => tab.id === activeTab.value))
       activeTab.value = defaultTab()
   }
@@ -252,24 +303,46 @@ watch(
 activeTab.value = defaultTab()
 onBeforeUnmount(() => flush(props.cellKey))
 
+/** 将通过语法校验的 JSON 草稿或普通文本记为本页待提交改动。 */
 function apply(): void {
-  if (props.cellKey && dirty.value) emit('save', draft.value, props.cellKey)
+  const key = props.cellKey
+  if (!key || !canApply.value) return
+  if (editingJson.value) {
+    const text = jsonDraft.value
+    jsonError.value = validateDatabaseJson(text)
+    if (jsonError.value) {
+      jsonEditor.value?.focus()
+      return
+    }
+    jsonDrafts.delete(key)
+    emit('save', text, key)
+  } else emit('save', draft.value, key)
 }
 
+/** 将可空字段设为数据库 NULL，并清除该单元格的 JSON 草稿。 */
 function setNull(): void {
-  if (!props.cellKey) return
+  if (!props.cellKey || !props.editable || !props.nullable) return
+  jsonDrafts.delete(props.cellKey)
+  jsonError.value = null
   baseline = ''
   draft.value = ''
   emit('save', null, props.cellKey)
 }
 
+/** 还原当前编辑器的草稿，保留已经应用的表格值。 */
 function revert(): void {
-  draft.value = baseline
+  if (editingJson.value) jsonDraft.value = jsonBaseline.value
+  else draft.value = baseline
 }
 
-async function copyValue(): Promise<void> {
-  await copyText(props.value ?? 'NULL')
-  toast.success(t('已复制到剪贴板'))
+/** 按所用入口复制原始单元格值或完整的格式化 JSON，不改动编辑草稿。 */
+async function copyValue(formatted = false): Promise<void> {
+  try {
+    await copyText(formatted ? formattedJson() : (props.value ?? 'NULL'))
+    toast.success(t('已复制到剪贴板'))
+  } catch {
+    toast.error(t('复制失败，请检查剪贴板权限'))
+  }
 }
 
 const lengthLabel = computed(() => {
@@ -296,11 +369,18 @@ const lengthLabel = computed(() => {
         column ?? t('值查看器')
       }}</span>
       <IconButton
+        v-if="cellKey && parsedJson"
+        icon="lucide:clipboard-copy"
+        :size="12"
+        :title="t('复制格式化 JSON')"
+        @click="copyValue(true)"
+      />
+      <IconButton
         icon="lucide:copy"
         :size="12"
         :title="t('复制值')"
         :disabled="!cellKey"
-        @click="copyValue"
+        @click="copyValue()"
       />
       <IconButton
         icon="lucide:x"
@@ -331,6 +411,7 @@ const lengthLabel = computed(() => {
           v-for="tab in tabs"
           :key="tab.id"
           variant="bare"
+          :aria-pressed="activeTab === tab.id"
           :class="
             cn(
               'rounded px-2 py-0.5 text-[10.5px] transition-colors',
@@ -351,10 +432,22 @@ const lengthLabel = computed(() => {
       >
         NULL
       </div>
+      <CodeEditor
+        v-else-if="editingJson"
+        :key="cellKey"
+        ref="jsonEditor"
+        v-model="jsonDraft"
+        path="value.json"
+        :label="t('JSON 内容')"
+        :invalid="!!jsonError"
+        :described-by="jsonError ? validationId : undefined"
+        class="bg-terminal"
+        compact
+      />
       <textarea
         v-else-if="activeTab === 'text'"
         v-model="draft"
-        :readonly="!textEditable"
+        :readonly="!textEditable || jsonEditable"
         :placeholder="value === null ? 'NULL' : ''"
         :aria-label="t('单元格值')"
         spellcheck="false"
@@ -362,41 +455,40 @@ const lengthLabel = computed(() => {
       />
       <div
         v-else-if="activeTab === 'json'"
-        class="scroll-thin bg-terminal min-h-0 flex-1 overflow-auto py-1.5 font-mono text-[11px] leading-5 select-text"
+        class="scroll-thin bg-terminal min-h-0 flex-1 overflow-auto py-1.5 pr-2 font-mono text-[11px] leading-5 select-text"
       >
         <div
-          v-for="line in jsonLines"
-          :key="line.id"
-          class="flex whitespace-pre"
-          :style="{ paddingLeft: `${line.depth * 14 + 18}px` }"
+          v-for="line in jsonLines.slice(0, JSON_LINE_LIMIT)"
+          :key="line.offset"
+          class="relative ps-[var(--json-indent)] wrap-anywhere whitespace-pre-wrap"
+          :style="{
+            '--json-indent': `${Math.min(line.depth, 10) * 14 + 18}px`,
+          }"
         >
           <button
-            v-if="line.foldPath"
+            v-if="line.foldable"
             type="button"
-            class="text-txt-4 hover:text-txt -ml-4 w-4 shrink-0 outline-none"
+            class="text-txt-4 hover:text-txt focus-visible:ring-violet absolute start-[calc(var(--json-indent)-1rem)] top-0 grid h-5 w-4 cursor-pointer place-items-center rounded-sm focus-visible:ring-1 focus-visible:ring-inset"
             :aria-label="line.collapsed ? t('展开') : t('折叠')"
             :aria-expanded="!line.collapsed"
-            @click="toggleFold(line.foldPath)"
+            @click="toggleFold(line.offset)"
           >
             <AppIcon
               :name="
                 line.collapsed ? 'lucide:chevron-right' : 'lucide:chevron-down'
               "
               :size="10"
-              class="inline"
             />
           </button>
           <span
             v-if="line.key !== undefined"
             class="text-violet"
-            >{{ JSON.stringify(line.key) }}<span class="text-txt-4"
-              >:&nbsp;</span
-            ></span
+            >{{ line.key }}<span class="text-txt-4">:&nbsp;</span></span
           >
           <span :class="line.tone">{{ line.text }}</span>
         </div>
         <p
-          v-if="jsonLines.length >= JSON_LINE_LIMIT"
+          v-if="jsonLines.length > JSON_LINE_LIMIT"
           class="text-amber px-2.5 pt-1 text-[10px]"
         >
           {{ t('内容过长，只显示前 {value0} 行', { value0: JSON_LINE_LIMIT }) }}
@@ -433,20 +525,31 @@ const lengthLabel = computed(() => {
         />
       </div>
 
+      <p
+        v-if="editingJson && jsonError"
+        :id="validationId"
+        role="status"
+        class="border-line-soft text-danger shrink-0 border-t px-2.5 py-1.5 text-[11px]"
+      >
+        {{ t('JSON 语法错误（第 {line} 行，第 {column} 列）', jsonError) }}
+      </p>
       <footer
         v-if="editable"
         class="border-line-soft flex shrink-0 flex-wrap items-center gap-1.5 border-t px-2 py-1.5"
       >
         <AppButton
+          v-if="!jsonEditable || editingJson"
           size="sm"
-          :disabled="!dirty"
+          :variant="editingJson ? 'primary' : 'default'"
+          :disabled="!canApply"
           @click="apply"
         >
           {{ t('应用') }}
         </AppButton>
         <AppButton
+          v-if="!jsonEditable || editingJson"
           size="sm"
-          :disabled="!dirty"
+          :disabled="editingJson ? !jsonDirty : !dirty"
           @click="revert"
         >
           {{ t('还原') }}
@@ -458,13 +561,6 @@ const lengthLabel = computed(() => {
           @click="setNull"
         >
           {{ t('设为 NULL') }}
-        </AppButton>
-        <AppButton
-          v-if="activeTab === 'json' && textEditable"
-          size="sm"
-          @click="formatIntoDraft"
-        >
-          {{ t('格式化') }}
         </AppButton>
       </footer>
     </template>

@@ -5,6 +5,10 @@ import { dataModule, sourceLoader } from './source-module.mjs'
 globalThis.requestAnimationFrame ??= callback => setTimeout(callback, 0)
 globalThis.cancelAnimationFrame ??= id => clearTimeout(id)
 const vue = JSON.stringify(import.meta.resolve('vue'))
+const clipboard = dataModule(
+  'export const copied = []; export async function copyText(text) { copied.push(text) }'
+)
+export const { copied } = await import(clipboard)
 const methods = [
   'tableDetail',
   'fetchRows',
@@ -64,9 +68,24 @@ function host(definition) {
 const load = sourceLoader(
   {
     '@/api/database': api,
+    '@/utils/clipboard': clipboard,
     '@/composables/useToast': dataModule(
       'export const toast = { error() {}, success() {}, warning() {}, info() {} }'
     ),
+    '@/components/operations/CodeEditor.vue': host(`{
+      props: ['modelValue', 'label', 'invalid', 'describedBy', 'disabled'],
+      emits: ['update:modelValue'],
+      setup(props, { emit, expose }) {
+        let input
+        expose({ focus: () => input?.focus() })
+        return () => h('textarea', {
+          ref: el => { input = el },
+          'aria-label': props.label, 'aria-invalid': props.invalid,
+          'aria-describedby': props.describedBy, disabled: props.disabled,
+          value: props.modelValue, onInput: value => emit('update:modelValue', value),
+        })
+      },
+    }`),
     '@/components/workspace/database/database-value-input.vue': host(`{
       props: ['modelValue', 'dataType'],
       emits: ['update:modelValue'],
@@ -99,6 +118,8 @@ const load = sourceLoader(
   [
     'src/components/workspace/database/DatabaseTableView.vue',
     'src/components/workspace/database/DatabaseDataRow.vue',
+    'src/components/workspace/database/DatabaseJsonCell.vue',
+    'src/components/workspace/database/DatabaseValueViewer.vue',
     'src/components/workspace/database/database-page-jump.vue',
     'src/components/ui/AppButton.vue',
     'src/components/ui/IconButton.vue',

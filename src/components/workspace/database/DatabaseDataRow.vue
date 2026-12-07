@@ -10,8 +10,9 @@ import type {
   DatabaseQueryColumn,
 } from '@/types/database'
 import { cn } from '@/utils/cn'
-import DatabaseCellEditor from './DatabaseCellEditor.vue'
-import DatabaseCellTag from './DatabaseCellTag.vue'
+import DatabaseCellEditor from '@/components/workspace/database/DatabaseCellEditor.vue'
+import DatabaseCellTag from '@/components/workspace/database/DatabaseCellTag.vue'
+import DatabaseJsonCell from '@/components/workspace/database/DatabaseJsonCell.vue'
 
 /**
  * 数据表格的一行。拆成独立组件是为了把重绘控制在行内：
@@ -48,6 +49,8 @@ const props = defineProps<{
   activeColumn?: number | null
   /** 每列是否数值列，数值右对齐。 */
   numeric: ReadonlyArray<boolean>
+  /** 列的 JSON 类型由查询结果和表结构的列信息确定。 */
+  jsonTypes: ReadonlyArray<string | undefined>
   /** 每列是否属于外键，非空值显示跳转图标。 */
   foreignKeys?: ReadonlyArray<boolean>
   /** 单元格高度类，随网格密度变化。 */
@@ -60,8 +63,10 @@ const emit = defineEmits<{
   cancel: []
   move: [columnIndex: number, delta: 1 | -1]
   context: [event: MouseEvent]
-  /** 双击单元格；可编辑时进入编辑，否则由父组件打开值查看器。 */
+  /** 双击单元格，由父组件进入编辑或打开值查看器。 */
   open: [columnIndex: number]
+  /** 点击 JSON 单元格的查看按钮。 */
+  view: [columnIndex: number]
   /** 点击外键单元格的跳转图标。 */
   follow: [columnIndex: number]
 }>()
@@ -180,7 +185,7 @@ const cells = computed<CellView[]>(() =>
             !resized && 'max-w-80 min-w-36'
           )
         "
-        :title="cell.text"
+        :title="jsonTypes[columnIndex] ? undefined : cell.text"
       >
         <DatabaseCellTag
           v-if="cell.tag"
@@ -193,6 +198,12 @@ const cells = computed<CellView[]>(() =>
           class="text-txt-4 italic"
           >NULL</span
         >
+        <DatabaseJsonCell
+          v-else-if="jsonTypes[columnIndex]"
+          :value="cell.value"
+          :active="activeColumn === columnIndex"
+          @open="emit('view', columnIndex)"
+        />
         <span
           v-else
           class="truncate"
