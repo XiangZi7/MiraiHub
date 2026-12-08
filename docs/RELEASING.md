@@ -145,7 +145,7 @@ GitHub 的缓存按分支和标签隔离：不同版本标签不能直接读取�
 发布任务检查 SHA-256、源码提交与远程标签，先准备草稿并上传所有附件，再公开 Release。正式版发布到仓库的 **Releases** 页面：
 
 - `MiraiHub_0.2.0_windows_x64_setup.exe`：Windows x64 安装程序。
-- `MiraiHub_0.2.0_windows_x64_portable.zip`：解压后运行 `miraihub.exe`；系统需有 WebView2 Runtime，用户数据仍保存在应用数据目录。
+- `MiraiHub_0.2.0_windows_x64_portable.zip`：完整解压后运行 `miraihub.exe`。安装版和便携版均在程序旁放置 `dist/` 和 `skins/`，前端 HTML、JavaScript、CSS、字体和图片是 `dist/` 中的独立文件。系统需有 WebView2 Runtime，用户数据保存在应用数据目录。
 - `SHA256SUMS.txt`：下载文件的 SHA-256。
 - `version.json`：版本、标签、源码 commit 与全部构建目标。
 - `MiraiHub_0.2.0_windows_x64_setup.exe.sig`：安装包的更新签名。

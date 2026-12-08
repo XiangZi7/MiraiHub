@@ -13,8 +13,19 @@ use tauri::{
 
 use crate::{agent, db, ipc, local_terminal, platform, redis_db, ssh};
 
+#[cfg(all(windows, not(dev)))]
+mod frontend_assets;
+
 /// 组装并启动应用。
 pub fn run() {
+    #[cfg(all(windows, not(dev)))]
+    let mut context = {
+        let Some(assets) = frontend_assets::FrontendAssets::load() else {
+            return;
+        };
+        tauri::generate_context!(assets = assets)
+    };
+    #[cfg(any(not(windows), dev))]
     let mut context = tauri::generate_context!();
     configure_environment(context.config_mut(), cfg!(dev));
     let builder = Builder::default();

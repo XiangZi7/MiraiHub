@@ -18,13 +18,35 @@ try {
     $installer = Join-Path $buildDir "bundle/nsis/MiraiHub_${version}_x64-setup.exe"
     # 皮肤目录由 tauri-build 从 src-tauri/skins 复制到 exe 旁边（bundle.resources）。
     $skinsDir = Join-Path $buildDir 'skins'
-    foreach ($file in @($appExe, $installer, "$installer.sig")) {
+    $frontendDir = Join-Path $buildDir 'dist'
+    $frontendManifest = Join-Path $frontendDir 'frontend.ini'
+    foreach ($file in @($appExe, $installer, "$installer.sig", $frontendManifest)) {
         if (!(Test-Path -LiteralPath $file -PathType Leaf) -or (Get-Item -LiteralPath $file).Length -eq 0) {
             throw "Missing build output: $file"
         }
     }
     if (!(Test-Path -LiteralPath $skinsDir -PathType Container)) {
         throw "Missing build output: $skinsDir"
+    }
+    # 仅加入本次编译清单列出的资源，排除增量构建遗留的旧文件。
+    $frontendFiles = [ordered]@{ 'frontend.ini' = $frontendManifest }
+    $frontendLines = Get-Content -LiteralPath $frontendManifest
+    if ($frontendLines[0] -cne '[Files]') { throw "Invalid frontend manifest: $frontendManifest" }
+    foreach ($line in ($frontendLines | Select-Object -Skip 1)) {
+        $name, $digest = $line -split '=', 2
+        if ($name -notmatch '^[^/\\:*?"<>|]+(?:/[^/\\:*?"<>|]+)*$' -or
+            $name -match '(^|/)\.{1,2}(/|$)' -or $digest -cnotmatch '^[0-9a-f]{64}$') {
+            throw "Invalid frontend manifest entry: $line"
+        }
+        $file = Join-Path $frontendDir $name
+        if (!(Test-Path -LiteralPath $file -PathType Leaf) -or
+            (Get-FileHash -Algorithm SHA256 -LiteralPath $file).Hash.ToLowerInvariant() -ne $digest) {
+            throw "Missing or mismatched frontend file: $file"
+        }
+        $frontendFiles.Add($name, $file)
+    }
+    if (!$frontendFiles.Contains('index.html') -or !$frontendFiles.Contains('splash.html')) {
+        throw "Missing frontend entry pages: $frontendManifest"
     }
     # Refuse stale binaries from a different version in a local build/cache.
     $binaryVersion = (Get-Item -LiteralPath $appExe).VersionInfo.ProductVersion
@@ -42,9 +64,26 @@ try {
     node scripts/updater-manifest.mjs $Tag $Repository $outputDir
     if ($LASTEXITCODE -ne 0) { throw 'Updater manifest generation failed.' }
 
-    # Only the executable and the skins folder are archived; never include local connection data, keys or source files.
-    # 便携版解压后 miraihub.exe 旁边就是 skins/，与安装版的目录布局一致。
-    Compress-Archive -LiteralPath $appExe, $skinsDir -DestinationPath (Join-Path $outputDir $zipName) -CompressionLevel Optimal
+    # 便携版解压后得到与安装版相同的前端散文件及目录。
+    $portableFiles = [ordered]@{ 'miraihub.exe' = $appExe }
+    foreach ($skin in (Get-ChildItem -LiteralPath $skinsDir -File -Recurse)) {
+        $name = [IO.Path]::GetRelativePath($buildDir, $skin.FullName).Replace('\', '/')
+        $portableFiles.Add($name, $skin.FullName)
+    }
+    foreach ($name in $frontendFiles.Keys) {
+        $portableFiles.Add("dist/$name", $frontendFiles[$name])
+    }
+    $zipPath = Join-Path $outputDir $zipName
+    $portableZip = [IO.Compression.ZipFile]::Open($zipPath, 'Create')
+    try {
+        foreach ($name in $portableFiles.Keys) {
+            [IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
+                $portableZip, $portableFiles[$name], $name, 'Optimal'
+            ) | Out-Null
+        }
+    } finally {
+        $portableZip.Dispose()
+    }
     $manifest = [ordered]@{
         name = 'MiraiHub'
         version = $version
