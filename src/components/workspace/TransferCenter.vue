@@ -33,6 +33,7 @@ const {
   tasks,
   panelOpen: open,
   activeTasks,
+  awaitingConnection,
   unreadCount,
   hasUnreadError,
   markAllSeen,
@@ -159,6 +160,12 @@ const status = computed<{ label: string; icon: string; busy: boolean }>(() => {
       ? { label: t('Queued'), icon: 'lucide:clock', busy: false }
       : { label: t('Paused'), icon: 'lucide:pause', busy: false }
   const directions = new Set(active.map(task => task.direction))
+  if (directions.size === 1 && directions.has('remote-move'))
+    return {
+      label: t('files.moving'),
+      icon: 'lucide:loader-circle',
+      busy: true,
+    }
   if (directions.size > 1 || directions.has('remote-copy'))
     return {
       label: t('Transferring'),
@@ -291,6 +298,7 @@ useEventListener(window, 'keydown', (event: KeyboardEvent) => {
               :direction="group.direction"
               :connection-name="group.connectionName"
               :tasks="group.tasks"
+              :awaiting-connection="awaitingConnection"
               :expanded="!collapsedGroups.has(group.key)"
               @toggle="toggleGroup(group.key)"
               @pause="pause"

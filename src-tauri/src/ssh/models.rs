@@ -225,7 +225,7 @@ fn default_transfer_buffer_size_kb() -> usize {
     128
 }
 
-/// SSH 文件复制参数；粘贴可在目标已存在时为副本自动编号。
+/// SSH 文件传输参数；移动仅允许在同一会话内使用。
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RemoteCopyRequest {
@@ -236,6 +236,10 @@ pub struct RemoteCopyRequest {
     pub destination: String,
     #[serde(default)]
     pub auto_rename: bool,
+    #[serde(default)]
+    pub overwrite: bool,
+    #[serde(default)]
+    pub move_source: bool,
     #[serde(default = "default_transfer_buffer_size_kb")]
     pub buffer_size_kb: usize,
 }

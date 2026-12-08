@@ -3,6 +3,8 @@ import { useI18n } from 'vue-i18n'
 
 import {
   computed,
+  nextTick,
+  onScopeDispose,
   reactive,
   shallowRef,
   toRef,
@@ -26,6 +28,7 @@ import IconButton from '@/components/ui/IconButton.vue'
 import * as ssh from '@/api/ssh'
 import { readFileContext } from '@/api/agent'
 import { useFileTransfers } from '@/composables/useFileTransfers'
+import { useLocalDownloadBatch } from '@/composables/useLocalDownloadBatch'
 import { useRemoteFileClipboard } from '@/composables/useRemoteFileClipboard'
 import { useNativeFileDrop } from '@/composables/useNativeFileDrop'
 import { useRemoteEditor } from '@/composables/useRemoteEditor'
@@ -39,7 +42,10 @@ import { copyText, scheduleClipboardClear } from '@/utils/clipboard'
 import FileConflictDialog from '@/components/workspace/FileConflictDialog.vue'
 import RemoteFileCreateDialog from '@/components/workspace/RemoteFileCreateDialog.vue'
 import RemoteFileChmodDialog from '@/components/workspace/RemoteFileChmodDialog.vue'
+import RemoteBatchRenameDialog from '@/components/workspace/remote-batch-rename-dialog.vue'
+import RemoteFileTrashDialog from '@/components/workspace/remote-file-trash-dialog.vue'
 import RemoteFileList from '@/components/workspace/RemoteFileList.vue'
+import RemoteFileSearchDialog from '@/components/workspace/remote-file-search-dialog.vue'
 import FileBrowserControls from '@/components/workspace/file-browser-controls.vue'
 import {
   canMoveFilesInto,
@@ -60,6 +66,23 @@ interface FileTransferRequest {
   directory: string
 }
 
+interface FileSelectionRequest {
+  sessionId: string
+  directory: string
+  files: SshRemoteFile[]
+}
+
+interface DeleteRequest extends FileSelectionRequest {
+  mode: 'trash' | 'permanent'
+  trashDirectory: string
+}
+
+interface PermissionRequest extends FileSelectionRequest {
+  skippedLinks: number
+}
+
+type RemoteConflictAction = 'rename' | 'overwrite' | 'skip' | 'cancel'
+
 const { settings } = useSettings()
 const emit = defineEmits<{
   askAgent: [request: { sessionId: string; path: string; text: string }]
@@ -68,6 +91,7 @@ const emit = defineEmits<{
 const props = withDefaults(
   defineProps<{
     sessionId: string
+    connectionId?: string
     connectionName?: string
   }>(),
   {
@@ -90,7 +114,13 @@ const {
   goBack,
   goForward,
   refresh,
-} = useRemoteFiles(toRef(props, 'sessionId'))
+  sort,
+  bookmarks,
+  addBookmark,
+  removeBookmark,
+  trashPreferences,
+  saveTrashPreferences,
+} = useRemoteFiles(toRef(props, 'sessionId'), toRef(props, 'connectionId'))
 
 const { save: saveSettings } = useSettings()
 // 由机器面板标题栏控制双栏，独立挂载文件视图时仍默认单栏。
@@ -101,8 +131,25 @@ function toggleHidden(): void {
   saveSettings({ ...settings, showHiddenFiles: !settings.showHiddenFiles })
 }
 const transfers = useFileTransfers()
+const localDownloads = useLocalDownloadBatch()
 const remoteClipboard = useRemoteFileClipboard()
 const fileList = useTemplateRef('fileList')
+const browserControls = useTemplateRef('browserControls')
+const searchOpen = shallowRef(false)
+const trashOpen = shallowRef(false)
+const clipboard = remoteClipboard.selection
+const canPaste = computed(
+  () =>
+    clipboard.value &&
+    (clipboard.value.mode === 'copy' ||
+      clipboard.value.sessionId === props.sessionId)
+)
+const cutPaths = computed(() =>
+  clipboard.value?.mode === 'move' &&
+  clipboard.value.sessionId === props.sessionId
+    ? clipboard.value.files.map(file => file.path)
+    : []
+)
 const shortcutMod = isMacPlatform() ? '⌘' : 'Ctrl+'
 const editor = useRemoteEditor()
 const dropZone = useTemplateRef<HTMLElement>('dropZone')
@@ -119,9 +166,11 @@ const state = reactive({
   // 当前菜单对应的一组远端项目
   menuFiles: [] as SshRemoteFile[],
   // 等待用户确认删除的项目
-  pendingDelete: [] as SshRemoteFile[],
+  pendingDelete: null as DeleteRequest | null,
   // 正在删除的目录，用于在对应列表内显示加载状态
-  deleting: null as { sessionId: string; directory: string } | null,
+  deleting: null as DeleteRequest | null,
+  // 正在检查同名冲突的批次，用于提示目标目录读取进度
+  preparingTransfer: null as { sessionId: string; directory: string } | null,
   // 批量操作期间阻止重复提交
   processing: false,
   // 移动/复制弹窗锁定菜单打开时的文件与会话，目录切换不会改变操作目标
@@ -129,6 +178,7 @@ const state = reactive({
   // 属性面板所展示的文件快照
   properties: [] as SshRemoteFile[],
   renaming: null as SshRemoteFile | null,
+  batchRename: null as FileSelectionRequest | null,
   renamePending: false,
   createMenuOpen: false,
   createMenuX: 0,
@@ -137,20 +187,39 @@ const state = reactive({
   // 正在读取将加入 AI 草稿的配置文件
   readingContext: false,
   // 正在修改权限的远端项目
-  chmodTarget: null as SshRemoteFile | null,
+  chmodTarget: null as PermissionRequest | null,
 })
 const { selection } = toRefs(state)
+const remoteConflict = reactive({
+  open: false,
+  name: '',
+  directory: '',
+  remaining: 0,
+  allowOverwrite: false,
+  always: false,
+})
+let resolveRemoteConflict:
+  | ((decision: { action: RemoteConflictAction; always: boolean }) => void)
+  | undefined
+let transferDisposed = false
 
 // 连接变化时撤销旧会话的弹窗目标，已开始的操作仍使用各自锁定的会话 ID。
 watch(
   () => props.sessionId,
   () => {
+    settleRemoteConflict('cancel')
+    searchOpen.value = false
+    trashOpen.value = false
     state.transfer = null
     state.properties = []
     // 权限弹窗绑定旧会话的路径，切换连接后不能对新会话的同名路径提交
     state.chmodTarget = null
   }
 )
+onScopeDispose(() => {
+  transferDisposed = true
+  settleRemoteConflict('cancel')
+})
 
 const {
   conflictOpen,
@@ -179,15 +248,70 @@ const deletingCurrentDirectory = computed(
     state.deleting?.sessionId === props.sessionId &&
     state.deleting.directory === path.value
 )
-const showDirectorySkeleton = computed(
-  () => loading.value && !deletingCurrentDirectory.value
+const preparingCurrentDirectory = computed(
+  () =>
+    state.preparingTransfer?.sessionId === props.sessionId &&
+    state.preparingTransfer.directory === path.value
 )
+const showDirectorySkeleton = computed(() => loading.value && !path.value)
 const selectedFiles = computed(() =>
   visibleEntries.value.filter(file => state.selection.includes(file.path))
 )
+const deleteDescription = computed(() => {
+  const request = state.pendingDelete
+  if (!request) return ''
+  const { files, mode } = request
+  if (mode === 'trash')
+    return files.length === 1
+      ? t('files.trash.confirmMoveSingle', { name: files[0]!.name })
+      : t('files.trash.confirmMove', { count: files.length })
+
+  if (files.length === 1) {
+    const file = files[0]!
+    return file.kind === 'directory'
+      ? t(
+          '确定删除目录“{value0}”吗？目录中的所有文件和子目录都会被递归删除，此操作无法撤销。',
+          { value0: file.name }
+        )
+      : t('确定删除远端文件“{value0}”吗？此操作无法撤销。', {
+          value0: file.name,
+        })
+  }
+
+  if (files.some(file => file.kind === 'directory'))
+    return t('files.trash.confirmPermanentDirectories', { count: files.length })
+  return t('files.trash.confirmPermanent', { count: files.length })
+})
 /** 地址栏查询输入路径的实际父目录，不改变当前列表、选中项或浏览历史。 */
 function listPathDirectory(directory: string): Promise<SshDirectoryListing> {
   return ssh.listDirectory(props.sessionId, directory)
+}
+
+/** 从搜索结果跳到所在目录并定位该文件，失败时保留搜索结果供重试。 */
+async function revealSearchResult(result: {
+  directory: string
+  entry: SshRemoteFile
+}): Promise<void> {
+  if (path.value !== result.directory && !(await load(result.directory))) return
+  if (!entries.value.some(entry => entry.path === result.entry.path)) {
+    toast.info(t('files.searchResultMissing'))
+    return
+  }
+  searchOpen.value = false
+  filterText.value = ''
+  selectFiles([result.entry.path], result.entry.path)
+  await nextTick()
+  fileList.value?.reveal(result.entry.path)
+}
+
+/** 只在文件列表聚焦时处理目录导航快捷键。 */
+function handleDirectoryShortcut(
+  action: 'back' | 'forward' | 'parent' | 'refresh'
+): void {
+  if (action === 'back') void goBack()
+  else if (action === 'forward') void goForward()
+  else if (action === 'parent') void goUp()
+  else void refresh()
 }
 
 const pathEntries = computed(() =>
@@ -208,8 +332,10 @@ watch([() => props.sessionId, path], () => {
   filterText.value = ''
   state.selection = []
   state.menuOpen = false
-  state.pendingDelete = []
+  state.pendingDelete = null
   state.renaming = null
+  state.batchRename = null
+  state.chmodTarget = null
 })
 const pathClip = useClipboard({ copiedDuring: 1600 })
 
@@ -271,25 +397,55 @@ const contextItems = computed<ContextMenuItem[]>(() => {
   const file = state.menuFile
   const paste: ContextMenuItem = {
     id: 'paste',
-    label: t('粘贴'),
+    label: t(clipboard.value?.mode === 'move' ? 'files.pasteMove' : '粘贴'),
     icon: 'lucide:clipboard-paste',
     shortcut: `${shortcutMod}V`,
-    disabled: !remoteClipboard.hasFiles.value || loading.value || !path.value,
+    disabled:
+      !canPaste.value || loading.value || !path.value || state.processing,
   }
   const refreshItem = {
     id: 'refresh',
     label: t('刷新'),
     icon: 'lucide:refresh-cw',
   }
-  if (!file) return [paste, refreshItem]
+  const trashMenu: ContextMenuItem = {
+    id: 'open-trash',
+    label: t('files.trash.title'),
+    icon: 'lucide:archive-restore',
+    disabled: !connected.value,
+  }
+  if (!file) return [paste, refreshItem, trashMenu]
+  const deleteItems: ContextMenuItem[] = [
+    {
+      id: 'trash',
+      label: t('files.trash.move'),
+      icon: 'lucide:trash-2',
+      separatorBefore: true,
+      disabled: state.processing,
+    },
+    {
+      id: 'permanent-delete',
+      label: t('files.trash.permanentDelete'),
+      icon: 'lucide:trash',
+      danger: true,
+      disabled: state.processing,
+    },
+  ]
   const common: ContextMenuItem[] = [
+    {
+      id: 'cut',
+      label: t('剪切'),
+      icon: 'lucide:scissors',
+      shortcut: `${shortcutMod}X`,
+      disabled: state.processing || !state.menuFiles.every(canTransferFile),
+      separatorBefore: true,
+    },
     {
       id: 'copy',
       label: t('复制'),
       icon: 'lucide:copy',
       shortcut: `${shortcutMod}C`,
       disabled: !state.menuFiles.every(canTransferFile),
-      separatorBefore: true,
     },
     paste,
     {
@@ -332,15 +488,23 @@ const contextItems = computed<ContextMenuItem[]>(() => {
         disabled: state.processing || !state.menuFiles.every(canTransferFile),
       },
       { id: 'copy-paths', label: t('files.copyPaths'), icon: 'lucide:copy' },
-      ...common,
       {
-        id: 'delete',
-        label: t('files.deleteSelected', { count: state.menuFiles.length }),
-        icon: 'lucide:trash-2',
-        danger: true,
-        separatorBefore: true,
-        disabled: state.processing,
+        id: 'batch-rename',
+        label: t('files.batchRename'),
+        icon: 'lucide:pencil-line',
+        shortcut: 'F2',
+        disabled: state.processing || loading.value,
       },
+      {
+        id: 'chmod',
+        label: t('files.batchChmod'),
+        icon: 'lucide:shield',
+        disabled:
+          state.processing ||
+          state.menuFiles.every(file => file.kind === 'symlink'),
+      },
+      ...common,
+      ...deleteItems,
     ]
   const directory = file.kind === 'directory'
   return [
@@ -389,14 +553,7 @@ const contextItems = computed<ContextMenuItem[]>(() => {
       icon: 'lucide:copy',
     },
     ...common,
-    {
-      id: 'delete',
-      label: t('删除'),
-      icon: 'lucide:trash-2',
-      danger: true,
-      separatorBefore: true,
-      disabled: state.processing,
-    },
+    ...deleteItems,
   ]
 })
 
@@ -520,6 +677,12 @@ function openMenu(event: MouseEvent, file: SshRemoteFile | null = null): void {
   state.menuOpen = true
 }
 
+/** 菜单关闭时将仍在菜单内的键盘焦点归还给文件列表。 */
+function closeFileMenu(): void {
+  if (document.activeElement?.closest('[role="menu"]')) fileList.value?.focus()
+  state.menuOpen = false
+}
+
 // 根据菜单快照执行单项或批量操作，删除确认只出现一次。
 function runContextAction(action: string): void {
   const file = state.menuFile
@@ -532,9 +695,13 @@ function runContextAction(action: string): void {
     void refresh()
     return
   }
+  if (action === 'open-trash') {
+    trashOpen.value = true
+    return
+  }
   if (!file) return
-  if (action === 'copy') {
-    remoteClipboard.copy(props.sessionId, state.menuFiles)
+  if (action === 'copy' || action === 'cut') {
+    captureClipboard(action === 'cut' ? 'move' : 'copy', state.menuFiles)
     fileList.value?.focus()
     return
   }
@@ -581,35 +748,59 @@ function runContextAction(action: string): void {
   else if (action === 'download') void downloadFiles(state.menuFiles)
   else if (action === 'copy-paths') void copySelectedPaths(state.menuFiles)
   else if (action === 'rename') openRename(file)
-  else if (action === 'chmod') state.chmodTarget = file
-  else if (action === 'delete' && !state.processing) {
-    // 目录会被递归删除，即使关闭了删除确认也必须二次确认
-    if (
-      settings.confirmFileDelete ||
-      state.menuFiles.some(item => item.kind === 'directory')
-    )
-      state.pendingDelete = [...state.menuFiles]
-    else void deleteFiles(state.menuFiles)
+  else if (action === 'batch-rename') openBatchRename(state.menuFiles)
+  else if (action === 'chmod') openPermissions(state.menuFiles)
+  else if (action === 'trash') requestDelete(state.menuFiles, 'trash')
+  else if (action === 'permanent-delete')
+    requestDelete(state.menuFiles, 'permanent', true)
+}
+
+/** 删除键遵循连接设置，显式永久删除与递归删除目录始终要求确认。 */
+function requestDelete(
+  files: SshRemoteFile[],
+  mode: DeleteRequest['mode'] = trashPreferences.value.enabled
+    ? 'trash'
+    : 'permanent',
+  confirm = false
+): void {
+  if (!props.sessionId || loading.value || state.processing || !files.length)
+    return
+  const request = {
+    files: [...files],
+    sessionId: props.sessionId,
+    directory: path.value,
+    mode,
+    trashDirectory: trashPreferences.value.directory,
   }
+  if (
+    confirm ||
+    settings.confirmFileDelete ||
+    (mode === 'permanent' && files.some(item => item.kind === 'directory'))
+  )
+    state.pendingDelete = request
+  else void deleteFiles(request)
+}
+
+/** 剪切只记录路径并提示粘贴的作用，实际移动由粘贴提交。 */
+function captureClipboard(mode: 'copy' | 'move', files: SshRemoteFile[]): void {
+  if (!props.sessionId || !files.length || !files.every(canTransferFile)) return
+  remoteClipboard.capture(mode, props.sessionId, files)
+  if (mode === 'move') toast.info(t('files.cutReady', { count: files.length }))
 }
 
 /** 粘贴到选定目录，完成后由目录浏览器协调刷新与正在进行的导航。 */
 async function pasteFiles(directory: string): Promise<void> {
-  const sessionId = props.sessionId
-  const current = path.value
-  if (
-    !sessionId ||
-    !directory ||
-    loading.value ||
-    !remoteClipboard.hasFiles.value
-  )
+  const source = clipboard.value
+  if (!props.sessionId || !directory || loading.value || !source) return
+  if (!canPaste.value) {
+    toast.info(t('files.cutSessionOnly'))
     return
-  await remoteClipboard.paste({
-    sessionId,
-    connectionName: props.connectionName,
+  }
+  await runFileTransfer(
+    { ...source, directory: path.value },
     directory,
-  })
-  if (props.sessionId === sessionId && path.value === current) await refresh()
+    paths => remoteClipboard.consumeCut(source, paths)
+  )
 }
 
 /** 仅在文件列表聚焦时处理复制、粘贴快捷键，键盘粘贴使用当前目录。 */
@@ -623,13 +814,14 @@ function handleClipboardShortcut(event: KeyboardEvent): void {
     return
   const key = event.key.toLowerCase()
   if (
-    key === 'c' &&
+    (key === 'c' || key === 'x') &&
     selectedFiles.value.length &&
     selectedFiles.value.every(canTransferFile)
   ) {
     event.preventDefault()
-    remoteClipboard.copy(props.sessionId, selectedFiles.value)
-  } else if (key === 'v' && remoteClipboard.hasFiles.value) {
+    if (!event.repeat)
+      captureClipboard(key === 'x' ? 'move' : 'copy', selectedFiles.value)
+  } else if (key === 'v' && clipboard.value) {
     event.preventDefault()
     if (!event.repeat) void pasteFiles(path.value)
   }
@@ -650,69 +842,197 @@ async function copySelectedNames(): Promise<void> {
   }
 }
 
-// 提交弹窗锁定的项目，操作完成后只关闭本次提交对应的弹窗。
+// 提交锁定的项目，入队后关闭本次提交对应的目标目录弹窗。
 async function transferFiles(directory: string): Promise<void> {
   const request = state.transfer
   if (!request || state.processing) return
-  await runFileTransfer(request, directory)
-  if (state.transfer === request) state.transfer = null
+  await runFileTransfer(request, directory, () => {
+    if (state.transfer === request) state.transfer = null
+  })
 }
 
-// 逐项移动或复制锁定的项目，保留同名项目并汇总失败，完成后刷新受影响的目录。
+// 结束本次同名冲突询问，关闭面板或切换连接时取消未提交的批次。
+function settleRemoteConflict(action: RemoteConflictAction): void {
+  const resolve = resolveRemoteConflict
+  resolveRemoteConflict = undefined
+  remoteConflict.open = false
+  resolve?.({ action, always: remoteConflict.always })
+}
+
+// 为已有同名项目询问处理方式，只在双方均为普通文件时提供覆盖。
+function askRemoteConflict(
+  directory: string,
+  name: string,
+  remaining: number,
+  allowOverwrite: boolean
+) {
+  Object.assign(remoteConflict, {
+    open: true,
+    directory,
+    name,
+    remaining,
+    allowOverwrite,
+    always: false,
+  })
+  return new Promise<{ action: RemoteConflictAction; always: boolean }>(
+    resolve => {
+      resolveRemoteConflict = resolve
+    }
+  )
+}
+
+// 收集整批冲突决定后一次性提交，已提交的项目由传输中心负责完成和重试。
 async function runFileTransfer(
   request: FileTransferRequest,
-  directory: string
+  directory: string,
+  onQueued?: (paths: string[]) => void
 ): Promise<void> {
-  if (state.processing || request.sessionId !== props.sessionId) return
+  const sessionId = props.sessionId
+  const connectionName = props.connectionName
+  const sameSession = request.sessionId === sessionId
+  if (state.processing || !sessionId || !request.files.length) return
+  if (request.mode === 'move' && !sameSession) return
+
   state.processing = true
-  const failures: string[] = []
-  let completed = 0
+  state.preparingTransfer = { sessionId, directory: path.value }
+  let jobs: Promise<boolean>[] = []
+  let skipped = 0
   try {
-    for (const file of request.files) {
-      if (props.sessionId !== request.sessionId) break
-      const destination = `${directory.replace(/\/$/, '')}/${file.name}`
-      try {
-        if (
-          destination === file.path ||
-          (file.kind === 'directory' && destination.startsWith(`${file.path}/`))
-        )
-          throw new Error(t('files.invalidDestination'))
-        if (request.mode === 'move')
-          await ssh.renamePath(request.sessionId, file.path, destination)
-        else await ssh.copyPath(request.sessionId, file.path, destination)
-        completed++
-      } catch (error) {
-        failures.push(`${file.name}: ${ssh.errorMessage(error)}`)
+    const listing = await ssh.listDirectory(sessionId, directory)
+    if (transferDisposed || props.sessionId !== sessionId) return
+    directory = listing.path
+    if (sameSession && !canMoveFilesInto(request.files, directory))
+      throw new Error(t('files.invalidDestination'))
+
+    const existing = new Map(
+      listing.entries.map(file => [file.name, file.kind])
+    )
+    const originalNames = new Set(request.files.map(file => file.name))
+    const reserved = new Set<string>()
+    const plan: {
+      source: string
+      remotePath: string
+      autoRename: boolean
+      overwrite: boolean
+    }[] = []
+    let policy: Exclude<RemoteConflictAction, 'cancel'> | undefined
+    const destinationPrefix = directory.replace(/\/$/, '')
+
+    for (const [index, file] of request.files.entries()) {
+      const samePath =
+        sameSession && file.path === `${destinationPrefix}/${file.name}`
+      if (samePath && request.mode === 'move') {
+        skipped++
+        continue
       }
+
+      const duplicate = reserved.has(file.name)
+      let action: RemoteConflictAction | undefined
+      if (duplicate || existing.has(file.name)) {
+        const allowOverwrite =
+          !duplicate &&
+          !samePath &&
+          file.kind === 'file' &&
+          existing.get(file.name) === 'file'
+        action = policy
+        if (!action || (action === 'overwrite' && !allowOverwrite)) {
+          const decision = await askRemoteConflict(
+            directory,
+            file.name,
+            request.files.length - index - 1,
+            allowOverwrite
+          )
+          if (
+            decision.action === 'cancel' ||
+            transferDisposed ||
+            props.sessionId !== sessionId
+          )
+            return
+          action = decision.action
+          if (decision.always) policy = action
+        }
+        if (action === 'skip') {
+          skipped++
+          continue
+        }
+      }
+
+      let targetName = file.name
+      if (action === 'rename') {
+        // 为本批原名预留位置，防止编号副本先占了另一个项目的目标。
+        const dot = file.kind === 'directory' ? -1 : file.name.lastIndexOf('.')
+        const stem = dot > 0 ? file.name.slice(0, dot) : file.name
+        const extension = dot > 0 ? file.name.slice(dot) : ''
+        let number = 1
+        do {
+          targetName = `${stem} (${number++})${extension}`
+        } while (
+          existing.has(targetName) ||
+          originalNames.has(targetName) ||
+          reserved.has(targetName)
+        )
+      }
+      reserved.add(targetName)
+      plan.push({
+        source: file.path,
+        remotePath: `${destinationPrefix}/${targetName}`,
+        autoRename: action === 'rename',
+        overwrite: action === 'overwrite',
+      })
     }
-    const affectedDirectories = [request.directory, directory]
-    const viewedDirectory = path.value
-    if (
-      props.sessionId === request.sessionId &&
-      affectedDirectories.includes(viewedDirectory)
-    ) {
-      await refresh()
-      // 导航成功会跳过旧目录的排队刷新，若刚进入另一个受影响目录则补刷一次。
-      if (
-        props.sessionId === request.sessionId &&
-        path.value !== viewedDirectory &&
-        affectedDirectories.includes(path.value)
-      )
-        await refresh()
-    }
+
+    if (transferDisposed || props.sessionId !== sessionId) return
+    jobs = plan.map(item =>
+      request.mode === 'move'
+        ? transfers.moveRemote({ ...item, sessionId, connectionName })
+        : transfers.copyRemote({
+            ...item,
+            sourceSessionId: request.sessionId,
+            sessionId,
+            connectionName,
+          })
+    )
+    onQueued?.(plan.map(item => item.source))
+  } catch (error) {
+    toast.error({
+      title: t('files.operationFailed'),
+      description: ssh.errorMessage(error),
+    })
+  } finally {
+    state.preparingTransfer = null
+    state.processing = false
+  }
+
+  if (skipped) toast.info(t('files.skippedCount', { count: skipped }))
+  if (jobs.length) {
+    const results = await Promise.all(jobs)
+    const completed = results.filter(Boolean).length
     if (completed)
       toast.success(
         t(request.mode === 'move' ? 'files.movedCount' : 'files.copiedCount', {
           count: completed,
         })
       )
-    if (failures.length)
+    if (completed !== results.length)
       toast.error({
         title: t('files.operationFailed'),
-        description: failures.join('\n'),
+        description: t('files.transferCenterHint'),
       })
-  } finally {
-    state.processing = false
+    const affectedDirectories = [request.directory, directory]
+    const viewedDirectory = path.value
+    if (
+      props.sessionId === sessionId &&
+      affectedDirectories.includes(viewedDirectory)
+    ) {
+      await refresh()
+      // 导航成功会跳过旧目录的排队刷新，若刚进入另一个受影响目录则补刷一次。
+      if (
+        props.sessionId === sessionId &&
+        path.value !== viewedDirectory &&
+        affectedDirectories.includes(path.value)
+      )
+        await refresh()
+    }
   }
 }
 
@@ -742,22 +1062,12 @@ async function downloadFiles(files: SshRemoteFile[]): Promise<void> {
     sessionId !== props.sessionId
   )
     return
-  state.processing = true
-  try {
-    for (const file of files) {
-      if (sessionId !== props.sessionId) break
-      await transfers.download({
-        sessionId,
-        connectionName,
-        remotePath: file.path,
-        localPath: destination,
-        intoDirectory: true,
-        overwrite: false,
-      })
-    }
-  } finally {
-    state.processing = false
-  }
+  await localDownloads.enqueue({
+    sessionId,
+    connectionName,
+    directory: destination,
+    files,
+  })
 }
 
 // 把选中项目的绝对路径逐行复制，便于在终端或其他工具中继续处理。
@@ -797,8 +1107,30 @@ async function askAgentFile(file: SshRemoteFile): Promise<void> {
 
 /** 右键菜单与 F2 都在目标行打开名称输入框。 */
 function openRename(file: SshRemoteFile): void {
-  if (connected.value && !loading.value && !state.renamePending)
+  if (
+    connected.value &&
+    !loading.value &&
+    !state.processing &&
+    !state.renamePending
+  )
     state.renaming = file
+}
+
+/** 批量重命名固定当前目录和选区，等待预览确认。 */
+function openBatchRename(files: SshRemoteFile[]): void {
+  if (
+    !props.sessionId ||
+    loading.value ||
+    state.processing ||
+    state.renamePending ||
+    files.length < 2
+  )
+    return
+  state.batchRename = {
+    sessionId: props.sessionId,
+    directory: path.value,
+    files: [...files],
+  }
 }
 
 /** 验证并保存名称；仍在原目录时请求刷新，失败时保留输入。 */
@@ -833,47 +1165,73 @@ async function renameFile(draft: string): Promise<void> {
   }
 }
 
-// 提交权限修改，目录可递归；完成后刷新原目录
+/** 固定批量权限操作的目标，符号链接不参与权限修改。 */
+function openPermissions(files: SshRemoteFile[]): void {
+  if (!props.sessionId || loading.value || state.processing) return
+  const eligible = files.filter(file => file.kind !== 'symlink')
+  if (!eligible.length) return
+  state.chmodTarget = {
+    sessionId: props.sessionId,
+    directory: path.value,
+    files: eligible,
+    skippedLinks: files.length - eligible.length,
+  }
+}
+
+/** 对选中项应用同一权限，失败项留在弹窗内供重试。 */
 async function chmodFile(mode: number, recursive: boolean): Promise<void> {
-  const file = state.chmodTarget
-  if (!file || state.processing) return
-  const sessionId = props.sessionId
-  const directory = path.value
+  const request = state.chmodTarget
+  if (!request || state.processing || request.sessionId !== props.sessionId)
+    return
+  const { sessionId, directory } = request
   state.processing = true
+  const failed: SshRemoteFile[] = []
+  const errors: string[] = []
+  let count = 0
   try {
-    const count = await ssh.chmodPath(sessionId, file.path, mode, recursive)
-    state.chmodTarget = null
+    for (const file of request.files) {
+      if (props.sessionId !== sessionId || transferDisposed) break
+      try {
+        count += await ssh.chmodPath(
+          sessionId,
+          file.path,
+          mode,
+          recursive && file.kind === 'directory'
+        )
+      } catch (error) {
+        failed.push(file)
+        errors.push(`${file.name}: ${ssh.errorMessage(error)}`)
+      }
+    }
+    if (state.chmodTarget === request) {
+      if (failed.length) request.files = failed
+      else state.chmodTarget = null
+    }
     if (props.sessionId === sessionId && path.value === directory)
       await refresh()
-    toast.success(
-      t('已修改 {count} 个项目的权限', {
-        count,
-      })
-    )
-  } catch (error) {
-    toast.error({
-      title: t('修改权限失败'),
-      description: ssh.errorMessage(error),
-    })
+    if (count) toast.success(t('已修改 {count} 个项目的权限', { count }))
+    if (errors.length)
+      toast.error({ title: t('修改权限失败'), description: errors.join('\n') })
   } finally {
     state.processing = false
   }
 }
 
 // 逐项删除并汇总失败，直到当前目录刷新完成才清除删除状态。
-async function deleteFiles(files: SshRemoteFile[]): Promise<void> {
-  if (state.processing || !files.length) return
-  const sessionId = props.sessionId
-  const directory = path.value
+async function deleteFiles(request: DeleteRequest): Promise<void> {
+  const { files, sessionId, directory, mode, trashDirectory } = request
+  if (state.processing || !files.length || sessionId !== props.sessionId) return
   state.processing = true
-  state.deleting = { sessionId, directory }
+  state.deleting = request
   const failures: string[] = []
   let deleted = 0
   try {
     for (const file of files) {
-      if (sessionId !== props.sessionId) break
+      if (sessionId !== props.sessionId || transferDisposed) break
       try {
-        if (file.kind === 'directory')
+        if (mode === 'trash')
+          await ssh.trashPath(sessionId, file.path, trashDirectory || undefined)
+        else if (file.kind === 'directory')
           await ssh.deleteTree(sessionId, file.path)
         else await ssh.deletePath(sessionId, file.path, false)
         deleted++
@@ -883,9 +1241,17 @@ async function deleteFiles(files: SshRemoteFile[]): Promise<void> {
     }
     if (props.sessionId === sessionId && path.value === directory)
       await refresh()
-    if (deleted) toast.success(t('files.deletedCount', { count: deleted }))
+    if (deleted)
+      toast.success(
+        t(mode === 'trash' ? 'files.trash.movedCount' : 'files.deletedCount', {
+          count: deleted,
+        })
+      )
     if (failures.length)
-      toast.error({ title: t('删除失败'), description: failures.join('\n') })
+      toast.error({
+        title: t(mode === 'trash' ? 'files.trash.moveFailed' : '删除失败'),
+        description: failures.join('\n'),
+      })
   } finally {
     state.deleting = null
     state.processing = false
@@ -894,9 +1260,24 @@ async function deleteFiles(files: SshRemoteFile[]): Promise<void> {
 
 // 确认后使用弹窗打开时的项目快照，不依赖可能已变化的当前选中行。
 async function confirmDelete(): Promise<void> {
-  const files = state.pendingDelete
-  state.pendingDelete = []
-  await deleteFiles(files)
+  const request = state.pendingDelete
+  state.pendingDelete = null
+  if (request) await deleteFiles(request)
+}
+
+/** 恢复结束后刷新命中原位置的列表，避免覆盖用户已经切换的目录。 */
+function handleTrashRestored(result: {
+  sessionId: string
+  paths: string[]
+}): void {
+  if (
+    result.sessionId === props.sessionId &&
+    result.paths.some(
+      restored =>
+        (restored.slice(0, restored.lastIndexOf('/')) || '/') === path.value
+    )
+  )
+    void refresh()
 }
 
 // 根据来源处理投放，固定会话与目标目录后再移动、上传或跨 SSH 复制。
@@ -906,8 +1287,18 @@ async function receivePaneDrop(event: Event): Promise<void> {
   const directory = path.value
   if (!sessionId || !directory || !detail.sessionId) return
   if (detail.source === 'local') {
-    if (detail.sessionId === sessionId && detail.directory === directory)
-      await uploadPaths(detail.files.map(file => file.path))
+    if (
+      detail.sessionId === sessionId &&
+      !loading.value &&
+      (detail.directory === directory ||
+        visibleEntries.value.some(
+          file => file.kind === 'directory' && file.path === detail.directory
+        ))
+    )
+      await uploadPaths(
+        detail.files.map(file => file.path),
+        detail.directory
+      )
     return
   }
   if (loading.value) return
@@ -927,16 +1318,15 @@ async function receivePaneDrop(event: Event): Promise<void> {
     )
     return
   }
-  await remoteClipboard.copyInto(
-    detail,
+  await runFileTransfer(
     {
-      sessionId,
-      connectionName: props.connectionName,
-      directory: detail.directory,
+      mode: 'copy',
+      sessionId: detail.sessionId,
+      directory,
+      files: detail.files,
     },
-    false
+    detail.directory
   )
-  if (props.sessionId === sessionId && path.value === directory) await refresh()
 }
 
 // 进入拖拽区域（含子元素）时累加计数并显示上传遮罩
@@ -991,6 +1381,7 @@ defineExpose({ pickUploadFiles, pickUploadFolder })
         v-if="dualPane"
         :key="sessionId"
         :session-id="sessionId"
+        :connection-name="connectionName"
         :remote-path="path"
         @upload="uploadPaths"
         @refreshed="refresh"
@@ -1091,6 +1482,14 @@ defineExpose({ pickUploadFiles, pickUploadFolder })
             @click="toggleHidden"
           />
           <IconButton
+            icon="lucide:archive-restore"
+            :size="14"
+            :title="t('files.trash.title')"
+            :disabled="!connected"
+            aria-haspopup="dialog"
+            @click="trashOpen = true"
+          />
+          <IconButton
             icon="lucide:rotate-cw"
             :size="14"
             :title="t('刷新')"
@@ -1100,22 +1499,32 @@ defineExpose({ pickUploadFiles, pickUploadFolder })
         </div>
 
         <FileBrowserControls
+          ref="browserControls"
           v-model:filter="filterText"
+          v-model:sort="sort"
           :path="path"
           :entries="sortedEntries"
           :connected="connected"
           :loading="loading"
           :show-hidden="settings.showHiddenFiles"
           :context-key="sessionId"
+          :bookmarks="connectionId ? bookmarks : undefined"
           :list-directory="listPathDirectory"
           @navigate="load"
+          @add-bookmark="addBookmark"
+          @remove-bookmark="removeBookmark"
+          @search="searchOpen = true"
         />
 
         <div class="relative flex min-h-0 flex-1 flex-col">
           <RemoteFileList
             ref="fileList"
             :files="showDirectorySkeleton ? [] : visibleEntries"
-            :busy="loading || deletingCurrentDirectory"
+            :busy="
+              loading || deletingCurrentDirectory || preparingCurrentDirectory
+            "
+            :directory-key="`${sessionId}:${path}`"
+            :cut-paths="cutPaths"
             :drag-session-id="connected ? sessionId : undefined"
             :selected="selected"
             :selection="selection"
@@ -1124,11 +1533,15 @@ defineExpose({ pickUploadFiles, pickUploadFolder })
             @select="selectFiles"
             @open="openRemote"
             @rename="openRename"
+            @batch-rename="openBatchRename(selectedFiles)"
             @commit-rename="renameFile"
             @cancel-rename="state.renaming = null"
             @contextmenu="openMenu"
             @background-menu="openMenu"
             @clipboard-shortcut="handleClipboardShortcut"
+            @focus-address="browserControls?.focusPath()"
+            @directory-shortcut="handleDirectoryShortcut"
+            @delete-selection="requestDelete(selectedFiles)"
           >
             <AppSkeleton
               v-if="showDirectorySkeleton"
@@ -1160,7 +1573,7 @@ defineExpose({ pickUploadFiles, pickUploadFolder })
             role="status"
           >
             <div
-              v-if="deletingCurrentDirectory"
+              v-if="deletingCurrentDirectory || preparingCurrentDirectory"
               class="overlay-surface text-txt-2 flex items-center gap-2 rounded-lg px-3 py-2 text-xs"
             >
               <AppIcon
@@ -1169,7 +1582,15 @@ defineExpose({ pickUploadFiles, pickUploadFolder })
                 class="text-accent motion-safe:animate-spin"
                 aria-hidden="true"
               />
-              {{ t('files.deleting') }}
+              {{
+                t(
+                  deletingCurrentDirectory
+                    ? state.deleting?.mode === 'trash'
+                      ? 'files.trash.moving'
+                      : 'files.deleting'
+                    : 'files.checkingConflicts'
+                )
+              }}
             </div>
           </div>
         </div>
@@ -1196,10 +1617,31 @@ defineExpose({ pickUploadFiles, pickUploadFolder })
 
     <RemoteFileChmodDialog
       v-if="state.chmodTarget"
-      :file="state.chmodTarget"
+      :files="state.chmodTarget.files"
+      :skipped-links="state.chmodTarget.skippedLinks"
       :busy="state.processing"
       @submit="chmodFile"
       @close="state.chmodTarget = null"
+    />
+    <RemoteBatchRenameDialog
+      v-if="state.batchRename"
+      v-model:busy="state.processing"
+      :session-id="state.batchRename.sessionId"
+      :directory="state.batchRename.directory"
+      :files="state.batchRename.files"
+      :entries="entries"
+      @close="state.batchRename = null"
+      @applied="refresh"
+    />
+    <RemoteFileTrashDialog
+      v-if="trashOpen && connected"
+      :key="sessionId"
+      :session-id="sessionId"
+      :enabled="trashPreferences.enabled"
+      :trash-directory="trashPreferences.directory || undefined"
+      @close="trashOpen = false"
+      @configure="saveTrashPreferences"
+      @restored="handleTrashRestored"
     />
     <RemoteFileTransferDialog
       v-if="state.transfer"
@@ -1283,42 +1725,65 @@ defineExpose({ pickUploadFiles, pickUploadFolder })
         : t('文件操作')
     "
     @select="runContextAction"
-    @close="state.menuOpen = false"
+    @close="closeFileMenu"
+  />
+
+  <RemoteFileSearchDialog
+    v-if="searchOpen && connected"
+    :key="sessionId"
+    :session-id="sessionId"
+    :directory="path"
+    :show-hidden="settings.showHiddenFiles"
+    @close="searchOpen = false"
+    @reveal="revealSearchResult"
   />
 
   <AppConfirmDialog
-    :open="state.pendingDelete.length > 0"
-    :title="t('删除远端项目')"
-    :description="
-      state.pendingDelete.length > 1
-        ? state.pendingDelete.some(file => file.kind === 'directory')
-          ? t(
-              '确定删除选中的 {count} 个项目吗？其中的目录会连同全部内容递归删除，此操作无法撤销。',
-              { count: state.pendingDelete.length }
-            )
-          : t('files.confirmBatchDelete', { count: state.pendingDelete.length })
-        : state.pendingDelete[0]?.kind === 'directory'
-          ? t(
-              '确定删除目录“{value0}”吗？目录中的所有文件和子目录都会被递归删除，此操作无法撤销。',
-              { value0: state.pendingDelete[0]?.name ?? '' }
-            )
-          : t('确定删除远端文件“{value0}”吗？此操作无法撤销。', {
-              value0: state.pendingDelete[0]?.name ?? '',
-            })
+    :open="Boolean(state.pendingDelete)"
+    :title="
+      t(
+        state.pendingDelete?.mode === 'trash'
+          ? 'files.trash.move'
+          : 'files.trash.permanentDelete'
+      )
     "
-    :confirm-label="t('删除')"
-    danger
-    @close="state.pendingDelete = []"
+    :description="deleteDescription"
+    :confirm-label="
+      t(
+        state.pendingDelete?.mode === 'trash'
+          ? 'files.trash.move'
+          : 'files.trash.permanentDelete'
+      )
+    "
+    :danger="state.pendingDelete?.mode === 'permanent'"
+    @close="state.pendingDelete = null"
     @confirm="confirmDelete"
   />
 
   <FileConflictDialog
     v-model:always="conflictAlways"
-    :open="conflictOpen"
+    :open="conflictOpen && !remoteConflict.open"
     :file-name="conflictFileName"
     :remaining="conflictRemaining"
+    allow-rename
     @overwrite="settleConflict('overwrite')"
+    @rename="settleConflict('rename')"
     @skip="settleConflict('skip')"
     @cancel="settleConflict('cancel')"
+  />
+  <FileConflictDialog
+    v-model:always="remoteConflict.always"
+    :open="remoteConflict.open"
+    :file-name="remoteConflict.name"
+    :directory="remoteConflict.directory"
+    :remaining="remoteConflict.remaining"
+    :allow-overwrite="remoteConflict.allowOverwrite"
+    :overwrite-label="t('files.replaceFile')"
+    :cancel-label="t('files.cancelBatch')"
+    allow-rename
+    @overwrite="settleRemoteConflict('overwrite')"
+    @rename="settleRemoteConflict('rename')"
+    @skip="settleRemoteConflict('skip')"
+    @cancel="settleRemoteConflict('cancel')"
   />
 </template>

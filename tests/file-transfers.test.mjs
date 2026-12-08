@@ -46,6 +46,7 @@ const load = sourceLoader({
   ),
   '@/composables/useSettings': dataModule(`
     export const useSettings = () => ({ settings: globalThis.transferFixture.settings })
+    export const settingsSnapshot = () => globalThis.transferFixture.settings
     export const settingNumber = (key, fallback) => globalThis.transferFixture.settings[key] ?? fallback
   `),
   '@/composables/useToast': dataModule(
@@ -176,35 +177,57 @@ test('跨 SSH 复制分别绑定读写会话，并在传输中心记录源路径
   assert.equal(task.connectionName, 'Server B')
 })
 
-test('远端剪贴板跨面板保留多选，重复粘贴由原生端编号并记录实际文件名', async t => {
+test('同会话移动失败后用已选的冲突策略重试，并显示最终路径', async t => {
   const { store } = fixture(t)
+  const requests = []
+  api.copyBetweenSessions = async request => {
+    requests.push(request)
+    if (requests.length === 1) throw new Error('temporary error')
+    return '/target/note1.txt'
+  }
+  const result = await store.moveRemote({
+    sessionId: 'same',
+    source: '/source/note.txt',
+    remotePath: '/target/note.txt',
+    connectionName: 'Server A',
+    autoRename: true,
+  })
+  assert.equal(result, false)
+  const [task] = store.failedTasks
+  assert.equal(task.direction, 'remote-move')
+  assert.equal(task.resumable, true)
+  await store.resume(task.id)
+  await tick()
+  assert.equal(task.status, 'completed')
+  assert.equal(task.error, '')
+  assert.equal(task.target, '/target/note1.txt')
+  assert.deepEqual(requests[0], requests[1])
+  assert.equal(requests[1].sourceSessionId, 'same')
+  assert.equal(requests[1].targetSessionId, 'same')
+  assert.equal(requests[1].moveSource, true)
+  assert.equal(requests[1].autoRename, true)
+})
+
+test('远端剪贴板跨面板共享快照，只清除已提交的剪切项', async t => {
+  fixture(t)
   const { useRemoteFileClipboard } = await load('src/composables/useRemoteFileClipboard.ts')
   const source = useRemoteFileClipboard()
   const target = useRemoteFileClipboard()
-  const calls = []
-  api.copyBetweenSessions = async request => {
-    calls.push(request)
-    assert.equal(request.autoRename, true)
-    return request.destination.replace('note.txt', 'note1.txt')
-  }
   const files = [
     { path: '/src/note.txt', name: 'note.txt', kind: 'file' },
     { path: '/src/assets', name: 'assets', kind: 'directory' },
   ]
-  source.copy('source', files)
+  source.capture('move', 'source', files)
+  const cut = target.selection.value
   files[0].name = 'edited.txt'
-  files.length = 0
-  assert.equal(target.hasFiles.value, true)
-  await target.paste({ sessionId: 'source', connectionName: 'A', directory: '/src' })
-  await target.paste({ sessionId: 'target', connectionName: 'B', directory: '/' })
-  assert.deepEqual(
-    calls.map(r => [r.sourceSessionId, r.targetSessionId, r.destination]),
-    [
-      ['source', 'source', '/src/note.txt'], ['source', 'source', '/src/assets'],
-      ['source', 'target', '/note.txt'], ['source', 'target', '/assets'],
-    ]
-  )
-  assert.ok(store.completedTasks.some(task => task.target === '/note1.txt' && task.fileName === 'note1.txt'))
+  assert.equal(cut.sessionId, 'source')
+  assert.equal(cut.files[0].name, 'note.txt')
+  target.consumeCut(cut, ['/src/note.txt'])
+  assert.deepEqual(target.selection.value.files, [files[1]])
+  source.capture('copy', 'new-session', files)
+  target.consumeCut(cut, ['/src/assets'])
+  assert.equal(target.selection.value.sessionId, 'new-session')
+  assert.equal(target.selection.value.files.length, 2)
 })
 
 test('同名目录允许确认合并，沿用覆盖策略，失败也刷新已写入的目录', async t => {
@@ -269,6 +292,30 @@ test('上传前检查失败进入传输中心；自动重命名保留原有文�
   await f.uploads.uploadPaths(['C:/project'])
   assert.equal(calls[0].remotePath, '/uploads/project (2)')
   assert.equal(calls[0].overwrite, false)
+})
+
+test('投放到子目录时可以对整个批次保留两份，刷新仍在浏览的目录', async t => {
+  const f = fixture(t)
+  const calls = []
+  api.pathExists = async (_session, path) => !path.includes(' (1)')
+  api.uploadFile = async options => {
+    calls.push(options)
+    return options.remotePath
+  }
+  const batch = f.uploads.uploadPaths(['C:/one.txt', 'C:/two.txt'], '/uploads/target')
+  await tick()
+  assert.equal(f.uploads.conflictRemaining.value, 1)
+  f.uploads.conflictAlways.value = true
+  f.uploads.settleConflict('rename')
+  await batch
+  assert.deepEqual(
+    calls.map(({ remotePath, overwrite }) => [remotePath, overwrite]),
+    [
+      ['/uploads/target/one (1).txt', false],
+      ['/uploads/target/two (1).txt', false],
+    ]
+  )
+  assert.equal(f.refreshes(), 1)
 })
 
 test('连续批次串行确认，切换服务器不会改变已经选择的上传目标', async t => {

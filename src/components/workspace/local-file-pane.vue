@@ -4,6 +4,7 @@ import {
   onBeforeUnmount,
   onMounted,
   reactive,
+  shallowRef,
   toRefs,
   useTemplateRef,
   watch,
@@ -18,7 +19,7 @@ import {
 } from '@/api/workspace-files'
 import { errorMessage } from '@/api/ssh'
 import { translateNativeMessage } from '@/i18n/native'
-import { useFileTransfers } from '@/composables/useFileTransfers'
+import { useLocalDownloadBatch } from '@/composables/useLocalDownloadBatch'
 import { useNativeFileDrop } from '@/composables/useNativeFileDrop'
 import { toast } from '@/composables/useToast'
 import { useSettings } from '@/composables/useSettings'
@@ -27,13 +28,14 @@ import AppEmptyState from '@/components/ui/AppEmptyState.vue'
 import AppSkeleton from '@/components/ui/AppSkeleton.vue'
 import RemoteFileList from '@/components/workspace/RemoteFileList.vue'
 import FileBrowserControls from '@/components/workspace/file-browser-controls.vue'
-import FileConflictDialog from '@/components/workspace/FileConflictDialog.vue'
 import FileDropOverlay from '@/components/workspace/file-drop-overlay.vue'
 import DirectorySyncDialog from '@/components/workspace/directory-sync-dialog.vue'
 import type { FilePaneDrop } from '@/components/workspace/useFilePaneDrag'
 import type { SshDirectoryListing, SshRemoteFile } from '@/types/ssh'
+import { sortFileEntries, type FileSort } from '@/utils/file-sort'
 const props = defineProps<{
   sessionId: string
+  connectionName?: string
   remotePath?: string
   initialPath?: string
 }>()
@@ -43,7 +45,7 @@ const emit = defineEmits<{
 }>()
 const transferMode = computed(() => props.remotePath !== undefined)
 const { t } = useI18n()
-const transfers = useFileTransfers()
+const downloads = useLocalDownloadBatch()
 const { settings } = useSettings()
 const state = reactive({
   listing: null as LocalListing | null,
@@ -55,22 +57,18 @@ const state = reactive({
   selection: [] as string[],
   history: [] as string[],
   historyIndex: -1,
-  conflictOpen: false,
-  conflictName: '',
-  conflictRemaining: 0,
-  conflictAlways: false,
 })
 const { listing, path, loading, syncing } = toRefs(state)
 const dropZone = useTemplateRef<HTMLElement>('dropZone')
+const browserControls = useTemplateRef('browserControls')
+const sort = shallowRef<FileSort>({ key: 'name', direction: 'ascending' })
 const { isDragging } = useNativeFileDrop(
   computed(() => (state.listing && !state.loading ? dropZone.value : null)),
   copyDroppedFiles
 )
 let generation = 0
 let disposed = false
-let pendingDownloads = Promise.resolve()
-let conflictResolver:
-  ((action: 'overwrite' | 'skip' | 'cancel') => void) | undefined
+const queuedRefreshes = new Set<string>()
 /** 将本地列表转为双栏共用的只读目录项，地址补全和文件列表使用相同路径来源。 */
 function localEntries(listing: LocalListing | null): SshRemoteFile[] {
   return (listing?.entries ?? []).map(entry => ({
@@ -92,7 +90,7 @@ async function listPathDirectory(
   return { path: listing.path, entries: localEntries(listing) }
 }
 const visibleEntries = computed(() =>
-  entries.value.filter(
+  sortFileEntries(entries.value, sort.value).filter(
     file =>
       (settings.showHiddenFiles || !file.name.startsWith('.')) &&
       file.name
@@ -133,9 +131,30 @@ async function load(
     if (!disposed && token === generation)
       toast.error({ title: t('读取本地目录失败'), description: String(error) })
   } finally {
-    if (token === generation) state.loading = false
+    if (token === generation) {
+      state.loading = false
+      const refreshCurrent = queuedRefreshes.has(state.path)
+      queuedRefreshes.clear()
+      if (refreshCurrent) void load(state.path, false, true)
+    }
   }
 }
+/** 传输完成后仅刷新相同的目录，并让正在进行的导航先结束。 */
+async function refreshVisibleDirectory(directory: string): Promise<void> {
+  if (disposed) return
+  if (state.loading) queuedRefreshes.add(directory)
+  else if (state.path === directory) await load(directory, false, true)
+}
+
+// 即使双栏重新打开，仍会收到独立下载批次的结果并更新正在查看的目录。
+watch(
+  downloads.completedBatch,
+  result => {
+    if (result) void refreshVisibleDirectory(result.directory)
+  },
+  { flush: 'sync' }
+)
+
 /** 拖放时固定目标目录；后台复制完成后只更新仍在浏览的列表。 */
 async function copyDroppedFiles(paths: string[]): Promise<void> {
   const directory = state.listing?.path
@@ -158,8 +177,7 @@ async function copyDroppedFiles(paths: string[]): Promise<void> {
         description: directory,
       })
     }
-    if (copied.length && state.path === directory && !state.loading)
-      await load(directory, false, true)
+    if (copied.length) await refreshVisibleDirectory(directory)
   } catch (error) {
     if (!disposed)
       toast.error({
@@ -174,6 +192,18 @@ async function navigateHistory(delta: number): Promise<void> {
   if (!state.history[next] || state.loading) return
   await load(state.history[next], false)
   if (state.path === state.history[next]) state.historyIndex = next
+}
+/** 浏览快捷键复用工具栏动作，原地刷新保留选择和滚动位置。 */
+function navigateDirectory(
+  action: 'back' | 'forward' | 'parent' | 'refresh'
+): void {
+  if (action === 'refresh') {
+    void refreshVisibleDirectory(state.path)
+  } else if (action === 'parent') {
+    if (!state.loading && state.listing?.parent) void load(state.listing.parent)
+  } else {
+    void navigateHistory(action === 'back' ? -1 : 1)
+  }
 }
 /** 通过原生选择器跨盘符选择目录。 */
 async function chooseDirectory(): Promise<void> {
@@ -206,90 +236,29 @@ async function openFile(file: SshRemoteFile): Promise<void> {
     }
   }
 }
-/** 完成同名冲突决策，卸载面板时也会取消等待。 */
-function settleConflict(action: 'overwrite' | 'skip' | 'cancel'): void {
-  const resolve = conflictResolver
-  conflictResolver = undefined
-  state.conflictOpen = false
-  resolve?.(action)
-}
-/** 下载按批次排队，使用拖放时的目录快照，不随浏览目录变化。 */
-async function downloadBatch(detail: FilePaneDrop): Promise<void> {
-  const directory = detail.directory
-  const snapshot = await listLocalDirectory(directory)
-  const names = new Set(
-    snapshot.entries.map(entry => entry.name.toLocaleLowerCase())
-  )
-  let policy: 'overwrite' | 'skip' | undefined
-  for (const [index, file] of detail.files.entries()) {
-    if (disposed) break
-    if (
-      !file.name ||
-      /[\\/:<>"|?*\u0000-\u001f]/u.test(file.name) ||
-      file.name === '.' ||
-      file.name === '..'
-    )
-      continue
-    let name = file.name
-    let overwrite = false
-    if (names.has(name.toLocaleLowerCase())) {
-      if (settings.overwriteBehavior === 'rename') {
-        const dot = file.kind === 'directory' ? -1 : name.lastIndexOf('.')
-        const base = dot > 0 ? name.slice(0, dot) : name
-        const ext = dot > 0 ? name.slice(dot) : ''
-        let count = 1
-        while (names.has(name.toLocaleLowerCase()))
-          name = `${base} (${count++})${ext}`
-      } else {
-        let action: 'overwrite' | 'skip' | 'cancel' =
-          settings.overwriteBehavior === 'overwrite'
-            ? 'overwrite'
-            : (policy ?? 'cancel')
-        if (settings.overwriteBehavior !== 'overwrite' && !policy) {
-          state.conflictName = file.name
-          state.conflictRemaining = detail.files.length - index - 1
-          state.conflictAlways = false
-          state.conflictOpen = true
-          action = await new Promise(resolve => {
-            conflictResolver = resolve
-          })
-          if (state.conflictAlways && action !== 'cancel') policy = action
-        }
-        if (action === 'cancel' || disposed) break
-        if (action === 'skip') continue
-        overwrite = true
-      }
-    }
-    names.add(name.toLocaleLowerCase())
-    await transfers.download({
-      sessionId: detail.sessionId,
-      remotePath: file.path,
-      localPath: `${directory}/${name}`,
-      overwrite,
-    })
-  }
-  if (!disposed && state.listing?.path === directory)
-    await load(directory, false)
-}
-/** 只接收同会话另一侧的文件，批次异常交给公共通知。 */
+/** 只接收同会话另一侧的文件，下载确认和调度由全局任务处理。 */
 function receiveDrop(event: Event): void {
   const detail = (event as CustomEvent<FilePaneDrop>).detail
   if (
     !transferMode.value ||
     detail.source !== 'remote' ||
     detail.sessionId !== props.sessionId ||
-    detail.directory !== state.listing?.path
+    state.loading ||
+    (detail.directory !== state.path &&
+      !visibleEntries.value.some(
+        file => file.path === detail.directory && file.kind === 'directory'
+      ))
   )
     return
-  pendingDownloads = pendingDownloads
-    .then(() => (disposed ? undefined : downloadBatch(detail)))
+  void downloads
+    .enqueue({ ...detail, connectionName: props.connectionName })
     .catch(error => {
-      if (!disposed) toast.error(String(error))
+      toast.error({ title: t('下载失败'), description: errorMessage(error) })
     })
 }
 /** 同步完成后刷新双端列表。 */
 function syncCompleted(): void {
-  void load(state.path, false)
+  void refreshVisibleDirectory(state.path)
   emit('refreshed')
 }
 onMounted(() => void load(props.initialPath?.trim() || ''))
@@ -303,7 +272,6 @@ watch(
 onBeforeUnmount(() => {
   disposed = true
   generation += 1
-  settleConflict('cancel')
 })
 </script>
 <template>
@@ -313,7 +281,7 @@ onBeforeUnmount(() => {
     :class="{ 'border-r': transferMode }"
     :data-file-drop-target="transferMode ? 'local' : undefined"
     :data-file-session-id="sessionId"
-    :data-file-directory="listing?.path"
+    :data-file-directory="loading ? undefined : listing?.path"
     @mirai-file-drop="receiveDrop"
     @dragover.prevent.stop
     @drop.prevent.stop
@@ -385,11 +353,13 @@ onBeforeUnmount(() => {
         :size="14"
         :title="t('刷新')"
         :disabled="loading"
-        @click="load(path, false)"
+        @click="refreshVisibleDirectory(path)"
       />
     </header>
     <FileBrowserControls
+      ref="browserControls"
       v-model:filter="state.filter"
+      v-model:sort="sort"
       :path="path"
       :entries="entries"
       :connected="Boolean(listing)"
@@ -401,12 +371,15 @@ onBeforeUnmount(() => {
     />
     <RemoteFileList
       :files="loading ? [] : visibleEntries"
+      :directory-key="path"
       :drag-session-id="sessionId || undefined"
       :selected="state.selected"
       :selection="state.selection"
       local
       @select="selectFiles"
       @open="openFile"
+      @focus-address="browserControls?.focusPath()"
+      @directory-shortcut="navigateDirectory"
     >
       <AppSkeleton
         v-if="loading"
@@ -430,17 +403,6 @@ onBeforeUnmount(() => {
     >
       {{ t('已选择 {count} 项', { count: state.selection.length }) }}
     </div>
-    <FileConflictDialog
-      v-if="transferMode"
-      v-model:always="state.conflictAlways"
-      :open="state.conflictOpen"
-      :file-name="state.conflictName"
-      :remaining="state.conflictRemaining"
-      local
-      @overwrite="settleConflict('overwrite')"
-      @skip="settleConflict('skip')"
-      @cancel="settleConflict('cancel')"
-    />
     <Teleport to="body"
       ><DirectorySyncDialog
         v-if="syncing && listing && remotePath"

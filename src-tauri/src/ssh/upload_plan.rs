@@ -12,6 +12,7 @@ pub struct UploadEntry {
     pub local_path: PathBuf,
     pub remote_path: String,
     pub is_directory: bool,
+    pub bytes: u64,
     /// 相对所选根路径的层级，根为 0。远端探测与建目录按层级分批并发。
     pub depth: usize,
 }
@@ -100,6 +101,11 @@ pub async fn build_upload_plan(
             local_path,
             remote_path,
             is_directory: metadata.is_dir(),
+            bytes: if metadata.is_file() {
+                metadata.len()
+            } else {
+                0
+            },
             depth,
         });
     }

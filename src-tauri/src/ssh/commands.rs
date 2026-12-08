@@ -7,10 +7,11 @@
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, State};
 
-use crate::error::AppResult;
+use crate::error::{AppError, AppResult, ErrorKind};
 
 use super::completion::{self, ShellSuggestion};
-use super::files::DirectoryListing;
+use super::error::SshError;
+use super::files::{DirectoryListing, RemoteTrashEntry};
 use super::manager::SessionManager;
 use super::models::{
     CommandOutput, DownloadFileRequest, GenerateKeyRequest, PtyOptions, RemoteCopyRequest,
@@ -179,6 +180,46 @@ pub async fn ssh_rename_path(
 ) -> AppResult<()> {
     let session = manager.get(&session_id).await?;
     Ok(files::rename_path(&session, &old_path, &new_path).await?)
+}
+
+/// 将远端目录项移动到回收站；失败时保留原项或已写入的恢复记录。
+#[tauri::command]
+pub async fn ssh_trash_path(
+    manager: State<'_, SessionManager>,
+    session_id: String,
+    path: String,
+    trash_directory: Option<String>,
+) -> AppResult<RemoteTrashEntry> {
+    let session = manager.get(&session_id).await?;
+    Ok(files::trash_path(&session, &path, trash_directory.as_deref()).await?)
+}
+
+/// 读取这个 SSH 帐户的回收站；不存在的目录视为空回收站。
+#[tauri::command]
+pub async fn ssh_list_trash(
+    manager: State<'_, SessionManager>,
+    session_id: String,
+    trash_directory: Option<String>,
+) -> AppResult<Vec<RemoteTrashEntry>> {
+    let session = manager.get(&session_id).await?;
+    Ok(files::list_trash(&session, trash_directory.as_deref()).await?)
+}
+
+/// 按记录还原到原路径，重名冲突交给前端保留项目并提示。
+#[tauri::command]
+pub async fn ssh_restore_trash(
+    manager: State<'_, SessionManager>,
+    session_id: String,
+    id: String,
+    trash_directory: Option<String>,
+) -> AppResult<String> {
+    let session = manager.get(&session_id).await?;
+    files::restore_trash(&session, &id, trash_directory.as_deref())
+        .await
+        .map_err(|error| match error {
+            SshError::RemoteFileExists(_) => AppError::new(ErrorKind::Conflict, error.to_string()),
+            other => other.into(),
+        })
 }
 
 #[tauri::command]

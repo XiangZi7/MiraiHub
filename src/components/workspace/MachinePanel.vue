@@ -189,6 +189,7 @@ watch(
         ref="filesView"
         v-model:dual-pane="dualPane"
         :session-id="sessionId"
+        :connection-id="connection?.id"
         @ask-agent="askAgentFile"
         :connection-name="
           connection ? `${connection.name} (${connection.host})` : ''

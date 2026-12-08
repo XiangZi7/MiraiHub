@@ -27,6 +27,7 @@ import CommandPalette from '@/components/workspace/CommandPalette.vue'
 import NotificationCenter from '@/components/workspace/NotificationCenter.vue'
 import WorkspaceHelp from '@/components/workspace/WorkspaceHelp.vue'
 import TransferCenter from '@/components/workspace/TransferCenter.vue'
+import LocalDownloadConflictHost from '@/components/workspace/LocalDownloadConflictHost.vue'
 import AppUpdateControl from '@/components/workspace/AppUpdateControl.vue'
 import RemoteEditorHost from '@/components/operations/RemoteEditorHost.vue'
 import SshPromptHost from '@/components/workspace/SshPromptHost.vue'
@@ -470,6 +471,7 @@ useEventListener(window, 'keydown', (event: KeyboardEvent) => {
 
     <RemoteEditorHost />
     <SshPromptHost />
+    <LocalDownloadConflictHost />
   </WindowFrame>
 
   <!-- 脱离窗口壳的滤镜层，让模糊直接采样工作区内容。 -->

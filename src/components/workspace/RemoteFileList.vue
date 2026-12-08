@@ -24,6 +24,8 @@ const { t } = useI18n()
 
 const props = defineProps<{
   busy?: boolean
+  cutPaths?: string[]
+  directoryKey?: string
   dragSessionId?: string
   local?: boolean
   files: SshRemoteFile[]
@@ -36,11 +38,15 @@ const emit = defineEmits<{
   select: [paths: string[], focus: string]
   open: [file: SshRemoteFile]
   rename: [file: SshRemoteFile]
+  batchRename: []
   commitRename: [name: string]
   cancelRename: []
   contextmenu: [event: MouseEvent, file: SshRemoteFile]
   backgroundMenu: [event: MouseEvent]
   clipboardShortcut: [event: KeyboardEvent]
+  focusAddress: []
+  directoryShortcut: [action: 'back' | 'forward' | 'parent' | 'refresh']
+  deleteSelection: []
 }>()
 const rowHeight = 32
 const id = useId()
@@ -89,6 +95,7 @@ const activeDescendant = computed(() =>
     ? `${id}-${selectedIndex.value}`
     : undefined
 )
+const cutSet = computed(() => new Set(props.cutPaths))
 const rows = computed(() =>
   list.value.map(({ data: file, index }) => ({
     file,
@@ -98,12 +105,10 @@ const rows = computed(() =>
     modified: file.modifiedAt ? formatDateTime(file.modifiedAt) : '—',
   }))
 )
+watch(() => props.files, cancelGestures, { flush: 'post' })
 watch(
-  () => props.files,
-  () => {
-    scrollTo(0)
-    cancelGestures()
-  },
+  () => props.directoryKey,
+  () => scrollTo(0),
   { flush: 'post' }
 )
 
@@ -158,12 +163,72 @@ function handleRenameKey(event: KeyboardEvent): void {
   }
 }
 
-// 键盘支持选择、打开和重命名，焦点移动后滚动到可见位置。
+// 在当前键盘焦点旁打开右键菜单，菜单关闭后由面板恢复焦点。
+function openKeyboardMenu(): void {
+  const container = containerProps.ref.value
+  if (!container || props.local) return
+  const file = props.files[selectedIndex.value]
+  const row = file
+    ? container.querySelector(`[data-file-index="${selectedIndex.value}"]`)
+    : null
+  const position = (row ?? container).getBoundingClientRect()
+  const event = new MouseEvent('contextmenu', {
+    clientX: position.left + 16,
+    clientY: row ? position.bottom : position.top + 16,
+  })
+  if (file) emit('contextmenu', event, file)
+  else emit('backgroundMenu', event)
+}
+
+// 文件列表聚焦时，键盘可管理多选、打开菜单以及切换目录。
 async function navigate(event: KeyboardEvent): Promise<void> {
-  if (!props.local && (event.ctrlKey || event.metaKey))
-    emit('clipboardShortcut', event)
+  const modifier = event.ctrlKey || event.metaKey
+  const key = event.key.toLowerCase()
+  if (!props.local && modifier) emit('clipboardShortcut', event)
   if (event.defaultPrevented) return
-  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'a') {
+
+  if (modifier && key === 'l' && !event.shiftKey && !event.altKey) {
+    event.preventDefault()
+    emit('focusAddress')
+    return
+  }
+  const directoryAction =
+    event.key === 'F5' ||
+    (modifier && key === 'r' && !event.shiftKey && !event.altKey)
+      ? 'refresh'
+      : event.altKey && event.key === 'ArrowLeft'
+        ? 'back'
+        : event.altKey && event.key === 'ArrowRight'
+          ? 'forward'
+          : event.key === 'Backspace' ||
+              (event.altKey && event.key === 'ArrowUp')
+            ? 'parent'
+            : undefined
+  if (directoryAction) {
+    event.preventDefault()
+    if (!event.repeat) emit('directoryShortcut', directoryAction)
+    return
+  }
+  if (
+    !props.local &&
+    (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10'))
+  ) {
+    event.preventDefault()
+    if (!event.repeat) openKeyboardMenu()
+    return
+  }
+  if (
+    !props.local &&
+    event.key === 'Delete' &&
+    !modifier &&
+    !event.altKey &&
+    props.selection.length
+  ) {
+    event.preventDefault()
+    if (!event.repeat) emit('deleteSelection')
+    return
+  }
+  if (modifier && key === 'a') {
     event.preventDefault()
     emit(
       'select',
@@ -185,17 +250,25 @@ async function navigate(event: KeyboardEvent): Promise<void> {
     !event.ctrlKey &&
     !event.metaKey &&
     !event.shiftKey &&
-    props.selection.length === 1
+    props.selection.length > 0
   ) {
-    const file = props.files.find(file => file.path === props.selection[0])
-    if (!file) return
     event.preventDefault()
-    if (!event.repeat) emit('rename', file)
+    if (event.repeat) return
+    if (props.selection.length > 1) emit('batchRename')
+    else {
+      const file = props.files.find(file => file.path === props.selection[0])
+      if (file) emit('rename', file)
+    }
     return
   }
   if (event.key === 'Enter' && selectedIndex.value >= 0) {
     event.preventDefault()
     emit('open', props.files[selectedIndex.value])
+    return
+  }
+  if (event.key === ' ' && selectedIndex.value >= 0) {
+    event.preventDefault()
+    if (!event.repeat) select(selectedIndex.value, event.shiftKey, true)
     return
   }
   const page = Math.max(
@@ -219,7 +292,9 @@ async function navigate(event: KeyboardEvent): Promise<void> {
     0,
     Math.min(props.files.length - 1, targets[event.key])
   )
-  select(index, event.shiftKey, event.ctrlKey || event.metaKey)
+  if (modifier && !event.shiftKey)
+    emit('select', props.selection, props.files[index]!.path)
+  else select(index, event.shiftKey, modifier)
   const container = containerProps.ref.value
   if (
     container &&
@@ -234,12 +309,20 @@ async function navigate(event: KeyboardEvent): Promise<void> {
 function focus(): void {
   containerProps.ref.value?.focus({ preventScroll: true })
 }
-defineExpose({ focus })
+
+/** 将搜索命中的路径滚动到可见区域，并把键盘焦点交给列表。 */
+function reveal(path: string): void {
+  const index = props.files.findIndex(file => file.path === path)
+  if (index >= 0) scrollTo(index)
+  focus()
+}
+defineExpose({ focus, reveal })
 </script>
 
 <template>
   <div
     v-bind="containerProps"
+    data-file-drop-scroll
     class="scroll-thin relative min-h-0 flex-1 outline-none select-none"
     role="listbox"
     aria-multiselectable="true"
@@ -268,14 +351,20 @@ defineExpose({ focus })
         :data-remote-drop-directory="
           !local && row.file.kind === 'directory' ? row.file.path : undefined
         "
+        :data-local-drop-directory="
+          local && row.file.kind === 'directory' ? row.file.path : undefined
+        "
         :aria-posinset="row.index + 1"
         :aria-setsize="files.length"
         class="remote-file-columns grid w-full cursor-default grid-cols-[1fr_80px_130px] items-center gap-3 px-3 text-left text-xs"
-        :class="
+        :class="[
+          cutSet.has(row.file.path) && 'opacity-60',
           selectedSet.has(row.file.path)
             ? 'bg-accent/20 ring-accent/30 ring-1 ring-inset'
-            : 'hover:bg-hover'
-        "
+            : row.file.path === selected
+              ? 'bg-hover'
+              : 'hover:bg-hover',
+        ]"
         :style="{ height: `${rowHeight}px` }"
         :title="
           local

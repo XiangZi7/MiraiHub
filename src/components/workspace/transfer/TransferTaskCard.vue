@@ -11,6 +11,7 @@ const { t } = useI18n()
 
 const props = defineProps<{
   task: Readonly<FileTransferTask>
+  awaitingConnection?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -81,6 +82,22 @@ const displayPath = computed(() => {
   return separator > 0 ? normalized.slice(0, separator) : normalized
 })
 
+const taskMessage = computed(() => {
+  if (props.awaitingConnection) return t('连接原服务器后可继续传输')
+  if (props.task.error) return translateNativeMessage(props.task.error)
+  if (props.task.interrupted) return t('传输已中断，等待手动继续')
+  return ''
+})
+
+const resumeLabel = computed(() => {
+  if (props.awaitingConnection) return t('连接原服务器后可继续传输')
+  if (props.task.status !== 'error') return t('继续')
+  return props.task.direction === 'remote-copy' ||
+    props.task.direction === 'remote-move'
+    ? t('重试')
+    : t('校验并续传')
+})
+
 const fileIcon = computed(() => {
   const extension = props.task.fileName.split('.').at(-1)?.toLowerCase() ?? ''
   return (
@@ -96,6 +113,8 @@ const progressTone = computed(() => {
 })
 
 const sizeLabel = computed(() => {
+  if (props.task.direction === 'remote-move')
+    return props.task.status === 'running' ? t('files.moving') : ''
   if (props.task.kind === 'database-import')
     return t('已导入 {count} 行', { count: props.task.processedRows ?? 0 })
   if (props.task.kind && !props.task.totalBytes && !settled.value)
@@ -114,6 +133,7 @@ const statusIcon = computed(() => {
       return 'lucide:pause'
     case 'running':
       if (props.task.direction === 'remote-copy') return 'lucide:arrow-right'
+      if (props.task.direction === 'remote-move') return 'lucide:folder-input'
       return props.task.direction === 'upload'
         ? 'lucide:arrow-up'
         : 'lucide:arrow-down'
@@ -165,20 +185,17 @@ const exportPhase = computed(() => {
         </span>
       </div>
       <p
-        :class="['transfer-file-path', task.error && 'transfer-file-error']"
-        :title="task.error ? translateNativeMessage(task.error) : displayPath"
+        :class="['transfer-file-path', taskMessage && 'transfer-file-error']"
+        :title="taskMessage ? `${taskMessage} · ${displayPath}` : displayPath"
       >
         <AppIcon
-          :name="task.error ? 'lucide:triangle-alert' : 'lucide:folder'"
+          :name="taskMessage ? 'lucide:triangle-alert' : 'lucide:folder'"
           :size="10"
         />
-        <span>{{
-          task.error
-            ? translateNativeMessage(task.error)
-            : exportPhase || displayPath
-        }}</span>
+        <span>{{ taskMessage || exportPhase || displayPath }}</span>
       </p>
       <div
+        v-if="task.direction !== 'remote-move'"
         class="transfer-file-track"
         role="progressbar"
         :aria-valuenow="!task.totalBytes && !settled ? undefined : progress"
@@ -223,8 +240,11 @@ const exportPhase = computed(() => {
         "
         type="button"
         class="transfer-action"
-        :title="task.status === 'error' ? t('校验并续传') : t('继续')"
-        :aria-label="t('Resume transfer')"
+        :title="resumeLabel"
+        :aria-label="
+          task.status === 'paused' ? t('Resume transfer') : resumeLabel
+        "
+        :disabled="awaitingConnection"
         @click="emit('resume', task.id)"
       >
         <AppIcon
@@ -420,7 +440,12 @@ const exportPhase = computed(() => {
     background-color 150ms ease;
 }
 
-.transfer-action:hover,
+.transfer-action:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.transfer-action:not(:disabled):hover,
 .transfer-action:focus-visible {
   background: color-mix(in oklch, var(--color-txt) 7%, transparent);
   color: var(--color-txt);

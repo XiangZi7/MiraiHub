@@ -44,6 +44,8 @@ export function useFilePaneDrag(options: {
   } | null = null
   let listeners: AbortController | undefined
   let target: HTMLElement | null = null
+  let lastPoint: Pick<PointerEvent, 'clientX' | 'clientY'> | null = null
+  let scrollFrame: number | undefined
   let suppressClick = false
 
   /** 文件名区域启动传输手势，其他区域继续由列表负责框选。 */
@@ -90,9 +92,8 @@ export function useFilePaneDrag(options: {
     return true
   }
 
-  /** 同一 SSH 会话只接受目录行作为移动目标，跨 SSH 复制也接受面板当前目录。 */
-  function destinationAt(event: PointerEvent): HTMLElement | null {
-    const element = document.elementFromPoint(event.clientX, event.clientY)
+  /** 允许同会话双栏传输及跨 SSH 复制，拒绝不匹配的终端或面板。 */
+  function paneAt(element: Element | null): HTMLElement | null {
     const hit = element?.closest<HTMLElement>('[data-file-drop-target]')
     const current = gesture
     if (
@@ -104,20 +105,80 @@ export function useFilePaneDrag(options: {
     const source = options.source()
     const targetKind = hit.dataset.fileDropTarget
     const sameSession = hit.dataset.fileSessionId === current.sessionId
-    if (source === 'remote' && targetKind === 'remote') {
-      if (!hit.dataset.fileDirectory) return null
-      const row =
-        element?.closest<HTMLElement>('[data-remote-drop-directory]') ?? null
-      if (!sameSession) return row ?? hit
+    if (targetKind === 'terminal')
+      return sameSession && hit.dataset.fileTerminalSource === source
+        ? hit
+        : null
+    if (!hit.dataset.fileDirectory) return null
+    if (targetKind === 'remote' && (sameSession || source === 'remote'))
+      return hit
+    return targetKind === 'local' && sameSession && source === 'remote'
+      ? hit
+      : null
+  }
+
+  /** 文件夹行优先接收；同会话远端移动只接受合法的目录行。 */
+  function destinationAt(element: Element | null): HTMLElement | null {
+    const current = gesture
+    const pane = paneAt(element)
+    if (!current || !pane) return null
+    const targetKind = pane.dataset.fileDropTarget
+    if (targetKind === 'terminal') return pane
+    const row =
+      element?.closest<HTMLElement>(
+        targetKind === 'local'
+          ? '[data-local-drop-directory]'
+          : '[data-remote-drop-directory]'
+      ) ?? null
+    if (
+      targetKind === 'remote' &&
+      options.source() === 'remote' &&
+      pane.dataset.fileSessionId === current.sessionId
+    ) {
       const directory = row?.dataset.remoteDropDirectory
       return directory && canMoveFilesInto(current.files, directory)
         ? row
         : null
     }
-    if (!sameSession) return null
-    if (targetKind === 'terminal')
-      return hit.dataset.fileTerminalSource === source ? hit : null
-    return targetKind !== source && hit.dataset.fileDirectory ? hit : null
+    return row ?? pane
+  }
+
+  /** 指针移动或列表滚动后更新投放高亮。 */
+  function highlight(element: Element | null): void {
+    const next = destinationAt(element)
+    if (target === next) return
+    target?.removeAttribute('data-file-drag-over')
+    target = next
+    target?.setAttribute('data-file-drag-over', 'true')
+  }
+
+  /** 指针贴近可投放列表的边缘时持续滚动，随后重新命中虚拟行。 */
+  function scrollNearEdge(): void {
+    scrollFrame = undefined
+    if (!lastPoint || !preview.visible) return
+    const { clientX, clientY } = lastPoint
+    const element = document.elementFromPoint(clientX, clientY)
+    highlight(element)
+    const list = element?.closest<HTMLElement>('[data-file-drop-scroll]')
+    if (!list || !paneAt(element)) return
+    const rect = list.getBoundingClientRect()
+    const edge = Math.min(28, rect.height / 2)
+    const distance =
+      clientY < rect.top + edge
+        ? clientY - rect.top - edge
+        : clientY > rect.bottom - edge
+          ? clientY - rect.bottom + edge
+          : 0
+    if (!distance) return
+    const step =
+      Math.sign(distance) * Math.min(18, Math.ceil(Math.abs(distance) / 2))
+    const next = Math.max(
+      0,
+      Math.min(list.scrollHeight - list.clientHeight, list.scrollTop + step)
+    )
+    if (next === list.scrollTop) return
+    list.scrollTop = next
+    scrollFrame = requestAnimationFrame(scrollNearEdge)
   }
 
   /** 达到阈值后显示拖动预览，并高亮当前命中的目录或终端。 */
@@ -145,12 +206,9 @@ export function useFilePaneDrag(options: {
     preview.y = event.clientY + 14
     preview.count = gesture.files.length
     preview.name = gesture.files[0]?.name ?? ''
-    const next = destinationAt(event)
-    if (target !== next) {
-      target?.removeAttribute('data-file-drag-over')
-      target = next
-      target?.setAttribute('data-file-drag-over', 'true')
-    }
+    lastPoint = { clientX: event.clientX, clientY: event.clientY }
+    if (scrollFrame === undefined) scrollNearEdge()
+    else highlight(document.elementFromPoint(event.clientX, event.clientY))
     event.preventDefault()
     return true
   }
@@ -160,12 +218,15 @@ export function useFilePaneDrag(options: {
     if (!gesture || gesture.id !== event.pointerId) return false
     const current = gesture
     const moved = preview.visible
-    const destination = moved ? destinationAt(event) : null
+    const destination = moved
+      ? destinationAt(document.elementFromPoint(event.clientX, event.clientY))
+      : null
     const detail: FilePaneDrop = {
       source: options.source(),
       sessionId: current.sessionId,
       directory:
         destination?.dataset.remoteDropDirectory ??
+        destination?.dataset.localDropDirectory ??
         destination?.dataset.fileDirectory ??
         '',
       files: current.files.map(({ path, name, kind }) => ({
@@ -188,6 +249,9 @@ export function useFilePaneDrag(options: {
     listeners?.abort()
     listeners = undefined
     gesture = null
+    lastPoint = null
+    if (scrollFrame !== undefined) cancelAnimationFrame(scrollFrame)
+    scrollFrame = undefined
     preview.visible = false
     target?.removeAttribute('data-file-drag-over')
     target = null

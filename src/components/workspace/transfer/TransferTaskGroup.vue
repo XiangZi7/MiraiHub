@@ -18,6 +18,7 @@ const props = defineProps<{
   connectionName: string
   expanded: boolean
   tasks: readonly FileTransferTask[]
+  awaitingConnection?: ReadonlySet<string>
 }>()
 
 const emit = defineEmits<{
@@ -38,7 +39,11 @@ const directionInfo = computed(
       download: { icon: 'lucide:cloud-download', label: t('下载自') },
       'remote-copy': {
         icon: 'lucide:arrow-right-left',
-        label: t('files.copyAcrossSsh'),
+        label: t('files.remoteCopy'),
+      },
+      'remote-move': {
+        icon: 'lucide:folder-input',
+        label: t('files.remoteMove'),
       },
     })[props.direction]
 )
@@ -90,6 +95,7 @@ const directionInfo = computed(
           v-for="task in tasks"
           :key="task.id"
           :task="task"
+          :awaiting-connection="awaitingConnection?.has(task.id)"
           @pause="emit('pause', $event)"
           @resume="emit('resume', $event)"
           @cancel="emit('cancel', $event)"

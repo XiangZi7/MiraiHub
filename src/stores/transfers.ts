@@ -1,13 +1,35 @@
 import { i18n } from '@/i18n'
-import { computed, onScopeDispose, reactive, toRef, watch } from 'vue'
+import {
+  computed,
+  onScopeDispose,
+  reactive,
+  shallowReactive,
+  toRef,
+  watch,
+} from 'vue'
 import * as ssh from '@/api/ssh'
 import { settingNumber } from '@/composables/useSettings'
 import { acceptHMRUpdate, defineStore } from 'pinia'
 import { useSettingsStore } from '@/stores/settings'
-import type { SshTransferEvent, SshTransferStatus } from '@/types/ssh'
+import { useWorkspaceStore, type WorkspaceTab } from '@/stores/workspace'
+import type {
+  SshSessionInfo,
+  SshTransferEvent,
+  SshTransferStatus,
+} from '@/types/ssh'
+import {
+  matchesTransferSession,
+  publicTransferEndpoint,
+  readTransferRecovery,
+  saveTransferRecovery,
+  type TransferEndpoint,
+  type TransferRecovery,
+  type TransferRecoveryRecord,
+} from '@/utils/file-transfer-recovery'
 import { IS_TAURI } from '@/utils/window'
 
-export type FileTransferDirection = 'upload' | 'download' | 'remote-copy'
+export type FileTransferDirection =
+  'upload' | 'download' | 'remote-copy' | 'remote-move'
 
 export interface FileTransferTask {
   id: string
@@ -26,6 +48,8 @@ export interface FileTransferTask {
   /** 数据库导出共用传输队列，读取数据时不伪造字节百分比。 */
   kind?: 'database-export' | 'database-import'
   resumable?: boolean
+  /** 上次退出前尚未结束的任务，等待手动续传。 */
+  interrupted?: boolean
   phase?: 'reading' | 'encoding' | 'writing'
   processedRows?: number
 }
@@ -71,6 +95,15 @@ interface DownloadOptions {
   preserveMtime?: boolean
 }
 
+interface RemotePathOptions {
+  sessionId: string
+  source: string
+  remotePath: string
+  connectionName: string
+  autoRename?: boolean
+  overwrite?: boolean
+}
+
 const HISTORY_STORAGE_KEY = 'miraihub:file-transfer-history'
 const SETTLED_STATUSES: SshTransferStatus[] = [
   'completed',
@@ -93,16 +126,73 @@ function loadTransferHistory(): FileTransferTask[] {
           SETTLED_STATUSES.includes(task.status)
       )
       .slice(0, 100)
-      .map(task => ({ ...task, resumable: false }))
+      .map(task => ({ ...task, resumable: false, interrupted: false }))
   } catch {
     return []
   }
 }
 
+/** 传输中心任务名使用目标路径或下载源路径的最后一段。 */
+function nameOf(path: string): string {
+  return path.split(/[\\/]/).filter(Boolean).at(-1) ?? path
+}
+
+/** 应用重新打开时只登记待续传任务，保持传输结果可查并等待用户操作。 */
+function restoreTransferTasks(
+  history: FileTransferTask[],
+  recovery: Iterable<TransferRecoveryRecord>
+): FileTransferTask[] {
+  const items = new Map(history.map(task => [task.id, task]))
+  for (const record of recovery) {
+    const { recovery: operation, taskId, connectionName, createdAt } = record
+    const previous = items.get(taskId)
+    const source =
+      operation.direction === 'remote-copy'
+        ? operation.source
+        : operation.direction === 'upload'
+          ? operation.localPath
+          : operation.remotePath
+    const target =
+      operation.direction === 'download'
+        ? operation.localPath
+        : operation.remotePath
+    items.set(taskId, {
+      id: taskId,
+      direction: operation.direction,
+      fileName: nameOf(source),
+      source,
+      target,
+      connectionName,
+      status: 'error',
+      interrupted: true,
+      resumable: true,
+      transferredBytes: previous?.transferredBytes ?? 0,
+      totalBytes: previous?.totalBytes ?? 0,
+      error: previous?.error ?? '',
+      localPath: '',
+      createdAt,
+      completedAt: previous?.completedAt ?? 0,
+    })
+  }
+  return [...items.values()].sort((a, b) => b.createdAt - a.createdAt)
+}
+
 export const useTransfersStore = defineStore('transfers', () => {
   const settings = useSettingsStore().values
+  const workspace = useWorkspaceStore()
+  const history = loadTransferHistory()
+  const completedIds = new Set(
+    history.filter(task => task.status !== 'error').map(task => task.id)
+  )
+  const recoveries = shallowReactive(
+    new Map(
+      readTransferRecovery()
+        .filter(record => !completedIds.has(record.taskId))
+        .map(record => [record.taskId, record])
+    )
+  )
   const state = reactive({
-    items: loadTransferHistory(),
+    items: restoreTransferTasks(history, recoveries.values()),
     // 后台导出入队时打开现有传输中心。
     panelOpen: false,
     // 尚未在导航栏传输中心查看的任务结果。
@@ -111,10 +201,12 @@ export const useTransfersStore = defineStore('transfers', () => {
   let disposed = false
   let unlisten: (() => void) | undefined
   onScopeDispose(() => {
+    saveTransferRecovery([...recoveries.values()])
     disposed = true
     unlisten?.()
   })
   let listenerReady: Promise<void> | undefined
+  let sessionRequest: Promise<SshSessionInfo[]> | undefined
   let runningJobs = 0
   let runningDatabaseJobs = 0
 
@@ -126,6 +218,9 @@ export const useTransfersStore = defineStore('transfers', () => {
 
   const pendingJobs: PendingJob[] = []
   const retryJobs = new Map<string, PendingJob>()
+  const checkingRecovery = new Set<string>()
+  // 本进程原始会话 ID 仅用于直接重试，磁盘恢复始终重新匹配连接。
+  const jobBindings = new Map<string, { target: string; source?: string }>()
   const exportControls = new Map<
     string,
     { controller: AbortController; cancelNative?: () => Promise<void> }
@@ -151,8 +246,90 @@ export const useTransfersStore = defineStore('transfers', () => {
     { deep: true, immediate: true }
   )
 
-  function nameOf(path: string): string {
-    return path.split(/[\\/]/).filter(Boolean).at(-1) ?? path
+  watch(() => [...recoveries.values()], saveTransferRecovery, {
+    immediate: true,
+  })
+
+  /** 仅读取当前活跃的原生会话；同一批次的多项检查共用一次查询。 */
+  function listLiveSessions(): Promise<SshSessionInfo[]> {
+    sessionRequest ??= Promise.resolve()
+      .then(() => ssh.listSessions())
+      .catch(() => [])
+      .finally(() => {
+        sessionRequest = undefined
+      })
+    return sessionRequest
+  }
+
+  /** 从在用 SSH 标签提取公开连接标识，确保保存的描述与实际会话一致。 */
+  async function captureEndpoint(
+    sessionId: string
+  ): Promise<TransferEndpoint | undefined> {
+    const tab = workspace.tabs.find(
+      item => item.status === 'connected' && item.sessionId === sessionId
+    )
+    const connection = tab?.connection
+    if (!connection) return
+    const endpoint = publicTransferEndpoint(connection)
+    if (!endpoint) return
+    const session = (await listLiveSessions()).find(
+      item => item.id === sessionId
+    )
+    if (session && matchesTransferSession(connection, session)) return endpoint
+  }
+
+  /** 使用已打开的同一配置查找续传目标；更改地址或断开连接时不会匹配。 */
+  function connectedTab(endpoint: TransferEndpoint): WorkspaceTab | undefined {
+    const tab = workspace.tabs.find(item => item.id === endpoint.profileId)
+    if (
+      tab?.status === 'connected' &&
+      tab.sessionId &&
+      publicTransferEndpoint(tab.connection)?.identity === endpoint.identity
+    )
+      return tab
+  }
+
+  /** 重新解析会话 ID，并在用户点击续传时核对实际连接地址。 */
+  async function verifiedSession(
+    endpoint: TransferEndpoint
+  ): Promise<string | undefined> {
+    const tab = connectedTab(endpoint)
+    if (!tab) return
+    const { connection, sessionId } = tab
+    const session = (await listLiveSessions()).find(
+      item => item.id === sessionId
+    )
+    if (
+      connectedTab(endpoint)?.sessionId === sessionId &&
+      session &&
+      matchesTransferSession(connection, session)
+    )
+      return sessionId
+  }
+
+  /** 仅保存路径与已核对的连接信息，源和目标会话 ID 不写入磁盘。 */
+  function registerRecovery(
+    task: FileTransferTask,
+    recovery: TransferRecovery | undefined,
+    target: string,
+    source?: string
+  ): void {
+    if (!recovery) return
+    const connection = connectedTab(recovery.endpoint)?.connection
+    task.connectionName ||= connection?.name || connection?.host || ''
+    recoveries.set(task.id, {
+      taskId: task.id,
+      createdAt: task.createdAt,
+      connectionName: task.connectionName,
+      recovery,
+    })
+    jobBindings.set(task.id, { target, source })
+  }
+
+  /** 完成或取消的任务不可再次续传，移除本地恢复记录。 */
+  function discardRecovery(taskId: string): void {
+    recoveries.delete(taskId)
+    jobBindings.delete(taskId)
   }
 
   function newTaskId(): string {
@@ -169,11 +346,7 @@ export const useTransfersStore = defineStore('transfers', () => {
     const task = findTask(event.taskId)
     if (!task) return
     if (Boolean(task.kind) && task.status === 'cancelled') return
-    if (
-      task.direction === 'remote-copy' &&
-      event.status === 'running' &&
-      task.status !== 'running'
-    ) {
+    if (!task.kind && event.status === 'running' && task.status !== 'running') {
       if (task.status === 'completed' && event.totalBytes !== null) {
         task.totalBytes = event.totalBytes
         task.transferredBytes = event.totalBytes
@@ -265,6 +438,7 @@ export const useTransfersStore = defineStore('transfers', () => {
         if (task.status === 'error' && !task.kind) task.resumable = true
         else {
           retryJobs.delete(task.id)
+          discardRecovery(task.id)
           task.resumable = false
         }
         runningJobs -= 1
@@ -293,14 +467,40 @@ export const useTransfersStore = defineStore('transfers', () => {
     state.unreadTaskIds.splice(0)
   }
 
+  /** 上传检查失败时保留源文件和目标路径，便于在传输中心定位。 */
   function recordUploadError(options: UploadOptions, error: unknown): void {
-    const task = createTask({
-      direction: 'upload',
-      fileName: nameOf(options.localPath),
-      source: options.localPath,
-      target: options.remotePath,
-      connectionName: options.connectionName ?? '',
-    })
+    recordTransferError(
+      {
+        direction: 'upload',
+        fileName: nameOf(options.localPath),
+        source: options.localPath,
+        target: options.remotePath,
+        connectionName: options.connectionName ?? '',
+      },
+      error
+    )
+  }
+
+  /** 下载规划遇到无法处理的路径时，仍在传输中心显示对应的项目和原因。 */
+  function recordDownloadError(options: DownloadOptions, error: unknown): void {
+    recordTransferError(
+      {
+        direction: 'download',
+        fileName: nameOf(options.remotePath),
+        source: options.remotePath,
+        target: options.localPath ?? '',
+        connectionName: options.connectionName ?? '',
+      },
+      error
+    )
+  }
+
+  /** 为未能进入传输队列的项目记录可查看的失败结果。 */
+  function recordTransferError(
+    input: Parameters<typeof createTask>[0],
+    error: unknown
+  ): void {
+    const task = createTask(input)
     task.status = 'error'
     task.error = ssh.errorMessage(error)
     task.completedAt = Date.now()
@@ -308,7 +508,8 @@ export const useTransfersStore = defineStore('transfers', () => {
   }
 
   /** 上传本地文件时，使用同一写入队列安排通道和重试。 */
-  function upload(options: UploadOptions): Promise<boolean> {
+  async function upload(options: UploadOptions): Promise<boolean> {
+    const endpoint = await captureEndpoint(options.sessionId)
     return queueRemoteWrite(
       {
         direction: 'upload',
@@ -317,97 +518,176 @@ export const useTransfersStore = defineStore('transfers', () => {
         target: options.remotePath,
         connectionName: options.connectionName ?? '',
       },
-      task =>
-        ssh.uploadFile({
-          sessionId: options.sessionId,
-          taskId: task.id,
+      task => writeUpload(task, options),
+      endpoint && {
+        target: options.sessionId,
+        recovery: {
+          direction: 'upload',
+          endpoint,
           localPath: options.localPath,
           remotePath: options.remotePath,
-          overwrite: options.overwrite ?? false,
-          resume: true,
           preserveMtime: options.preserveMtime ?? false,
-          bufferSizeKb: settingNumber('transferBufferSizeKb', 128),
-          concurrency: Math.min(
-            32,
-            Math.max(
-              1,
-              Math.floor(settingNumber('folderUploadConcurrency', 12))
-            )
-          ),
-        })
+        },
+      }
     )
   }
 
+  /** 原任务 ID 让原生端找到并校验本次上传的可恢复数据。 */
+  function writeUpload(
+    task: FileTransferTask,
+    options: UploadOptions
+  ): Promise<string> {
+    return ssh.uploadFile({
+      sessionId: options.sessionId,
+      taskId: task.id,
+      localPath: options.localPath,
+      remotePath: options.remotePath,
+      overwrite: options.overwrite ?? false,
+      resume: true,
+      preserveMtime: options.preserveMtime ?? false,
+      bufferSizeKb: settingNumber('transferBufferSizeKb', 128),
+      concurrency: Math.min(
+        32,
+        Math.max(1, Math.floor(settingNumber('folderUploadConcurrency', 12)))
+      ),
+    })
+  }
+
   /** 固定两端会话，并让传输中心显示粘贴后实际取得的文件名。 */
-  function copyRemote(options: {
-    sourceSessionId: string
-    sessionId: string
-    source: string
-    remotePath: string
-    connectionName: string
-    autoRename?: boolean
-  }): Promise<boolean> {
+  function copyRemote(
+    options: RemotePathOptions & { sourceSessionId: string }
+  ): Promise<boolean> {
+    return queueRemotePath(options, options.sourceSessionId, 'remote-copy')
+  }
+
+  /** 同会话移动使用独立的传输任务，失败可在传输中心重试。 */
+  function moveRemote(options: RemotePathOptions): Promise<boolean> {
+    return queueRemotePath(options, options.sessionId, 'remote-move')
+  }
+
+  /** 为复制和移动保存固定的源、目标和冲突策略，以便后台执行或重试。 */
+  async function queueRemotePath(
+    options: RemotePathOptions,
+    sourceSessionId: string,
+    direction: 'remote-copy' | 'remote-move'
+  ): Promise<boolean> {
+    const { sessionId, source, remotePath, connectionName } = options
+    const [endpoint, sourceEndpoint] =
+      direction === 'remote-copy' && !options.autoRename && !options.overwrite
+        ? await Promise.all([
+            captureEndpoint(sessionId),
+            captureEndpoint(sourceSessionId),
+          ])
+        : []
     return queueRemoteWrite(
       {
-        direction: 'remote-copy',
-        fileName: options.source.split('/').at(-1) || options.source,
-        source: options.source,
-        target: options.remotePath,
-        connectionName: options.connectionName,
+        direction,
+        fileName: nameOf(source),
+        source,
+        target: remotePath,
+        connectionName,
       },
-      async task => {
-        const destination = await ssh.copyBetweenSessions({
-          taskId: task.id,
-          sourceSessionId: options.sourceSessionId,
-          targetSessionId: options.sessionId,
-          source: options.source,
-          destination: options.remotePath,
-          autoRename: options.autoRename,
-          bufferSizeKb: settingNumber('transferBufferSizeKb', 128),
-        })
-        task.target = destination
-        task.fileName = destination.split('/').at(-1) || destination
-      }
+      task =>
+        writeRemotePath(
+          task,
+          options,
+          sourceSessionId,
+          direction === 'remote-move'
+        ),
+      endpoint &&
+        sourceEndpoint && {
+          target: sessionId,
+          source: sourceSessionId,
+          recovery: {
+            direction: 'remote-copy',
+            endpoint,
+            sourceEndpoint,
+            source,
+            remotePath,
+          },
+        }
     )
+  }
+
+  /** 后端返回实际目标名，失败或重试不应修改该任务保存的源路径。 */
+  async function writeRemotePath(
+    task: FileTransferTask,
+    options: RemotePathOptions,
+    sourceSessionId: string,
+    moveSource: boolean
+  ): Promise<void> {
+    const destination = await ssh.copyBetweenSessions({
+      taskId: task.id,
+      sourceSessionId,
+      targetSessionId: options.sessionId,
+      source: options.source,
+      destination: options.remotePath,
+      autoRename: options.autoRename,
+      overwrite: options.overwrite,
+      moveSource,
+      bufferSizeKb: settingNumber('transferBufferSizeKb', 128),
+    })
+    task.target = destination
+    task.fileName = nameOf(destination)
   }
 
   /** 统一记录写入远端的任务状态，并使用原任务 ID 重试失败的操作。 */
   async function queueRemoteWrite(
     input: Parameters<typeof createTask>[0],
-    write: (task: FileTransferTask) => Promise<unknown>
+    write: (task: FileTransferTask) => Promise<unknown>,
+    binding?: { recovery: TransferRecovery; target: string; source?: string }
   ): Promise<boolean> {
     await ensureListener()
     const task = createTask(input)
+    if (binding)
+      registerRecovery(task, binding.recovery, binding.target, binding.source)
     return new Promise<boolean>(resolve => {
-      pendingJobs.push({
-        taskId: task.id,
-        cancel: () => resolve(false),
-        run: async () => {
-          try {
-            await write(task)
-            if (findTask(task.id)?.status !== 'cancelled') {
-              task.status = 'completed'
-              task.transferredBytes = task.totalBytes
-              task.completedAt = Date.now()
-              notifyFinished(task)
-            }
-            resolve(findTask(task.id)?.status === 'completed')
-          } catch (error) {
-            if (findTask(task.id)?.status !== 'cancelled') {
-              task.status = 'error'
-              task.error = ssh.errorMessage(error)
-              task.completedAt = Date.now()
-              notifyFailed(task)
-            }
-            resolve(false)
-          }
-        },
-      })
+      pendingJobs.push(remoteWriteJob(task, write, resolve))
       pumpQueue()
     })
   }
 
+  /** 使用同样的任务结果处理首次写入、进程内重试和已恢复的写入。 */
+  function remoteWriteJob(
+    task: FileTransferTask,
+    write: (task: FileTransferTask) => Promise<unknown>,
+    resolve: (success: boolean) => void = () => {}
+  ): PendingJob {
+    return {
+      taskId: task.id,
+      cancel: () => resolve(false),
+      run: async () => {
+        try {
+          await write(task)
+          if (
+            task.status !== 'cancelled' ||
+            task.direction === 'remote-copy' ||
+            task.direction === 'remote-move'
+          ) {
+            task.status = 'completed'
+            task.transferredBytes = task.totalBytes
+            task.error = ''
+            task.completedAt = Date.now()
+            notifyFinished(task)
+          }
+          resolve(task.status === 'completed')
+        } catch (error) {
+          if (task.status !== 'cancelled') {
+            task.status = 'error'
+            task.error = ssh.errorMessage(error)
+            task.completedAt = Date.now()
+            notifyFailed(task)
+          }
+          resolve(false)
+        }
+      },
+    }
+  }
+
+  /** 下载到用户选择的固定路径才登记跨重启续传，临时打开文件仍使用进程内重试。 */
   async function download(options: DownloadOptions): Promise<string | null> {
+    const endpoint =
+      options.localPath && (await captureEndpoint(options.sessionId))
     await ensureListener()
     const task = createTask({
       direction: 'download',
@@ -416,48 +696,104 @@ export const useTransfersStore = defineStore('transfers', () => {
       target: options.localPath || i18n.global.t('临时目录'),
       connectionName: options.connectionName ?? '',
     })
-
-    return new Promise<string | null>(resolve => {
-      pendingJobs.push({
-        taskId: task.id,
-        cancel: () => resolve(null),
-        run: async () => {
-          try {
-            const localPath = await ssh.downloadFile({
-              sessionId: options.sessionId,
-              taskId: task.id,
-              remotePath: options.remotePath,
-              localPath: options.localPath ?? '',
-              intoDirectory: options.intoDirectory,
-              overwrite: options.overwrite ?? false,
-              resume: true,
-              preserveMtime: options.preserveMtime ?? false,
-              bufferSizeKb: settingNumber('transferBufferSizeKb', 128),
-            })
-            if (findTask(task.id)?.status === 'cancelled') {
-              resolve(null)
-              return
-            }
-            task.status = 'completed'
-            task.transferredBytes = task.totalBytes
-            task.localPath = localPath
-            task.target = localPath
-            task.completedAt = Date.now()
-            notifyFinished(task)
-            resolve(localPath)
-          } catch (error) {
-            if (findTask(task.id)?.status !== 'cancelled') {
-              task.status = 'error'
-              task.error = ssh.errorMessage(error)
-              task.completedAt = Date.now()
-              notifyFailed(task)
-            }
-            resolve(null)
-          }
+    if (endpoint && options.localPath)
+      registerRecovery(
+        task,
+        {
+          direction: 'download',
+          endpoint,
+          localPath: options.localPath,
+          remotePath: options.remotePath,
+          intoDirectory: options.intoDirectory,
+          preserveMtime: options.preserveMtime ?? false,
         },
-      })
+        options.sessionId
+      )
+    return new Promise<string | null>(resolve => {
+      pendingJobs.push(downloadJob(task, options, resolve))
       pumpQueue()
     })
+  }
+
+  /** 下载重用相同任务 ID，原生端先校验未完成的临时文件再续写。 */
+  function downloadJob(
+    task: FileTransferTask,
+    options: DownloadOptions,
+    resolve: (path: string | null) => void = () => {}
+  ): PendingJob {
+    return {
+      taskId: task.id,
+      cancel: () => resolve(null),
+      run: async () => {
+        try {
+          const localPath = await ssh.downloadFile({
+            sessionId: options.sessionId,
+            taskId: task.id,
+            remotePath: options.remotePath,
+            localPath: options.localPath ?? '',
+            intoDirectory: options.intoDirectory,
+            overwrite: options.overwrite ?? false,
+            resume: true,
+            preserveMtime: options.preserveMtime ?? false,
+            bufferSizeKb: settingNumber('transferBufferSizeKb', 128),
+          })
+          if (task.status === 'cancelled') {
+            resolve(null)
+            return
+          }
+          task.status = 'completed'
+          task.transferredBytes = task.totalBytes
+          task.localPath = localPath
+          task.target = localPath
+          task.completedAt = Date.now()
+          notifyFinished(task)
+          resolve(localPath)
+        } catch (error) {
+          if (task.status !== 'cancelled') {
+            task.status = 'error'
+            task.error = ssh.errorMessage(error)
+            task.completedAt = Date.now()
+            notifyFailed(task)
+          }
+          resolve(null)
+        }
+      },
+    }
+  }
+
+  /** 中断后的覆盖结果未知，重新接入时仅允许写入仍然空闲的目标。 */
+  function recoveryJob(
+    task: FileTransferTask,
+    record: TransferRecoveryRecord,
+    sessionId: string,
+    sourceSessionId: string
+  ): PendingJob {
+    const recovery = record.recovery
+    if (recovery.direction === 'remote-copy') {
+      return remoteWriteJob(task, item =>
+        writeRemotePath(
+          item,
+          {
+            sessionId,
+            source: recovery.source,
+            remotePath: recovery.remotePath,
+            connectionName: task.connectionName,
+          },
+          sourceSessionId,
+          false
+        )
+      )
+    }
+    const options = {
+      sessionId,
+      localPath: recovery.localPath,
+      remotePath: recovery.remotePath,
+      overwrite: false,
+      preserveMtime: recovery.preserveMtime,
+    }
+    return recovery.direction === 'upload'
+      ? remoteWriteJob(task, item => writeUpload(item, options))
+      : downloadJob(task, { ...options, intoDirectory: recovery.intoDirectory })
   }
 
   /** 只暂停原生文件传输，数据库事务和编解码任务使用取消以保持一致的提交语义。 */
@@ -478,9 +814,58 @@ export const useTransfersStore = defineStore('transfers', () => {
     const task = findTask(taskId)
     if (!task) return
     if (task.status === 'error' && task.resumable) {
-      const job = retryJobs.get(taskId)
+      let job = retryJobs.get(taskId)
+      const record = recoveries.get(taskId)
+      if (record) {
+        if (checkingRecovery.has(taskId)) return
+        checkingRecovery.add(taskId)
+        try {
+          const operation = record.recovery
+          const [sessionId, sourceSessionId] = await Promise.all([
+            verifiedSession(operation.endpoint),
+            operation.direction === 'remote-copy'
+              ? verifiedSession(operation.sourceEndpoint)
+              : undefined,
+          ])
+          if (
+            disposed ||
+            findTask(taskId) !== task ||
+            task.status !== 'error' ||
+            recoveries.get(taskId) !== record
+          )
+            return
+          if (
+            !sessionId ||
+            (operation.direction === 'remote-copy' && !sourceSessionId)
+          ) {
+            task.error = i18n.global.t('连接原服务器后可继续传输')
+            return
+          }
+          const binding = jobBindings.get(taskId)
+          if (
+            !job ||
+            task.interrupted ||
+            binding?.target !== sessionId ||
+            binding?.source !== sourceSessionId
+          ) {
+            job = recoveryJob(
+              task,
+              record,
+              sessionId,
+              sourceSessionId ?? sessionId
+            )
+            jobBindings.set(taskId, {
+              target: sessionId,
+              source: sourceSessionId,
+            })
+          }
+        } finally {
+          checkingRecovery.delete(taskId)
+        }
+      }
       if (!job) return
       task.status = 'queued'
+      task.interrupted = false
       task.error = ''
       task.completedAt = 0
       pendingJobs.push(job)
@@ -504,6 +889,7 @@ export const useTransfersStore = defineStore('transfers', () => {
     const previous = task.status
     task.status = 'cancelled'
     task.completedAt = Date.now()
+    discardRecovery(taskId)
     const exporting = exportControls.get(taskId)
     if (exporting) {
       exporting.controller.abort()
@@ -526,7 +912,7 @@ export const useTransfersStore = defineStore('transfers', () => {
       await ssh.cancelTransfer(taskId)
     } catch (error) {
       // 极短任务可能恰好已经结束；保留取消态，后端若已完成会用最终事件覆盖。
-      task.error = ssh.errorMessage(error)
+      if (task.status === 'cancelled') task.error = ssh.errorMessage(error)
     }
   }
 
@@ -620,6 +1006,12 @@ export const useTransfersStore = defineStore('transfers', () => {
     const active = state.items.filter(task =>
       ['queued', 'running', 'paused'].includes(task.status)
     )
+    const activeIds = new Set(active.map(task => task.id))
+    for (const task of state.items) {
+      if (activeIds.has(task.id)) continue
+      retryJobs.delete(task.id)
+      discardRecovery(task.id)
+    }
     state.items.splice(0, state.items.length, ...active)
     markAllSeen()
   }
@@ -645,6 +1037,24 @@ export const useTransfersStore = defineStore('transfers', () => {
     )
   )
 
+  const awaitingConnection = computed(
+    () =>
+      new Set(
+        state.items
+          .filter(task => {
+            if (task.status !== 'error' || !task.resumable) return false
+            const operation = recoveries.get(task.id)?.recovery
+            return (
+              operation &&
+              (!connectedTab(operation.endpoint) ||
+                (operation.direction === 'remote-copy' &&
+                  !connectedTab(operation.sourceEndpoint)))
+            )
+          })
+          .map(task => task.id)
+      )
+  )
+
   return {
     tasks: state.items,
     panelOpen: toRef(state, 'panelOpen'),
@@ -652,12 +1062,15 @@ export const useTransfersStore = defineStore('transfers', () => {
     activeTasks,
     completedTasks,
     failedTasks,
+    awaitingConnection,
     unreadCount,
     hasUnreadError,
     markAllSeen,
     recordUploadError,
+    recordDownloadError,
     upload,
     copyRemote,
+    moveRemote,
     download,
     exportFile,
     pause,

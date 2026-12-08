@@ -81,7 +81,7 @@ fn copy_to_staging(source: &Path, scratch: &Path) -> AppResult<PathBuf> {
 }
 
 #[cfg(windows)]
-fn publish_copy(staging: &Path, destination: &Path) -> io::Result<()> {
+pub(crate) fn publish_copy(staging: &Path, destination: &Path) -> io::Result<()> {
     use windows::{core::HSTRING, Win32::Storage::FileSystem::MoveFileW};
     let source = HSTRING::from(staging);
     let target = HSTRING::from(destination);
@@ -91,7 +91,7 @@ fn publish_copy(staging: &Path, destination: &Path) -> io::Result<()> {
 }
 
 #[cfg(unix)]
-fn publish_copy(staging: &Path, destination: &Path) -> io::Result<()> {
+pub(crate) fn publish_copy(staging: &Path, destination: &Path) -> io::Result<()> {
     use rustix::fs::{renameat_with, RenameFlags, CWD};
     renameat_with(CWD, staging, CWD, destination, RenameFlags::NOREPLACE)?;
     Ok(())

@@ -17,7 +17,7 @@ use tokio::sync::Semaphore;
 
 use super::error::{SshError, SshResult};
 use super::events::{emit_transfer, TransferEvent};
-use super::models::{DownloadFileRequest, UploadFileRequest};
+use super::models::{DownloadFileRequest, RemoteCopyRequest, UploadFileRequest};
 use super::session::SshSession;
 use super::shell::quote;
 use super::transfers::{TransferControl, TransferManager};
@@ -25,6 +25,11 @@ use super::upload_plan::{build_upload_plan, run_upload_jobs, UploadEntry};
 
 mod remote_copy;
 pub use remote_copy::copy_between_sessions;
+mod directory_transfer;
+mod trash;
+pub use trash::{list_trash, restore_trash, trash_path, RemoteTrashEntry};
+#[cfg(test)]
+mod sftp_test;
 
 fn transfer_buffer_size(size_kb: usize) -> usize {
     size_kb.clamp(32, 256) * 1024
@@ -132,11 +137,15 @@ pub async fn list_directory(session: &SshSession, path: &str) -> SshResult<Direc
     Ok(parse_listing(&output.stdout))
 }
 
-/// 查询远端路径是否存在，用于上传前的同名冲突确认。
+/// 查询同名路径是否存在，悬空软链也属于需要保护的目标。
 pub async fn path_exists(session: &SshSession, path: &str) -> SshResult<bool> {
     validate_remote_path(path)?;
     let sftp = session.open_sftp().await?;
-    sftp.try_exists(path).await.map_err(sftp_error)
+    match sftp.symlink_metadata(path).await {
+        Ok(_) => Ok(true),
+        Err(error) if is_missing(&error) => Ok(false),
+        Err(error) => Err(sftp_error(error)),
+    }
 }
 
 /// Create one file or folder in the selected remote directory.
@@ -199,74 +208,27 @@ pub async fn rename_path(session: &SshSession, old_path: &str, new_path: &str) -
     sftp.rename(old_path, new_path).await.map_err(sftp_error)
 }
 
-/// 复制远端文件、目录或符号链接；逐项独占创建目标，任何同名项目都不会被覆盖。
+/// 兼容独立复制入口，也通过临时名称提交完整的目录或文件。
 pub async fn copy_path(session: &SshSession, source: &str, destination: &str) -> SshResult<()> {
-    validate_remote_path(source)?;
-    validate_remote_path(destination)?;
+    validate_tree_root(source)?;
+    validate_tree_root(destination)?;
+    let request = RemoteCopyRequest {
+        source_session_id: session.id().to_owned(),
+        target_session_id: session.id().to_owned(),
+        task_id: "remote-copy".into(),
+        source: source.into(),
+        destination: destination.into(),
+        auto_rename: false,
+        overwrite: false,
+        move_source: false,
+        buffer_size_kb: 128,
+    };
+    let manager = TransferManager::new();
+    let control = manager.begin(&request.task_id, 0).await?;
     let sftp = session.open_sftp().await?;
-    let (parent, name) = destination
-        .rsplit_once('/')
-        .ok_or_else(|| SshError::InvalidInput("目标须为绝对路径".into()))?;
-    let parent = sftp
-        .canonicalize(if parent.is_empty() { "/" } else { parent })
-        .await
-        .map_err(sftp_error)?;
-    let destination = create_child_path(&parent, name)?;
-    let metadata = sftp.symlink_metadata(source).await.map_err(sftp_error)?;
-    if metadata.is_dir() {
-        let canonical_source = sftp.canonicalize(source).await.map_err(sftp_error)?;
-        validate_copy_destination(&canonical_source, &destination)?;
-    }
-    // 采用迭代遍历，软链只复制链接本身，避免递归栈溢出和软链循环。
-    let mut pending = vec![(source.to_owned(), destination, false)];
-    while let Some((from, to, finalize)) = pending.pop() {
-        let attrs = sftp.symlink_metadata(&from).await.map_err(sftp_error)?;
-        if finalize {
-            let mut preserved = FileAttributes::empty();
-            preserved.permissions = attrs.permissions.map(|value| value & 0o7777);
-            preserved.atime = attrs.atime;
-            preserved.mtime = attrs.mtime;
-            sftp.set_metadata(&to, preserved)
-                .await
-                .map_err(sftp_error)?;
-            continue;
-        }
-        if attrs.is_symlink() {
-            let target = sftp.read_link(&from).await.map_err(sftp_error)?;
-            sftp.symlink(&to, target).await.map_err(sftp_error)?;
-        } else if attrs.is_dir() {
-            sftp.create_dir(&to).await.map_err(sftp_error)?;
-            pending.push((from.clone(), to.clone(), true));
-            for entry in sftp.read_dir(&from).await.map_err(sftp_error)? {
-                let name = entry.file_name();
-                if matches!(name.as_str(), "." | "..") {
-                    continue;
-                }
-                pending.push((
-                    create_child_path(&from, &name)?,
-                    create_child_path(&to, &name)?,
-                    false,
-                ));
-            }
-        } else if attrs.file_type().is_file() {
-            let mut input = sftp.open(&from).await.map_err(sftp_error)?;
-            let mut output = sftp
-                .open_with_flags(
-                    &to,
-                    OpenFlags::WRITE | OpenFlags::CREATE | OpenFlags::EXCLUDE,
-                )
-                .await
-                .map_err(sftp_error)?;
-            tokio::io::copy(&mut input, &mut output).await?;
-            output.shutdown().await?;
-            pending.push((from, to, true));
-        } else {
-            return Err(SshError::InvalidInput(
-                "仅支持复制普通文件、目录和符号链接".into(),
-            ));
-        }
-    }
-    Ok(())
+    let result = remote_copy::copy_tree(&sftp, &sftp, &request, true, &control, |_, _| {}).await;
+    let _ = sftp.close().await;
+    result.map(|_| ())
 }
 
 /// 规范化后的目录不允许复制到自身或子目录，避免把新建目标再次纳入复制。
@@ -274,7 +236,7 @@ fn validate_copy_destination(source: &str, destination: &str) -> SshResult<()> {
     let source = source.trim_end_matches('/');
     if destination == source || destination.starts_with(&format!("{source}/")) {
         return Err(SshError::InvalidInput(
-            "不能将目录复制到自身或其子目录".into(),
+            "不能将目录移动或复制到自身或其子目录".into(),
         ));
     }
     Ok(())
@@ -425,6 +387,9 @@ pub async fn chmod_path(
         .symlink_metadata(path)
         .await
         .map_err(|error| tree_error("读取", path, error))?;
+    if root.is_symlink() {
+        return Err(SshError::InvalidInput("不能修改符号链接的权限".into()));
+    }
     if !recursive || !is_plain_dir(&root) {
         set_mode(path.to_owned()).await?;
         return Ok(1);
@@ -474,26 +439,58 @@ pub async fn upload_file(
 
     let control = transfers.begin(&request.task_id, 0).await?;
     let result: SshResult<()> = async {
-        let plan = build_upload_plan(
-            Path::new(&request.local_path),
-            &request.remote_path,
-            &control,
-        )
-        .await?;
+        let final_root = normalize_path(&request.remote_path);
+        let mut plan =
+            build_upload_plan(Path::new(&request.local_path), final_root, &control).await?;
         let total = plan.total_bytes;
         control.set_total(total);
         control.checkpoint().await?;
         let permit = control.wait_for(session.reserve_transfer_channel()).await?;
         control.checkpoint().await?;
         let mut sessions = vec![session.open_transfer_sftp(permit).await?];
+        let mut staged = None;
         let result: SshResult<()> = async {
             control.checkpoint().await?;
             emit_transfer(app, TransferEvent::progress(&request.task_id, 0, total));
+            if !request.overwrite && plan.entries.first().is_some_and(|entry| entry.is_directory) {
+                let fingerprint = directory_transfer::plan_fingerprint(
+                    &request.local_path,
+                    final_root,
+                    plan.entries
+                        .iter()
+                        .map(|entry| (entry.remote_path.as_str(), entry.is_directory, entry.bytes))
+                        .collect(),
+                )?;
+                staged = Some(
+                    directory_transfer::prepare_remote_stage(
+                        &sessions[0],
+                        final_root,
+                        &request.task_id,
+                        &fingerprint,
+                        request.resume,
+                    )
+                    .await?,
+                );
+                if let Some(stage) = &staged {
+                    for entry in &mut plan.entries {
+                        let relative =
+                            entry.remote_path.strip_prefix(final_root).ok_or_else(|| {
+                                SshError::InvalidInput("目录上传计划的路径无效".into())
+                            })?;
+                        entry.remote_path = format!("{}{relative}", stage.content);
+                    }
+                }
+            }
+            let staged_upload = staged.is_some();
             // 先摸清整棵目录树在远端的存在情况：既是冲突检查（类型不匹配时不能
             // 覆盖前面的文件），也让后面的建目录与上传都省掉逐个探测的往返。
-            let existing =
-                find_existing_paths(&sessions[0], &plan.entries, request.overwrite, &control)
-                    .await?;
+            let existing = find_existing_paths(
+                &sessions[0],
+                &plan.entries,
+                request.overwrite || staged_upload,
+                &control,
+            )
+            .await?;
             create_directories(&sessions[0], &plan.entries, &existing, &control).await?;
 
             let files: Vec<(UploadEntry, bool)> = plan
@@ -537,15 +534,32 @@ pub async fn upload_file(
                     remote_path: entry.remote_path.clone(),
                     ..request.clone()
                 };
-                upload_inner(app, sftp, &file_request, upload_control, total, exists).await
+                upload_inner(
+                    app,
+                    sftp,
+                    &file_request,
+                    upload_control,
+                    total,
+                    exists,
+                    staged_upload.then_some(entry.bytes),
+                )
+                .await
             })
             .await?;
             control.checkpoint().await?;
+            if let Some(stage) = &staged {
+                directory_transfer::publish_remote_stage(&sessions[0], stage).await?;
+            }
             Ok(())
         }
         .await;
         for sftp in &sessions {
             let _ = sftp.close().await;
+        }
+        if let Some(stage) = staged {
+            if directory_transfer::discard_stage(&result, request.resume) {
+                let _ = delete_tree(session, &stage.directory).await;
+            }
         }
         result
     }
@@ -560,6 +574,27 @@ fn is_missing(error: &russh_sftp::client::error::Error) -> bool {
         russh_sftp::client::error::Error::Status(status)
             if status.status_code == StatusCode::NoSuchFile
     )
+}
+
+/// 用 lstat 区分路径不存在与连接、权限错误，并保留对悬空链接的识别。
+async fn stat_path(sftp: &SftpSession, path: &str) -> SshResult<Option<FileAttributes>> {
+    match sftp.symlink_metadata(path).await {
+        Ok(attrs) => Ok(Some(attrs)),
+        Err(error) if is_missing(&error) => Ok(None),
+        Err(error) => Err(sftp_error(error)),
+    }
+}
+
+/// 创建仅帐户可访问的目录。权限设置失败时尝试清理刚创建的空目录。
+async fn create_private_directory(sftp: &SftpSession, path: &str) -> SshResult<()> {
+    sftp.create_dir(path).await.map_err(sftp_error)?;
+    let mut mode = FileAttributes::empty();
+    mode.permissions = Some(0o700);
+    if let Err(error) = sftp.set_metadata(path, mode).await {
+        let _ = sftp.remove_dir(path).await;
+        return Err(sftp_error(error));
+    }
+    Ok(())
 }
 
 /// 去掉末尾斜杠，让“/a/b/”与“/a/b”指向同一个远端路径。
@@ -628,8 +663,8 @@ async fn probe_entry(
             if !overwrite {
                 return Err(SshError::RemoteFileExists(entry.remote_path.clone()));
             }
-            if (entry.is_directory && !destination.is_dir())
-                || (!entry.is_directory && !destination.is_regular())
+            if (entry.is_directory && !destination.file_type().is_dir())
+                || (!entry.is_directory && !destination.file_type().is_file())
             {
                 return Err(SshError::InvalidInput(format!(
                     "远端同名路径类型不同，无法合并或覆盖：{}",
@@ -676,7 +711,7 @@ async fn ensure_directory(sftp: &SftpSession, entry: &UploadEntry) -> SshResult<
         Err(error) => {
             // 其他并行任务可能刚建好同名目录；确认是目录就继续。
             match sftp.symlink_metadata(&entry.remote_path).await {
-                Ok(destination) if destination.is_dir() => Ok(()),
+                Ok(destination) if destination.file_type().is_dir() => Ok(()),
                 _ => Err(sftp_error(error)),
             }
         }
@@ -715,44 +750,58 @@ async fn open_extra_channels(
     }
 }
 
-async fn upload_inner(
-    app: &AppHandle,
+async fn upload_inner<R: tauri::Runtime>(
+    app: &AppHandle<R>,
     sftp: &SftpSession,
     request: &UploadFileRequest,
     control: &TransferControl,
     total: u64,
     destination_exists: bool,
+    staged_size: Option<u64>,
 ) -> SshResult<()> {
     // 续传只使用同一任务的临时文件，逐字节验证已传前缀后才从断点继续。
-    let temp_path = remote_temp_path(&request.remote_path, &request.task_id);
-    let mut source = tokio::fs::File::open(&request.local_path).await?;
-    let partial = if request.resume {
-        sftp.symlink_metadata(&temp_path).await.ok()
+    let temp_path = if staged_size.is_some() {
+        request.remote_path.clone()
     } else {
-        None
+        remote_temp_path(&request.remote_path, &request.task_id)
     };
-    if partial.as_ref().is_some_and(|meta| !meta.is_regular()) {
+    let mut source = tokio::fs::File::open(&request.local_path).await?;
+    let previous = stat_path(sftp, &temp_path).await?;
+    if previous
+        .as_ref()
+        .is_some_and(|meta| !meta.file_type().is_file())
+    {
         return Err(SshError::InvalidInput("续传临时路径不是普通文件".into()));
     }
-    let offset = partial.and_then(|meta| meta.size).unwrap_or(0);
+    let offset = match (request.resume, previous.as_ref()) {
+        (true, Some(meta)) => meta.size.ok_or_else(|| {
+            SshError::InvalidInput("无法确认远端断点的文件大小，请重新创建传输任务".into())
+        })?,
+        _ => 0,
+    };
     if offset > source.metadata().await?.len() {
         return Err(SshError::InvalidInput("源文件已变化，不能续传".into()));
     }
-    let mut target = if offset > 0 {
-        sftp.open_with_flags(&temp_path, OpenFlags::READ | OpenFlags::WRITE)
-            .await
-            .map_err(sftp_error)?
+    let flags = if previous.is_none() {
+        OpenFlags::READ | OpenFlags::WRITE | OpenFlags::CREATE | OpenFlags::EXCLUDE
+    } else if request.resume {
+        OpenFlags::READ | OpenFlags::WRITE
     } else {
-        sftp.create(&temp_path).await.map_err(sftp_error)?
+        OpenFlags::READ | OpenFlags::WRITE | OpenFlags::TRUNCATE
     };
-    if offset > 0 {
-        verify_prefix(&mut source, &mut target, offset, control).await?;
-        source.seek(SeekFrom::Start(offset)).await?;
-        target.seek(SeekFrom::Start(offset)).await?;
-        control.add_transferred(offset);
-    }
+    let mut target = sftp
+        .open_with_flags(&temp_path, flags)
+        .await
+        .map_err(sftp_error)?;
     let result: SshResult<()> = async {
+        if offset > 0 {
+            verify_prefix(&mut source, &mut target, offset, control).await?;
+            source.seek(SeekFrom::Start(offset)).await?;
+            target.seek(SeekFrom::Start(offset)).await?;
+            control.add_transferred(offset);
+        }
         let mut buffer = vec![0_u8; upload_buffer_size(request.buffer_size_kb)];
+        let mut written = offset;
 
         loop {
             control.checkpoint().await?;
@@ -761,6 +810,7 @@ async fn upload_inner(
                 break;
             }
             target.write_all(&buffer[..read]).await?;
+            written += read as u64;
             let transferred = control.add_transferred(read as u64);
             if control.should_report() {
                 emit_transfer(
@@ -768,6 +818,11 @@ async fn upload_inner(
                     TransferEvent::progress(&request.task_id, transferred, total),
                 );
             }
+        }
+        if staged_size.is_some_and(|size| size != written) {
+            return Err(SshError::InvalidInput(
+                "上传期间源文件大小发生变化，请重新创建传输任务".into(),
+            ));
         }
 
         // 不调用 flush：它会在支持 fsync 扩展的服务器上逐文件落盘，
@@ -792,7 +847,9 @@ async fn upload_inner(
             }
         }
 
-        if destination_exists {
+        if staged_size.is_some() {
+            // 私有目录中的文件已写完，由批次在最后统一发布。
+        } else if destination_exists {
             replace_existing_file(sftp, request, &temp_path).await?;
         } else if let Err(error) = sftp.rename(&temp_path, &request.remote_path).await {
             // 探测之后目标才出现（其他程序刚写入）：按覆盖设置决定是替换还是报错。
@@ -838,7 +895,7 @@ async fn replace_existing_file(
         .symlink_metadata(&request.remote_path)
         .await
         .map_err(sftp_error)?;
-    if !destination.is_regular() {
+    if !destination.file_type().is_file() {
         return Err(SshError::InvalidInput(format!(
             "同名路径不是普通文件，不能用文件覆盖：{}",
             request.remote_path
@@ -883,7 +940,7 @@ pub async fn download_file(
     result
 }
 
-/// 下载到新文件夹时先写入同一磁盘的临时目录，取消或失败后可重新下载。
+/// 下载新文件夹时保留同一任务的私有断点，直到整棵目录可发布。
 async fn download_to_path<R: tauri::Runtime>(
     app: &AppHandle<R>,
     sftp: &SftpSession,
@@ -891,71 +948,100 @@ async fn download_to_path<R: tauri::Runtime>(
     final_path: &Path,
     control: &TransferControl,
 ) -> SshResult<()> {
-    let tree = plan_remote_tree(sftp, &request.remote_path, control).await?;
+    let tree = plan_remote_tree(sftp, &request.remote_path, control, false).await?;
     let folder = tree
         .first()
         .is_some_and(|entry| entry.attrs.file_type().is_dir());
     validate_local_download_target(final_path, request.overwrite, folder)?;
     let staged = if folder && !request.overwrite {
-        let parent = final_path
-            .parent()
-            .ok_or_else(|| SshError::InvalidInput("请选择本地保存目录".into()))?;
-        tokio::fs::create_dir_all(parent).await?;
+        let fingerprint = directory_transfer::plan_fingerprint(
+            &request.remote_path,
+            &final_path.to_string_lossy(),
+            tree.iter()
+                .map(|entry| {
+                    let directory = entry.attrs.file_type().is_dir();
+                    (
+                        entry.relative.as_str(),
+                        directory,
+                        if directory { 0 } else { entry.attrs.len() },
+                    )
+                })
+                .collect(),
+        )?;
         Some(
-            tempfile::Builder::new()
-                .prefix(".miraihub-")
-                .tempdir_in(parent)?,
+            directory_transfer::prepare_local_stage(
+                final_path,
+                &request.task_id,
+                &fingerprint,
+                request.resume,
+            )
+            .await?,
         )
     } else {
         None
     };
-    let staged_root = staged.as_ref().map(|temp| temp.path().join("content"));
-    let plan = build_download_plan(
-        tree,
-        staged_root.as_deref().unwrap_or(final_path),
-        request.overwrite,
-    )?;
-    let total = plan
-        .iter()
-        .filter(|entry| !entry.directory)
-        .map(|entry| entry.size)
-        .sum();
-    control.set_total(total);
-    for entry in plan {
-        control.checkpoint().await?;
-        validate_local_download_target(&entry.local_path, request.overwrite, entry.directory)?;
-        if entry.directory {
-            tokio::fs::create_dir_all(&entry.local_path).await?;
-            continue;
+    let result = async {
+        let allow_existing = request.overwrite || staged.is_some();
+        let plan = build_download_plan(
+            tree,
+            staged
+                .as_ref()
+                .map(|stage| stage.content.as_path())
+                .unwrap_or(final_path),
+            allow_existing,
+        )?;
+        let total = plan
+            .iter()
+            .filter(|entry| !entry.directory)
+            .map(|entry| entry.size)
+            .sum();
+        control.set_total(total);
+        for entry in plan {
+            control.checkpoint().await?;
+            validate_local_download_target(&entry.local_path, allow_existing, entry.directory)?;
+            if entry.directory {
+                tokio::fs::create_dir_all(&entry.local_path).await?;
+                continue;
+            }
+            if let Some(parent) = entry.local_path.parent() {
+                tokio::fs::create_dir_all(parent).await?;
+            }
+            let temp_path = if staged.is_some() {
+                entry.local_path.clone()
+            } else {
+                local_temp_path(&entry.local_path, &request.task_id)
+            };
+            let child = DownloadFileRequest {
+                remote_path: entry.remote_path,
+                ..request.clone()
+            };
+            download_inner(
+                app,
+                sftp,
+                &child,
+                DownloadTarget {
+                    final_path: &entry.local_path,
+                    temp_path: &temp_path,
+                    total,
+                    file_size: entry.size,
+                },
+                control,
+            )
+            .await?;
         }
-        if let Some(parent) = entry.local_path.parent() {
-            tokio::fs::create_dir_all(parent).await?;
+        if let Some(stage) = &staged {
+            control.checkpoint().await?;
+            directory_transfer::publish_local_stage(stage, final_path).await?;
         }
-        let temp_path = local_temp_path(&entry.local_path, &request.task_id);
-        let child = DownloadFileRequest {
-            remote_path: entry.remote_path,
-            ..request.clone()
-        };
-        download_inner(
-            app,
-            sftp,
-            &child,
-            DownloadTarget {
-                final_path: &entry.local_path,
-                temp_path: &temp_path,
-                total,
-                file_size: entry.size,
-            },
-            control,
-        )
-        .await?;
+        Ok(())
     }
-    if let Some(root) = staged_root {
-        control.checkpoint().await?;
-        validate_local_download_target(final_path, false, true)?;
-        tokio::fs::rename(root, final_path).await?;
+    .await;
+    if let Some(stage) = staged {
+        if directory_transfer::discard_stage(&result, request.resume) {
+            let _ = tokio::fs::remove_dir_all(&stage.directory).await;
+        }
     }
-    Ok(())
+    result
 }
 
 struct DownloadEntry {
@@ -982,9 +1068,14 @@ fn validate_local_download_target(path: &Path, overwrite: bool, directory: bool)
     for ancestor in path.ancestors() {
         match std::fs::symlink_metadata(ancestor) {
             Ok(meta) => {
-                if meta.is_symlink()
+                if local_is_link(&meta)
                     || (ancestor != path && !meta.is_dir())
-                    || (ancestor == path && meta.is_dir() != directory)
+                    || (ancestor == path
+                        && if directory {
+                            !meta.is_dir()
+                        } else {
+                            !meta.is_file()
+                        })
                 {
                     return Err(SshError::InvalidInput(format!(
                         "本地路径包含链接或类型冲突：{}",
@@ -1005,43 +1096,62 @@ fn validate_local_download_target(path: &Path, overwrite: bool, directory: bool)
     Ok(())
 }
 
+/// 拒绝 Windows 重解析点与 Unix 符号链接，避免暂存或文件操作跟随到其他目录。
+fn local_is_link(meta: &std::fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        use windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+        meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0
+    }
+    #[cfg(not(windows))]
+    {
+        meta.is_symlink()
+    }
+}
+
 struct RemoteTreeEntry {
     remote_path: String,
     relative: String,
     attrs: FileAttributes,
 }
 
-/// 下载和跨服务器复制共用源目录快照；先读完整棵树，避免边写边扫描新建的目标。
+/// 先读取完整的源目录快照；同会话复制保留链接本身，下载和跨端复制沿用传输限制。
 async fn plan_remote_tree(
     sftp: &SftpSession,
     source: &str,
     control: &TransferControl,
+    same_session_copy: bool,
 ) -> SshResult<Vec<RemoteTreeEntry>> {
     let mut pending = vec![(source.to_owned(), String::new(), 0usize)];
     let mut entries = Vec::new();
     while let Some((remote, relative, depth)) = pending.pop() {
         control.checkpoint().await?;
         let meta = sftp.symlink_metadata(&remote).await.map_err(sftp_error)?;
-        if !meta.file_type().is_dir() && !meta.file_type().is_file() {
+        let kind = meta.file_type();
+        if !(kind.is_dir() || kind.is_file() || (same_session_copy && kind.is_symlink())) {
             return Err(SshError::InvalidInput(format!(
                 "无法传输链接或特殊文件：{remote}"
             )));
         }
-        if entries.len() >= 5000 || depth > 32 {
+        if !same_session_copy && (entries.len() >= 5000 || depth > 32) {
             return Err(SshError::InvalidInput(
                 "传输目录过大：最多 5000 项、32 层".into(),
             ));
         }
-        if meta.file_type().is_dir() {
+        if kind.is_dir() {
             for child in sftp.read_dir(&remote).await.map_err(sftp_error)? {
                 let name = child.file_name();
                 if matches!(name.as_str(), "." | "..") {
                     continue;
                 }
-                if name.is_empty() || name.contains(['/', '\\', '\0']) {
+                if name.is_empty()
+                    || name.contains(['/', '\0'])
+                    || (!same_session_copy && name.contains('\\'))
+                {
                     return Err(SshError::InvalidInput(format!("无效的远端文件名：{name}")));
                 }
-                if entries.len() + pending.len() + 1 >= 5000 {
+                if !same_session_copy && entries.len() + pending.len() + 1 >= 5000 {
                     return Err(SshError::InvalidInput("传输目录超过 5000 项".into()));
                 }
                 let child = if relative.is_empty() {
@@ -1109,25 +1219,29 @@ async fn download_inner<R: tauri::Runtime>(
         file_size,
     } = target;
     let base = control.progress().0;
-    let partial = if request.resume {
-        tokio::fs::symlink_metadata(temp_path).await.ok()
-    } else {
-        None
+    let previous = match tokio::fs::symlink_metadata(temp_path).await {
+        Ok(meta) => Some(meta),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error.into()),
     };
-    if partial
+    if previous
         .as_ref()
-        .is_some_and(|meta| !meta.is_file() || meta.is_symlink())
+        .is_some_and(|meta| !meta.is_file() || local_is_link(meta))
     {
         return Err(SshError::InvalidInput("续传临时路径不是普通文件".into()));
     }
-    let offset = partial.map(|meta| meta.len()).unwrap_or(0);
+    let offset = if request.resume {
+        previous.as_ref().map(|meta| meta.len()).unwrap_or(0)
+    } else {
+        0
+    };
     if offset > file_size {
         return Err(SshError::InvalidInput("源文件已变化，不能续传".into()));
     }
     let mut source = sftp.open(&request.remote_path).await.map_err(sftp_error)?;
     let mut target = tokio::fs::OpenOptions::new()
-        .create(true)
-        .truncate(offset == 0)
+        .create_new(previous.is_none())
+        .truncate(previous.is_some() && offset == 0)
         .read(true)
         .write(true)
         .open(temp_path)
@@ -1182,13 +1296,15 @@ async fn download_inner<R: tauri::Runtime>(
             }
         }
 
+        if final_path == temp_path {
+            return Ok(());
+        }
+        if !request.overwrite {
+            super::workspace_files::local_copy::publish_copy(temp_path, final_path)?;
+            return Ok(());
+        }
+        validate_local_download_target(final_path, true, false)?;
         if final_path.exists() {
-            if !request.overwrite {
-                return Err(SshError::InvalidInput(format!(
-                    "本地路径已存在：{}",
-                    final_path.display()
-                )));
-            }
             let backup_path = local_backup_path(final_path, &request.task_id);
             if backup_path.exists() {
                 let _ = tokio::fs::remove_file(&backup_path).await;

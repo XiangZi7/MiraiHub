@@ -4,7 +4,7 @@ import * as ssh from '@/api/ssh'
 import { useFileTransfers } from '@/composables/useFileTransfers'
 import { useSettings } from '@/composables/useSettings'
 
-type ConflictAction = 'overwrite' | 'skip' | 'cancel'
+type ConflictAction = 'overwrite' | 'rename' | 'skip' | 'cancel'
 interface ConflictDecision {
   action: ConflictAction
   always: boolean
@@ -16,6 +16,7 @@ interface UploadContext {
   directory: string
 }
 
+/** 锁定上传目标，按批次处理同名冲突，再用传输中心执行各文件的任务。 */
 export function useRemoteUploads(options: {
   context: () => UploadContext
   refresh: () => Promise<unknown>
@@ -37,6 +38,7 @@ export function useRemoteUploads(options: {
   let pendingBatch = Promise.resolve()
   let disposed = false
 
+  /** 将用户对当前同名项的选择交还给正在准备的批次。 */
   function settleConflict(action: ConflictAction): void {
     const resolver = resolveConflict
     resolveConflict = undefined
@@ -44,11 +46,13 @@ export function useRemoteUploads(options: {
     resolver?.({ action, always: state.conflictAlways })
   }
 
+  // 宿主销毁时结束尚待用户确认的批次，已经入队的上传继续执行。
   onScopeDispose(() => {
     disposed = true
     settleConflict('cancel')
   })
 
+  /** 同一批次只展示一个冲突，等待用户选择后再检查余下的项目。 */
   function askConflict(
     fileName: string,
     remaining: number
@@ -62,10 +66,12 @@ export function useRemoteUploads(options: {
     })
   }
 
+  /** 构造指定远端目录内的目标路径，同时兼容根目录。 */
   function childPath(directory: string, name: string): string {
     return `${directory.replace(/\/$/, '')}/${name}`
   }
 
+  /** 为保留两份分配带序号的文件名，同时避开服务器和本批次中已占用的名称。 */
   async function availablePath(
     context: UploadContext,
     name: string,
@@ -88,15 +94,19 @@ export function useRemoteUploads(options: {
     throw new Error(i18n.global.t('无法为上传项目生成可用名称'))
   }
 
+  /** 检查各项冲突并安排上传，完成后只刷新本次上传涉及的目录。 */
   async function runBatch(
     context: UploadContext,
+    originalDirectory: string,
     paths: readonly string[]
   ): Promise<void> {
     let policy: Exclude<ConflictAction, 'cancel'> | undefined
     let attempted = false
     const pendingUploads: Promise<unknown>[] = []
     const targets = new Map<string, Promise<unknown>>()
-    const behavior = settings.overwriteBehavior
+    const preference = settings.overwriteBehavior
+    const behavior =
+      preference === 'rename' || preference === 'overwrite' ? preference : 'ask'
     for (let index = 0; index < paths.length; index++) {
       if (disposed) break
       const localPath = paths[index]
@@ -109,21 +119,19 @@ export function useRemoteUploads(options: {
         const exists = await ssh.pathExists(context.sessionId, remotePath)
         let overwrite = false
         if (exists) {
-          if (behavior === 'rename')
-            remotePath = await availablePath(context, name, targets)
-          else {
-            let action: ConflictAction =
-              behavior === 'overwrite' ? 'overwrite' : (policy ?? 'cancel')
-            if (behavior !== 'overwrite' && !policy) {
-              if (disposed) break
-              const decision = await askConflict(name, paths.length - index - 1)
-              action = decision.action
-              if (decision.always && action !== 'cancel') policy = action
-            }
-            if (action === 'cancel') break
-            if (action === 'skip') continue
-            overwrite = true
+          let action: ConflictAction =
+            behavior !== 'ask' ? behavior : (policy ?? 'cancel')
+          if (behavior === 'ask' && !policy) {
+            if (disposed) break
+            const decision = await askConflict(name, paths.length - index - 1)
+            action = decision.action
+            if (decision.always && action !== 'cancel') policy = action
           }
+          if (action === 'cancel') break
+          if (action === 'skip') continue
+          if (action === 'rename')
+            remotePath = await availablePath(context, name, targets)
+          else overwrite = true
         }
         if (disposed) break
         attempted = true
@@ -147,23 +155,34 @@ export function useRemoteUploads(options: {
     // 只串行询问冲突，实际传输由全局队列按并发设置调度。
     await Promise.all(pendingUploads)
     const current = options.context()
-    // 失败或取消也可能已上传部分内容；只刷新仍在显示的原始目标。
+    // 失败或取消也可能已上传部分内容；目标是子目录时保留原浏览位置。
     if (
       attempted &&
       !disposed &&
       current.sessionId === context.sessionId &&
-      current.directory === context.directory
+      (current.directory === context.directory ||
+        current.directory === originalDirectory)
     )
       await options.refresh()
   }
 
-  function uploadPaths(localPaths: readonly string[]): Promise<void> {
-    const context = { ...options.context() }
-    if (!context.sessionId || !context.directory || !localPaths.length)
+  /** 收到文件时固定会话及投放目录，后续切换列表不会改动任务目标。 */
+  function uploadPaths(
+    localPaths: readonly string[],
+    targetDirectory?: string
+  ): Promise<void> {
+    const original = options.context()
+    const context = {
+      ...original,
+      directory: targetDirectory ?? original.directory,
+    }
+    const paths = localPaths.filter(Boolean)
+    if (!context.sessionId || !context.directory || !paths.length)
       return Promise.resolve()
-    const paths = [...localPaths]
     // 连续拖放共享一个冲突确认框，按批次处理以免覆盖待确认的决定。
-    const batch = pendingBatch.then(() => runBatch(context, paths))
+    const batch = pendingBatch.then(() =>
+      runBatch(context, original.directory, paths)
+    )
     pendingBatch = batch.catch(() => {})
     return batch
   }

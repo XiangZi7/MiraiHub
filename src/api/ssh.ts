@@ -15,6 +15,7 @@ import type {
   AppError,
   GenerateKeyRequest,
   PtyOptions,
+  RemoteTrashEntry,
   SshCommandOutput,
   SshConfig,
   SshDirectoryListing,
@@ -259,6 +260,35 @@ export async function renamePath(
   await invoke('ssh_rename_path', { sessionId, oldPath, newPath })
 }
 
+/** 将单项移动到指定或默认的远端回收站。 */
+export async function trashPath(
+  sessionId: string,
+  path: string,
+  trashDirectory?: string
+): Promise<RemoteTrashEntry> {
+  ensureTauri()
+  return invoke('ssh_trash_path', { sessionId, path, trashDirectory })
+}
+
+/** 读取远端回收站的可恢复项目，按删除时间倒序排列。 */
+export async function listTrash(
+  sessionId: string,
+  trashDirectory?: string
+): Promise<RemoteTrashEntry[]> {
+  ensureTauri()
+  return invoke('ssh_list_trash', { sessionId, trashDirectory })
+}
+
+/** 还原到原路径；存在同名项目时返回 conflict，不会覆盖。 */
+export async function restoreTrash(
+  sessionId: string,
+  id: string,
+  trashDirectory?: string
+): Promise<string> {
+  ensureTauri()
+  return invoke('ssh_restore_trash', { sessionId, id, trashDirectory })
+}
+
 export async function deletePath(
   sessionId: string,
   path: string,
@@ -298,7 +328,7 @@ export async function copyPath(
   await invoke('ssh_copy_path', { sessionId, source, destination })
 }
 
-/** 在 SSH 会话内或跨会话复制文件或目录，返回实际写入的路径。 */
+/** 在同一 SSH 会话内移动或复制文件，或跨会话复制，返回实际写入的路径。 */
 export async function copyBetweenSessions(request: {
   sourceSessionId: string
   targetSessionId: string
@@ -306,6 +336,8 @@ export async function copyBetweenSessions(request: {
   source: string
   destination: string
   autoRename?: boolean
+  overwrite?: boolean
+  moveSource?: boolean
   bufferSizeKb: number
 }): Promise<string> {
   ensureTauri()

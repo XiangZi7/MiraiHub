@@ -48,9 +48,10 @@ test('系统文件拖入只复制到命中的本地目录，切换目录和卸�
       '@/i18n/native': dataModule(
         'export const translateNativeMessage = String'
       ),
-      '@/composables/useFileTransfers': dataModule(
-        'export const useFileTransfers = () => ({})'
-      ),
+      '@/composables/useLocalDownloadBatch': dataModule(`
+        import { shallowRef } from ${JSON.stringify(import.meta.resolve('vue'))}
+        export const useLocalDownloadBatch = () => ({ completedBatch: shallowRef() })
+      `),
       '@/composables/useSettings': dataModule(
         'export const useSettings = () => ({settings: {showHiddenFiles: true}})'
       ),

@@ -88,6 +88,16 @@ test('日期列按类型挂选择器，值按文本解析和拼回，保留小�
 test('多选拖放匹配本地栏、终端和远端目录，取消和会话切换会撤销手势', t => {
   const previousDocument = globalThis.document
   const previousWindow = globalThis.window
+  const previousRequestFrame = globalThis.requestAnimationFrame
+  const previousCancelFrame = globalThis.cancelAnimationFrame
+  let frame = null
+  globalThis.requestAnimationFrame = callback => {
+    frame = callback
+    return 1
+  }
+  globalThis.cancelAnimationFrame = () => {
+    frame = null
+  }
   const pointerWindow = new EventTarget()
   globalThis.window = pointerWindow
   const target = new EventTarget()
@@ -103,11 +113,17 @@ test('多选拖放匹配本地栏、终端和远端目录，取消和会话切�
   const rowAttributes = new Map()
   directoryRow.setAttribute = (name, value) => rowAttributes.set(name, value)
   directoryRow.removeAttribute = name => rowAttributes.delete(name)
+  let list = null
   globalThis.document = {
     elementFromPoint: () => ({
       closest(selector) {
         if (selector === '[data-file-drop-target]') return target
-        return directoryRow.dataset.remoteDropDirectory ? directoryRow : null
+        if (selector === '[data-file-drop-scroll]') return list
+        if (selector === '[data-local-drop-directory]')
+          return directoryRow.dataset.localDropDirectory ? directoryRow : null
+        if (selector === '[data-remote-drop-directory]')
+          return directoryRow.dataset.remoteDropDirectory ? directoryRow : null
+        return null
       },
     }),
   }
@@ -116,6 +132,12 @@ test('多选拖放匹配本地栏、终端和远端目录，取消和会话切�
     else globalThis.document = previousDocument
     if (previousWindow === undefined) delete globalThis.window
     else globalThis.window = previousWindow
+    if (previousRequestFrame === undefined)
+      delete globalThis.requestAnimationFrame
+    else globalThis.requestAnimationFrame = previousRequestFrame
+    if (previousCancelFrame === undefined)
+      delete globalThis.cancelAnimationFrame
+    else globalThis.cancelAnimationFrame = previousCancelFrame
   })
   const files = ['a', 'b', 'c'].map(name => ({
     name,
@@ -145,20 +167,20 @@ test('多选拖放匹配本地栏、终端和远端目录，取消和会话切�
     })
   })
   t.after(() => scope.stop())
-  const event = (index, x = 10) => ({
+  const event = (index, x = 10, y = 20) => ({
     button: 0,
     buttons: 1,
     pointerId: 1,
     clientX: x,
-    clientY: 20,
+    clientY: y,
     target: {
       closest: () => ({ closest: () => ({ dataset: { fileIndex: index } }) }),
     },
     preventDefault() {},
   })
-  function pointer(type, x = 100) {
+  function pointer(type, x = 100, y = 20) {
     const action = new Event(type, { cancelable: true })
-    const { target, preventDefault, ...coordinates } = event(0, x)
+    const { target, preventDefault, ...coordinates } = event(0, x, y)
     Object.assign(action, coordinates)
     pointerWindow.dispatchEvent(action)
   }
@@ -262,6 +284,43 @@ test('多选拖放匹配本地栏、终端和远端目录，取消和会话切�
   session = 'reconnected'
   pointer('pointerup')
   assert.equal(received.length, 5)
+
+  session = 'session'
+  target.dataset.fileSessionId = session
+  source = 'local'
+  for (const file of files) file.path = `C:/Desktop/${file.name}`
+  selection = files.slice(0, 2).map(file => file.path)
+  drag.start(event(0))
+  pointer('pointermove')
+  assert.equal(rowAttributes.get('data-file-drag-over'), 'true')
+  pointer('pointerup')
+  assert.equal(received[5].directory, '/srv/sub')
+  assert.equal(received[5].files.length, 2)
+
+  source = 'remote'
+  for (const file of files) file.path = `/srv/${file.name}`
+  selection = files.slice(0, 2).map(file => file.path)
+  target.dataset.fileDropTarget = 'local'
+  target.dataset.fileDirectory = 'C:/Desktop'
+  delete directoryRow.dataset.remoteDropDirectory
+  list = {
+    scrollTop: 0,
+    scrollHeight: 300,
+    clientHeight: 120,
+    getBoundingClientRect: () => ({ top: 0, bottom: 120, height: 120 }),
+  }
+  drag.start(event(0))
+  pointer('pointermove', 100, 114)
+  assert.ok(list.scrollTop > 0)
+  assert.ok(frame)
+  directoryRow.dataset.localDropDirectory = 'C:/Desktop/new'
+  frame()
+  assert.equal(rowAttributes.get('data-file-drag-over'), 'true')
+  pointer('pointerup', 100, 114)
+  assert.equal(received[6].directory, 'C:/Desktop/new')
+  assert.equal(received[6].files.length, 2)
+  assert.equal(frame, null)
+  assert.equal(rowAttributes.has('data-file-drag-over'), false)
 })
 
 test('文件路径按终端类型引用，拒绝可能作为输入控制键的字符', () => {

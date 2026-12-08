@@ -1,11 +1,11 @@
 //! 双栏文件浏览、本地拖入复制与目录同步扫描。
+pub mod directory_sync;
 pub mod local_copy;
-use super::SessionManager;
 use crate::error::{AppError, AppResult};
 use serde::Serialize;
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
-use tauri::{State, WebviewWindow};
+use tauri::WebviewWindow;
 use tauri_plugin_opener::OpenerExt;
 
 #[derive(Clone, Serialize)]
@@ -16,6 +16,10 @@ pub struct FileEntry {
     directory: bool,
     size: u64,
     modified_at: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    included: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sha256: Option<String>,
 }
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -23,14 +27,6 @@ pub struct LocalListing {
     path: String,
     parent: Option<String>,
     entries: Vec<FileEntry>,
-}
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SyncScan {
-    local_root: String,
-    remote_root: String,
-    local: Vec<FileEntry>,
-    remote: Vec<FileEntry>,
 }
 
 /// 本地拖入与远端粘贴共用的重名规则。目录和点文件在原名末尾编号。
@@ -93,6 +89,8 @@ fn local_listing(path: &Path) -> AppResult<LocalListing> {
                 .ok()
                 .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
                 .map_or(0, |time| time.as_millis() as i64),
+            included: None,
+            sha256: None,
         });
     }
     entries.sort_by(|a, b| {
@@ -161,122 +159,6 @@ pub(super) fn valid_name(name: &str) -> bool {
         && !name.contains(['/', '\\', ':', '<', '>', '"', '|', '?', '*'])
         && !name.ends_with([' ', '.'])
         && !name.chars().any(char::is_control)
-}
-
-/// 扫描整个本地树；存在链接时拒绝同步，避免写入根目录之外的目标。
-fn local_tree(root: &Path) -> AppResult<Vec<FileEntry>> {
-    let mut entries = Vec::new();
-    let mut pending = vec![(root.to_path_buf(), 0usize)];
-    while let Some((path, depth)) = pending.pop() {
-        for entry in std::fs::read_dir(path)? {
-            let entry = entry?;
-            let meta = std::fs::symlink_metadata(entry.path())?;
-            let name = entry.file_name().to_string_lossy().into_owned();
-            if !valid_name(&name) || meta.is_symlink() {
-                return Err(AppError::invalid_input("同步目录包含链接或不兼容的文件名"));
-            }
-            if !meta.is_dir() && !meta.is_file() {
-                continue;
-            }
-            if entries.len() >= 5000 || depth >= 32 {
-                return Err(AppError::invalid_input("同步目录过大：最多 5000 项、32 层"));
-            }
-            if meta.is_dir() {
-                pending.push((entry.path(), depth + 1));
-            }
-            entries.push(FileEntry {
-                path: entry
-                    .path()
-                    .strip_prefix(root)
-                    .map_err(|_| AppError::internal("目录边界无效"))?
-                    .to_string_lossy()
-                    .replace('\\', "/"),
-                name,
-                directory: meta.is_dir(),
-                size: meta.len(),
-                modified_at: meta
-                    .modified()
-                    .ok()
-                    .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
-                    .map_or(0, |time| time.as_millis() as i64),
-            });
-        }
-    }
-    Ok(entries)
-}
-
-#[tauri::command]
-pub async fn ssh_sync_scan(
-    window: WebviewWindow,
-    manager: State<'_, SessionManager>,
-    session_id: String,
-    local_path: String,
-    remote_path: String,
-) -> AppResult<SyncScan> {
-    super::tunnels::main_window(&window)?;
-    let root = std::fs::canonicalize(local_path)?;
-    let local_root = root.to_string_lossy().into_owned();
-    let local = tokio::task::spawn_blocking(move || local_tree(&root))
-        .await
-        .map_err(|_| AppError::internal("扫描本地目录失败"))??;
-    let session = manager.get(&session_id).await?;
-    let sftp = session.open_sftp().await?;
-    let result = tokio::time::timeout(std::time::Duration::from_secs(45), async {
-        let remote_root = sftp
-            .canonicalize(&remote_path)
-            .await
-            .map_err(|error| AppError::internal(error.to_string()))?;
-        let mut remote = Vec::new();
-        let mut pending = vec![(String::new(), 0usize)];
-        while let Some((relative, depth)) = pending.pop() {
-            let path = format!("{}/{}", remote_root.trim_end_matches('/'), relative);
-            for entry in sftp
-                .read_dir(path)
-                .await
-                .map_err(|error| AppError::internal(error.to_string()))?
-            {
-                let name = entry.file_name();
-                if matches!(name.as_str(), "." | "..") {
-                    continue;
-                }
-                let meta = entry.metadata();
-                if !valid_name(&name) || meta.is_symlink() {
-                    return Err(AppError::invalid_input("同步目录包含链接或不兼容的文件名"));
-                }
-                if !meta.is_dir() && !meta.is_regular() {
-                    continue;
-                }
-                if remote.len() >= 5000 || depth >= 32 {
-                    return Err(AppError::invalid_input("同步目录过大：最多 5000 项、32 层"));
-                }
-                let path = if relative.is_empty() {
-                    name.clone()
-                } else {
-                    format!("{relative}/{name}")
-                };
-                if meta.is_dir() {
-                    pending.push((path.clone(), depth + 1));
-                }
-                remote.push(FileEntry {
-                    path,
-                    name,
-                    directory: meta.is_dir(),
-                    size: meta.size.unwrap_or(0),
-                    modified_at: meta.mtime.unwrap_or(0) as i64 * 1000,
-                });
-            }
-        }
-        Ok(SyncScan {
-            local_root,
-            remote_root,
-            local,
-            remote,
-        })
-    })
-    .await
-    .unwrap_or_else(|_| Err(AppError::internal("扫描远端目录超时")));
-    let _ = sftp.close().await;
-    result
 }
 
 #[cfg(test)]

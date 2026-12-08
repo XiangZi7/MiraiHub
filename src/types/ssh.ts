@@ -204,6 +204,15 @@ export interface SshDirectoryListing {
   entries: SshRemoteFile[]
 }
 
+/** 保存在远端回收站中的原始路径、类型和删除时间。 */
+export interface RemoteTrashEntry {
+  id: string
+  name: string
+  originalPath: string
+  kind: SshFileKind
+  trashedAt: number
+}
+
 export type SshTransferStatus =
   'queued' | 'running' | 'paused' | 'completed' | 'error' | 'cancelled'
 

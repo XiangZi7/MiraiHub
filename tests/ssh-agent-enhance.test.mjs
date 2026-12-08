@@ -10,7 +10,12 @@ globalThis.localStorage = {
 const load = sourceLoader()
 const snippets = await load('src/utils/terminal-snippets.ts')
 const recording = await load('src/utils/terminal-recording.ts')
-const { directoryDifferences } = await load('src/utils/directory-sync.ts')
+const {
+  canSyncDifference,
+  directoryDifferences,
+  selectedSyncPathsUnchanged,
+  syncItemPath,
+} = await load('src/utils/directory-sync.ts')
 const prompts = await load('src/api/agent-prompts.ts')
 
 test('snippet variables preserve Unicode names, replace repeated values and reject incomplete or control input', () => {
@@ -91,14 +96,156 @@ test('directory sync compares metadata in either direction, flags parent type co
       ['new', false],
       ['changed', false],
       ['blocked/child', true],
+      ['remote-only', false],
+      ['blocked', false],
     ]
   )
-  assert.ok(!upload.some(item => item.path === 'remote-only'))
+  assert.equal(
+    upload.find(item => item.path === 'remote-only').reason,
+    'targetOnly'
+  )
+  assert.ok(
+    !upload.filter(canSyncDifference).some(item => item.path === 'remote-only')
+  )
   assert.ok(
     directoryDifferences(scan, 'download').some(
       item => item.path === 'remote-only'
     )
   )
+})
+
+test('directory diff preserves selected empty folders, skips excluded rows and prefers checksums for file content', () => {
+  const scan = {
+    localRoot: 'C:\\test',
+    remoteRoot: '/test',
+    localCaseInsensitive: true,
+    local: [
+      { path: 'empty', directory: true, size: 0, modifiedAt: 1 },
+      {
+        path: 'notes.txt',
+        directory: false,
+        size: 10,
+        modifiedAt: 1,
+        sha256: 'local-value',
+      },
+      {
+        path: 'same.txt',
+        directory: false,
+        size: 10,
+        modifiedAt: 20000,
+        sha256: 'same-value',
+      },
+      {
+        path: 'ignored',
+        directory: false,
+        size: 1,
+        modifiedAt: 1,
+        included: false,
+      },
+    ],
+    remote: [
+      {
+        path: 'notes.txt',
+        directory: false,
+        size: 10,
+        modifiedAt: 1,
+        sha256: 'other-value',
+      },
+      {
+        path: 'same.txt',
+        directory: false,
+        size: 10,
+        modifiedAt: 1,
+        sha256: 'same-value',
+      },
+      { path: 'EMPTY', directory: false, size: 1, modifiedAt: 1 },
+    ],
+  }
+  assert.deepEqual(
+    directoryDifferences(scan, 'upload').map(item => [
+      item.path,
+      item.reason,
+      item.directory,
+    ]),
+    [
+      ['empty', 'missing', true],
+      ['notes.txt', 'changed', false],
+      ['EMPTY', 'targetOnly', false],
+    ]
+  )
+  assert.deepEqual(
+    directoryDifferences(scan, 'download').map(item => [
+      item.path,
+      item.reason,
+      item.directory,
+    ]),
+    [
+      ['notes.txt', 'changed', false],
+      ['EMPTY', 'caseConflict', false],
+    ]
+  )
+})
+
+test('sync tolerates unrelated changes and its own prepared parents, blocks changed payloads and roots', () => {
+  const folder = path => ({ path, directory: true, size: 0, modifiedAt: 10 })
+  const file = path => ({ path, directory: false, size: 20, modifiedAt: 10 })
+  const initial = {
+    localRoot: '\\\\?\\C:\\sync',
+    remoteRoot: '/srv/sync',
+    local: [folder('new'), file('new/a')],
+    remote: [],
+  }
+  const unrelated = { ...initial, remote: [file('elsewhere')] }
+  assert.equal(
+    selectedSyncPathsUnchanged(initial, unrelated, ['new/a'], 'upload'),
+    true
+  )
+  const prepared = {
+    ...unrelated,
+    remote: [...unrelated.remote, folder('new')],
+  }
+  assert.equal(
+    selectedSyncPathsUnchanged(initial, prepared, ['new/a'], 'upload'),
+    false
+  )
+  assert.equal(
+    selectedSyncPathsUnchanged(
+      initial,
+      prepared,
+      ['new/a'],
+      'upload',
+      new Set(['new'])
+    ),
+    true
+  )
+  const changed = {
+    ...prepared,
+    local: [folder('new'), { ...file('new/a'), size: 21 }],
+  }
+  assert.equal(
+    selectedSyncPathsUnchanged(
+      initial,
+      changed,
+      ['new/a'],
+      'upload',
+      new Set(['new'])
+    ),
+    false
+  )
+  assert.equal(
+    selectedSyncPathsUnchanged(
+      initial,
+      { ...initial, remoteRoot: '/other' },
+      ['new/a'],
+      'upload'
+    ),
+    false
+  )
+  assert.equal(
+    syncItemPath(initial.localRoot, 'new/a'),
+    '\\\\?\\C:\\sync\\new\\a'
+  )
+  assert.equal(syncItemPath('/', 'new/a'), '/new/a')
 })
 
 test('prompt templates persist edits and preserve the previous configuration after invalid save', () => {

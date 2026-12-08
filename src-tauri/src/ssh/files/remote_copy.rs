@@ -18,6 +18,14 @@ pub async fn copy_between_sessions(
 ) -> SshResult<String> {
     validate_tree_root(&request.source)?;
     validate_tree_root(&request.destination)?;
+    if request.move_source && source.id() != target.id() {
+        return Err(SshError::InvalidInput(
+            "仅支持在同一 SSH 会话内移动文件".into(),
+        ));
+    }
+    if request.auto_rename && request.overwrite {
+        return Err(SshError::InvalidInput("自动改名和覆盖不能同时使用".into()));
+    }
     let control = transfers.begin(&request.task_id, 0).await?;
     let result = async {
         let report = |done, total| {
@@ -26,7 +34,11 @@ pub async fn copy_between_sessions(
         if source.id() == target.id() {
             let slot = control.wait_for(source.reserve_transfer_channel()).await?;
             let sftp = source.open_transfer_sftp(slot).await?;
-            let result = copy_tree(&sftp, &sftp, request, true, &control, report).await;
+            let result = if request.move_source {
+                move_path(&sftp, request, &control).await
+            } else {
+                copy_tree(&sftp, &sftp, request, true, &control, report).await
+            };
             let _ = sftp.close().await;
             return result;
         }
@@ -78,40 +90,83 @@ fn same_endpoint(left: &SshConfig, right: &SshConfig) -> bool {
             .all(|(a, b)| same_endpoint(a, b))
 }
 
-/// 使用 lstat 检查同名文件、目录和悬空链接，整项复制始终保留已有目标。
-async fn require_absent(sftp: &SftpSession, path: &str) -> SshResult<()> {
+/// 查询实际目标类型，只有明确请求的普通文件替换可以覆盖已有路径。
+async fn needs_replacement(
+    sftp: &SftpSession,
+    path: &str,
+    source: &FileAttributes,
+    overwrite: bool,
+) -> SshResult<bool> {
     match sftp.symlink_metadata(path).await {
+        Ok(target) if overwrite && source.file_type().is_file() && target.file_type().is_file() => {
+            Ok(true)
+        }
         Ok(_) => Err(SshError::RemoteFileExists(path.to_owned())),
-        Err(error) if is_missing(&error) => Ok(()),
+        Err(error) if is_missing(&error) => Ok(false),
         Err(error) => Err(sftp_error(error)),
     }
 }
 
-/// 将完整副本发布到首个可用目标，另一个粘贴在检查后抢占名称时继续编号。
-async fn publish_copy(
+/// 备份旧文件后替换；若提交失败且原路径无法恢复，保留备份并报告所在位置。
+async fn replace_destination(sftp: &SftpSession, from: &str, to: &str) -> SshResult<()> {
+    let (parent, _) = split_path(to)?;
+    let backup = join_path(
+        parent,
+        &format!(".miraihub-{:032x}.backup", rand::random::<u128>()),
+    );
+    sftp.rename(to, &backup).await.map_err(sftp_error)?;
+    let replaced = async {
+        let previous = sftp.symlink_metadata(&backup).await.map_err(sftp_error)?;
+        if !previous.file_type().is_file() {
+            return Err(SshError::RemoteFileExists(to.to_owned()));
+        }
+        sftp.rename(from, to).await.map_err(sftp_error)
+    }
+    .await;
+    if let Err(error) = replaced {
+        if let Err(restore) = sftp.rename(&backup, to).await {
+            return Err(SshError::Sftp(format!(
+                "{error}；还原目标失败：{restore}，原文件保留于 {backup}"
+            )));
+        }
+        return Err(error);
+    }
+    let _ = sftp.remove_file(&backup).await;
+    Ok(())
+}
+
+/// 移动源文件或发布完整副本；同名被并发占用时重新分配编号。
+async fn publish_path(
     writer: &SftpSession,
-    temp: &str,
+    from: &str,
     parent: &str,
     name: &str,
-    directory: bool,
-    auto_rename: bool,
+    attrs: &FileAttributes,
+    request: &RemoteCopyRequest,
     control: &TransferControl,
 ) -> SshResult<String> {
     for sequence in 0..=u32::MAX {
         control.checkpoint().await?;
-        let candidate = numbered_copy_name(name.as_ref(), directory, sequence);
+        let candidate = numbered_copy_name(name.as_ref(), attrs.file_type().is_dir(), sequence);
         let path = join_path(parent, &candidate.to_string_lossy());
-        match require_absent(writer, &path).await {
-            Err(SshError::RemoteFileExists(_)) if auto_rename => continue,
-            other => other?,
+        match needs_replacement(writer, &path, attrs, request.overwrite).await {
+            Err(SshError::RemoteFileExists(_)) if request.auto_rename => continue,
+            result => {
+                let replace = result?;
+                control.checkpoint().await?;
+                if replace {
+                    replace_destination(writer, from, &path).await?;
+                    return Ok(path);
+                }
+            }
         }
         // SFTP v3 的普通 RENAME 拒绝覆盖，不使用 posix-rename 扩展。
-        match writer.rename(temp, &path).await {
+        match writer.rename(from, &path).await {
             Ok(()) => return Ok(path),
             Err(error) => {
-                if auto_rename
+                if request.auto_rename
                     && matches!(
-                        require_absent(writer, &path).await,
+                        needs_replacement(writer, &path, attrs, false).await,
                         Err(SshError::RemoteFileExists(_))
                     )
                 {
@@ -124,8 +179,65 @@ async fn publish_copy(
     Err(SshError::InvalidInput("没有可用的副本名称".into()))
 }
 
+/// 拆分远端路径，根目录的子项也使用明确的绝对父路径。
+fn split_path(path: &str) -> SshResult<(&str, &str)> {
+    let (parent, name) = path
+        .trim_end_matches('/')
+        .rsplit_once('/')
+        .ok_or_else(|| SshError::InvalidInput("目标须为绝对路径".into()))?;
+    if name.is_empty() || matches!(name, "." | "..") || name.contains('\0') {
+        return Err(SshError::InvalidInput("无效的文件名".into()));
+    }
+    Ok((if parent.is_empty() { "/" } else { parent }, name))
+}
+
+/// 检查同一服务器上的目录关系，同时避免通过别名路径覆盖源文件本身。
+async fn validate_source_target(
+    reader: &SftpSession,
+    request: &RemoteCopyRequest,
+    target_parent: &str,
+    target_name: &str,
+    attrs: &FileAttributes,
+) -> SshResult<()> {
+    let (parent, name) = split_path(&request.source)?;
+    let source_parent = reader.canonicalize(parent).await.map_err(sftp_error)?;
+    let source = join_path(&source_parent, name);
+    if attrs.file_type().is_dir() {
+        validate_copy_destination(&source, target_parent)?;
+    }
+    if !request.auto_rename && source_parent == target_parent && name == target_name {
+        return Err(SshError::InvalidInput("源路径和目标路径相同".into()));
+    }
+    Ok(())
+}
+
+/// 同会话移动通过一次远端重命名提交；取消只在提交前检查。
+async fn move_path(
+    sftp: &SftpSession,
+    request: &RemoteCopyRequest,
+    control: &TransferControl,
+) -> SshResult<String> {
+    let (parent, name) = split_path(&request.destination)?;
+    let parent = sftp.canonicalize(parent).await.map_err(sftp_error)?;
+    let source = sftp
+        .symlink_metadata(&request.source)
+        .await
+        .map_err(sftp_error)?;
+    validate_source_target(sftp, request, &parent, name, &source).await?;
+    publish_path(
+        sftp,
+        &request.source,
+        &parent,
+        name,
+        &source,
+        request,
+        control,
+    )
+    .await
+}
+
 /// 逐块中转到目标端的临时名称，整棵树完成后再改名，保留空目录和普通权限位。
-async fn copy_tree(
+pub(super) async fn copy_tree(
     reader: &SftpSession,
     writer: &SftpSession,
     request: &RemoteCopyRequest,
@@ -133,34 +245,34 @@ async fn copy_tree(
     control: &TransferControl,
     report: impl Fn(u64, u64),
 ) -> SshResult<String> {
-    let (parent, name) = request
-        .destination
-        .rsplit_once('/')
-        .ok_or_else(|| SshError::InvalidInput("目标须为绝对路径".into()))?;
-    if name.is_empty() || matches!(name, "." | "..") || name.contains(['\\', '\0']) {
+    let (parent, name) = split_path(&request.destination)?;
+    let same_session = request.source_session_id == request.target_session_id;
+    // 跨端复制的目标可能在 Windows 上，保留对歧义路径分量的保护。
+    if !same_session && name.contains('\\') {
         return Err(SshError::InvalidInput("无效的目标文件名".into()));
     }
+    let parent = writer.canonicalize(parent).await.map_err(sftp_error)?;
+    let source = reader
+        .symlink_metadata(&request.source)
+        .await
+        .map_err(sftp_error)?;
+    if same_host {
+        validate_source_target(reader, request, &parent, name, &source).await?;
+    }
     if !request.auto_rename {
-        require_absent(writer, &request.destination).await?;
+        needs_replacement(
+            writer,
+            &join_path(&parent, name),
+            &source,
+            request.overwrite,
+        )
+        .await?;
     }
-    if same_host
-        && reader
-            .symlink_metadata(&request.source)
-            .await
-            .map_err(sftp_error)?
-            .is_dir()
-    {
-        let source = reader
-            .canonicalize(&request.source)
-            .await
-            .map_err(sftp_error)?;
-        let parent = writer
-            .canonicalize(if parent.is_empty() { "/" } else { parent })
-            .await
-            .map_err(sftp_error)?;
-        validate_copy_destination(&source, &parent)?;
+    let tree = plan_remote_tree(reader, &request.source, control, same_session).await?;
+    let root = &tree[0].attrs;
+    if root.file_type() != source.file_type() {
+        return Err(SshError::InvalidInput("源路径的文件类型已变化".into()));
     }
-    let tree = plan_remote_tree(reader, &request.source, control).await?;
     let total = tree
         .iter()
         .filter(|entry| entry.attrs.file_type().is_file())
@@ -169,7 +281,7 @@ async fn copy_tree(
     control.set_total(total);
     report(0, total);
     let temp = join_path(
-        parent,
+        &parent,
         &format!(".miraihub-{:032x}.part", rand::random::<u128>()),
     );
     let mut created = Vec::new();
@@ -194,6 +306,15 @@ async fn copy_tree(
                         .await
                         .map_err(sftp_error)?;
                 }
+                continue;
+            }
+            if entry.attrs.file_type().is_symlink() {
+                let target = reader
+                    .read_link(&entry.remote_path)
+                    .await
+                    .map_err(sftp_error)?;
+                writer.symlink(&path, target).await.map_err(sftp_error)?;
+                created.push((path, directory));
                 continue;
             }
             let mut input = reader.open(&entry.remote_path).await.map_err(sftp_error)?;
@@ -231,25 +352,25 @@ async fn copy_tree(
             }
         }
         // 最后由内向外恢复权限，避免只读目录阻止写入子项。
-        for (entry, (path, _)) in tree.iter().zip(&created).rev() {
+        for (entry, (path, directory)) in tree.iter().zip(&created).rev() {
             control.checkpoint().await?;
+            if entry.attrs.file_type().is_symlink() {
+                continue;
+            }
             let mut attrs = FileAttributes::empty();
-            attrs.permissions = entry.attrs.permissions.map(|mode| mode & 0o777);
+            // 所有者和组不会跟随副本，不能继承 setuid 或 setgid。
+            let permission_mask = if same_session && *directory {
+                0o1777
+            } else {
+                0o777
+            };
+            attrs.permissions = entry.attrs.permissions.map(|mode| mode & permission_mask);
             attrs.atime = entry.attrs.atime;
             attrs.mtime = entry.attrs.mtime;
             writer.set_metadata(path, attrs).await.map_err(sftp_error)?;
         }
         control.checkpoint().await?;
-        let candidate = publish_copy(
-            writer,
-            &temp,
-            parent,
-            name,
-            tree[0].attrs.is_dir(),
-            request.auto_rename,
-            control,
-        )
-        .await?;
+        let candidate = publish_path(writer, &temp, &parent, name, root, request, control).await?;
         report(total, total);
         Ok(candidate)
     }
@@ -276,13 +397,21 @@ async fn copy_tree(
 
 #[cfg(test)]
 mod tests {
+    use super::super::sftp_test::open_server;
     use super::*;
     use crate::ssh::files::{download_to_path, local_download_path};
     use crate::ssh::models::DownloadFileRequest;
     use crate::ssh::session::tests::config_with;
-    use std::{path::Path, process::Stdio};
     use tauri::test::{mock_builder, mock_context, noop_assets};
-    use tokio::process::{Child, Command};
+
+    #[test]
+    fn splits_remote_names_without_treating_backslashes_as_separators() {
+        assert_eq!(
+            split_path(r"/data/path\with\backslashes.txt").unwrap(),
+            ("/data", r"path\with\backslashes.txt")
+        );
+        assert!(split_path("/data/..").is_err());
+    }
 
     /// 只有账户与连接路线一致时才按同一服务器检查目标是否落在源目录内。
     #[test]
@@ -296,22 +425,6 @@ mod tests {
         first.jump_hosts.push(config_with("gateway-a", "user", 22));
         other.jump_hosts.push(config_with("gateway-b", "user", 22));
         assert!(!same_endpoint(&first, &other));
-    }
-
-    /// 用独立的 OpenSSH SFTP 子进程交换真实协议包，两端各以单独的临时目录为起点。
-    async fn open_server(executable: &str, root: &Path) -> (Child, SftpSession) {
-        let mut process = Command::new(executable)
-            .current_dir(root)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .kill_on_drop(true)
-            .spawn()
-            .unwrap();
-        let pipe = tokio::io::join(
-            process.stdout.take().unwrap(),
-            process.stdin.take().unwrap(),
-        );
-        (process, SftpSession::new(pipe).await.unwrap())
     }
 
     /// 显式指定 OpenSSH 的可执行文件，验证多块复制、自动创建空目录、下载及冲突保护。
@@ -339,6 +452,8 @@ mod tests {
             destination,
             task_id: "copy".into(),
             auto_rename: false,
+            overwrite: false,
+            move_source: false,
             buffer_size_kb: 32,
         };
         let manager = TransferManager::new();
@@ -417,6 +532,38 @@ mod tests {
         );
         assert_eq!(std::fs::read(conflict).unwrap(), b"existing");
         assert_eq!(std::fs::read_dir(second.path()).unwrap().count(), 3);
+
+        // 明确覆盖只替换普通文件；已存在的目录及源文件保持完整。
+        copy.overwrite = true;
+        let control = manager.begin("overwrite", 0).await.unwrap();
+        copy_tree(&reader, &writer, &copy, false, &control, |_, _| {})
+            .await
+            .unwrap();
+        assert_eq!(
+            std::fs::read(second.path().join("conflict")).unwrap(),
+            bytes
+        );
+        assert_eq!(std::fs::read_dir(second.path()).unwrap().count(), 3);
+        let target_root = writer.canonicalize(".").await.unwrap();
+        assert!(replace_destination(
+            &writer,
+            &join_path(&target_root, "missing-stage"),
+            &join_path(&target_root, "conflict")
+        )
+        .await
+        .is_err());
+        assert_eq!(
+            std::fs::read(second.path().join("conflict")).unwrap(),
+            bytes
+        );
+        assert_eq!(std::fs::read_dir(second.path()).unwrap().count(), 3);
+        copy.destination = join_path(&writer.canonicalize(".").await.unwrap(), folder);
+        let control = manager.begin("directory-conflict", 0).await.unwrap();
+        assert!(matches!(
+            copy_tree(&reader, &writer, &copy, false, &control, |_, _| {}).await,
+            Err(SshError::RemoteFileExists(_))
+        ));
+        assert!(copied.join("nested/empty").is_dir());
     }
 
     /// 在同一 SFTP 通道粘贴目录和跨端并发粘贴文件，验证重名、保留原件和子目录检查。
@@ -439,6 +586,8 @@ mod tests {
             source: folder.clone(),
             destination: folder.clone(),
             auto_rename: true,
+            overwrite: false,
+            move_source: false,
             buffer_size_kb: 32,
         };
         let manager = TransferManager::new();
@@ -497,6 +646,25 @@ mod tests {
         assert_eq!(
             std::fs::read(second.path().join("note1.txt")).unwrap(),
             b"keep"
+        );
+
+        // 同端移动复用重名策略，移动成功后只保留新路径和已有同名文件。
+        copy.target_session_id = "a".into();
+        copy.move_source = true;
+        copy.destination = join_path(&root, "folder.conf1/note.txt");
+        let control = manager.begin("move", 0).await.unwrap();
+        assert_eq!(
+            move_path(&source, &copy, &control).await.unwrap(),
+            join_path(&root, "folder.conf1/note1.txt")
+        );
+        assert!(!first.path().join("folder.conf/note.txt").exists());
+        assert_eq!(
+            std::fs::read(first.path().join("folder.conf1/note.txt")).unwrap(),
+            b"copied"
+        );
+        assert_eq!(
+            std::fs::read(first.path().join("folder.conf1/note1.txt")).unwrap(),
+            b"copied"
         );
         assert_eq!(
             std::fs::read(second.path().join("note2.txt")).unwrap(),

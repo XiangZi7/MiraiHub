@@ -5,6 +5,7 @@ import { computed, reactive, toRefs } from 'vue'
 import AppButton from '@/components/ui/AppButton.vue'
 import AppCheckbox from '@/components/ui/AppCheckbox.vue'
 import AppDialog from '@/components/ui/AppDialog.vue'
+import AppIcon from '@/components/ui/AppIcon.vue'
 import AppInput from '@/components/ui/AppInput.vue'
 import { toast } from '@/composables/useToast'
 import type { SshRemoteFile } from '@/types/ssh'
@@ -16,26 +17,35 @@ import {
 
 const { t } = useI18n()
 
-const props = defineProps<{ file: SshRemoteFile; busy?: boolean }>()
+const props = defineProps<{
+  files: readonly SshRemoteFile[]
+  skippedLinks?: number
+  busy?: boolean
+}>()
 const emit = defineEmits<{
   submit: [mode: number, recursive: boolean]
   close: []
 }>()
 
-const initialMode = parsePermissionString(props.file.permissions)
+const batch = computed(() => props.files.length > 1)
+const initialMode = batch.value
+  ? 0
+  : parsePermissionString(props.files[0]?.permissions ?? '')
 
 // 响应式状态
 const state = reactive({
   // 当前权限位（含 setuid/setgid/sticky），复选框与八进制输入共同维护
   mode: initialMode,
   // 八进制输入框的文本，输入非法时保留原文直到修正
-  octal: formatOctalMode(initialMode),
+  octal: batch.value ? '' : formatOctalMode(initialMode),
   // 是否把同一权限递归应用到目录内所有子项
   recursive: false,
 })
 const { octal, recursive } = toRefs(state)
 
-const isDirectory = computed(() => props.file.kind === 'directory')
+const hasDirectory = computed(() =>
+  props.files.some(file => file.kind === 'directory')
+)
 const octalValid = computed(() => parseOctalMode(state.octal) !== null)
 const roles = computed(() => [
   { label: t('所有者'), shift: 6 },
@@ -69,25 +79,37 @@ function updateOctal(value: string): void {
 
 // 校验后提交权限值与递归选项
 function submit(): void {
+  if (props.busy || !props.files.length) return
   const parsed = parseOctalMode(state.octal)
   if (parsed === null) {
     toast.warning(t('请输入 3 到 4 位八进制权限，例如 644 或 0755'))
     return
   }
-  emit('submit', parsed, isDirectory.value && state.recursive)
+  emit('submit', parsed, hasDirectory.value && state.recursive)
 }
 </script>
 
 <template>
   <AppDialog
-    :title="t('修改权限')"
-    :description="file.path"
-    @close="emit('close')"
+    :title="t(batch ? 'files.batchChmod' : '修改权限')"
+    :description="
+      batch
+        ? t('files.batchChmodDescription', { count: files.length })
+        : files[0]?.path
+    "
+    trap-focus
+    @close="!busy && emit('close')"
   >
     <form
       class="space-y-4"
       @submit.prevent="submit"
     >
+      <p
+        v-if="skippedLinks"
+        class="text-txt-3 text-xs"
+      >
+        {{ t('files.batchChmodSkippedLinks', { count: skippedLinks }) }}
+      </p>
       <table class="w-full text-xs">
         <thead>
           <tr class="text-txt-3">
@@ -117,6 +139,7 @@ function submit(): void {
               <AppCheckbox
                 :model-value="hasBit(role.shift, action.bit)"
                 :label="`${role.label} ${action.label}`"
+                :disabled="busy"
                 hide-label
                 @update:model-value="toggleBit(role.shift, action.bit, $event)"
               />
@@ -135,16 +158,21 @@ function submit(): void {
           monospace
           maxlength="4"
           autocomplete="off"
-          :aria-invalid="!octalValid"
+          :placeholder="batch ? '0755' : undefined"
+          :disabled="busy"
+          :aria-invalid="octal ? !octalValid : undefined"
           @update:model-value="updateOctal"
         />
       </label>
 
       <AppCheckbox
-        v-if="isDirectory"
+        v-if="hasDirectory"
         v-model="recursive"
+        :disabled="busy"
         :label="t('递归应用到子项')"
-        :description="t('目录内所有文件和子目录都会设为相同权限，不跟随符号链接。')"
+        :description="
+          t('目录内所有文件和子目录都会设为相同权限，不跟随符号链接。')
+        "
       />
     </form>
 
@@ -152,6 +180,7 @@ function submit(): void {
       <div class="flex-1" />
       <AppButton
         size="sm"
+        :disabled="busy"
         @click="emit('close')"
       >
         {{ t('取消') }}
@@ -162,7 +191,14 @@ function submit(): void {
         :disabled="busy || !octalValid"
         @click="submit"
       >
-        {{ t('应用权限') }}
+        <AppIcon
+          v-if="busy"
+          name="lucide:loader-circle"
+          :size="14"
+          class="motion-safe:animate-spin"
+          aria-hidden="true"
+        />
+        {{ t(busy ? 'files.processing' : '应用权限') }}
       </AppButton>
     </template>
   </AppDialog>

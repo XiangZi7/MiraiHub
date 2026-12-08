@@ -35,4 +35,36 @@ export const en: Record<string, string> = {
     'Send the selection to the AI assistant, or the whole file if nothing is selected',
   '（内容过长已截断，仅包含前 {value0} 个字符，共 {value1} 个字符）':
     '(Content truncated: only the first {value0} of {value1} characters are included)',
+  本地不支持该文件名: 'This file name is not supported on the local system',
+  下载失败: 'Download failed',
+  '已跳过 {count} 个下载项目': 'Skipped {count} download item(s)',
+  远程回收站: 'Remote trash',
+  '将回收站中的项目恢复到删除前的位置。':
+    'Restore items from the trash to their original locations.',
+  回收站设置: 'Trash settings',
+  删除时移入回收站: 'Move to trash on delete',
+  仅手动移入回收站: 'Move to trash manually',
+  '启用后，普通删除可从回收站恢复。':
+    'When enabled, items deleted normally can be restored from the trash.',
+  回收站目录: 'Trash directory',
+  留空使用默认位置: 'Leave blank for the default location',
+  '请输入非根目录的远端绝对路径，或留空使用默认位置。':
+    'Enter an absolute remote path other than the root directory, or leave it blank for the default.',
+  '留空使用默认位置。修改目录不会迁移已有项目，切回原目录即可查看。':
+    'Leave blank for the default location. Items stay in their previous trash directory. Switch back to that directory to view them.',
+  读取远程回收站失败: 'Could not load the remote trash',
+  '正在读取远程回收站…': 'Loading remote trash…',
+  回收站暂不可用: 'Trash is currently unavailable',
+  回收站为空: 'Trash is empty',
+  '删除时间 {value0}': 'Deleted {value0}',
+  '原位置已有同名项目，移开后可重试。':
+    'An item already exists at the original location. Move it aside and try again.',
+  '恢复 {value0}': 'Restore {value0}',
+  '正在恢复 {done} / {total} 项': 'Restoring {done} of {total} items',
+  恢复所选: 'Restore selected',
+  '已恢复 {count} 个回收站项目': 'Restored {count} items from the trash',
+  恢复回收站项目失败: 'Could not restore trash items',
+  连接原服务器后可继续传输:
+    'Reconnect to the original server to continue the transfer',
+  '传输已中断，等待手动继续': 'Transfer interrupted. Resume when ready.',
 }

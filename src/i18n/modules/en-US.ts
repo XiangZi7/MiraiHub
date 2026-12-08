@@ -918,6 +918,9 @@ export default {
   'files.downloadSelected': 'Download {count} selected items…',
   'files.downloadItems': 'Download selected files or folders',
   'files.copyAcrossSsh': 'SSH copy to',
+  'files.remoteCopy': 'Remote copy to',
+  'files.remoteMove': 'Remote move to',
+  'files.moving': 'Moving…',
   'files.deleteSelected': 'Delete {count} selected items',
   'files.copyPaths': 'Copy selected paths',
   'files.downloadDirectory': 'Choose download folder',
@@ -935,7 +938,7 @@ export default {
   'files.selectAll': 'Select all',
   'files.invertSelection': 'Invert selection',
   'files.transferDescription':
-    '{count} items selected. Choose a destination on this server. Existing items are kept; interrupted copies may leave partial content.',
+    '{count} items selected. Choose a destination, then follow progress in the transfer center.',
   'files.targetDirectory': 'Destination folder',
   'files.noSubfolders': 'No subfolders. You can choose this folder.',
   'files.moveHere': 'Move here',
@@ -947,6 +950,36 @@ export default {
   'files.movedCount': 'Moved {count} items',
   'files.copiedCount': 'Copied {count} items',
   'files.operationFailed': 'Some items could not be processed',
+  'files.skippedCount': 'Skipped {count} items',
+  'files.replaceFile': 'Replace file',
+  'files.checkingConflicts': 'Checking for name conflicts…',
+  'files.pasteMove': 'Paste and move',
+  'files.cutReady':
+    '{count} items cut. Paste in the destination folder to move them.',
+  'files.cutSessionOnly': 'Paste cut items in the SSH session they came from.',
+  'files.transferCenterHint': 'Open Transfer Center to see errors or retry.',
+  'files.searchResultMissing':
+    'This result is no longer in the folder. Search again to refresh the results.',
+  'files.cancelBatch': 'Cancel this batch',
+  'files.batchRename': 'Batch rename…',
+  'files.batchChmod': 'Change permissions for selection',
+  'files.batchChmodDescription':
+    'Set the same full permissions on all {count} selected items.',
+  'files.batchChmodSkippedLinks': 'Skipping {count} selected symbolic links.',
+  'files.trash.title': 'Remote trash',
+  'files.trash.move': 'Move to trash',
+  'files.trash.permanentDelete': 'Delete permanently',
+  'files.trash.confirmMoveSingle':
+    'Move “{name}” to remote trash? You can restore it to its original location.',
+  'files.trash.confirmMove':
+    'Move {count} selected items to remote trash? You can restore them to their original locations.',
+  'files.trash.confirmPermanent':
+    'Permanently delete {count} selected items? This cannot be undone.',
+  'files.trash.confirmPermanentDirectories':
+    'Permanently delete {count} selected items, including the contents of selected folders? This cannot be undone.',
+  'files.trash.moving': 'Moving to trash…',
+  'files.trash.movedCount': 'Moved {count} items to trash',
+  'files.trash.moveFailed': 'Could not move items to trash',
   'files.directory': 'Folder',
   'files.background': 'Continue in background',
 } satisfies Record<string, string>

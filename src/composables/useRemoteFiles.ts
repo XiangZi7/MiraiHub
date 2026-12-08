@@ -10,17 +10,41 @@ import {
   markRaw,
   onBeforeUnmount,
   reactive,
+  shallowRef,
   toRefs,
   watch,
   type Ref,
 } from 'vue'
+import { useStorage } from '@vueuse/core'
 import * as ssh from '@/api/ssh'
 import type { SshRemoteFile } from '@/types/ssh'
+import {
+  defaultFileSort,
+  sortFileEntries,
+  type FileSort,
+} from '@/utils/file-sort'
 
-const fileCollator = new Intl.Collator()
+export interface RemoteFileBookmark {
+  name: string
+  path: string
+}
+
+export interface RemoteTrashPreferences {
+  enabled: boolean
+  directory: string
+}
+
+interface SavedRemoteLocations {
+  lastDirectory?: string
+  bookmarks: RemoteFileBookmark[]
+  trash?: RemoteTrashPreferences
+}
 
 /** 管理远端目录导航、历史和刷新，优先完成用户最近选择的导航。 */
-export function useRemoteFiles(sessionId: Ref<string>) {
+export function useRemoteFiles(
+  sessionId: Ref<string>,
+  connectionId?: Readonly<Ref<string | undefined>>
+) {
   // 响应式状态
   const state = reactive({
     // 当前目录的绝对路径
@@ -37,29 +61,67 @@ export function useRemoteFiles(sessionId: Ref<string>) {
   })
 
   const { path, entries, loading, error, selected } = toRefs(state)
-
-  /** 目录在前、文件在后，各自按名称排序 —— 与主流文件管理器一致 */
-  const sortedEntries = computed(() =>
-    state.entries.slice().sort((a, b) => {
-      const aDir = a.kind === 'directory'
-      const bDir = b.kind === 'directory'
-
-      if (aDir !== bDir) return aDir ? -1 : 1
-
-      return fileCollator.compare(a.name, b.name)
-    })
+  const sort = shallowRef<FileSort>(defaultFileSort)
+  const savedLocations = useStorage<Record<string, SavedRemoteLocations>>(
+    'miraihub:remote-file-locations',
+    {}
+  )
+  const bookmarks = computed(
+    () => savedLocations.value[connectionId?.value ?? '']?.bookmarks ?? []
+  )
+  const temporaryTrash = shallowRef<RemoteTrashPreferences>()
+  const trashPreferences = computed(
+    () =>
+      (connectionId?.value
+        ? savedLocations.value[connectionId.value]?.trash
+        : temporaryTrash.value) ?? { enabled: false, directory: '' }
   )
 
-  /** 路径面包屑。根目录返回空数组，模板里单独渲染那个 `/` */
-  const breadcrumbs = computed(() => {
-    const segments = state.path.split('/').filter(Boolean)
+  const sortedEntries = computed(() =>
+    sortFileEntries(state.entries, sort.value)
+  )
 
-    return segments.map((name, index) => ({
-      name,
-      // 逐级拼出可点击的绝对路径
-      path: `/${segments.slice(0, index + 1).join('/')}`,
-    }))
-  })
+  /** 保存当前连接的回收站设置，临时会话只在当前面板内保留。 */
+  function saveTrashPreferences(preferences: RemoteTrashPreferences): void {
+    const id = connectionId?.value
+    const trash = {
+      enabled: preferences.enabled,
+      directory: preferences.directory.trim(),
+    }
+    if (id) {
+      const location = savedLocations.value[id] ?? { bookmarks: [] }
+      savedLocations.value[id] = { ...location, trash }
+    } else temporaryTrash.value = trash
+  }
+
+  /** 收藏当前目录，对同一路径重复保存时更新已有的名称。 */
+  function addBookmark(name: string): void {
+    const id = connectionId?.value
+    const label = name.trim()
+    if (!id || !label || !state.path) return
+    const location = savedLocations.value[id] ?? { bookmarks: [] }
+    const bookmark = { name: label, path: state.path }
+    const exists = location.bookmarks.some(item => item.path === state.path)
+    savedLocations.value[id] = {
+      ...location,
+      bookmarks: exists
+        ? location.bookmarks.map(item =>
+            item.path === state.path ? bookmark : item
+          )
+        : [...location.bookmarks, bookmark],
+    }
+  }
+
+  /** 移除这条连接的收藏记录，远端文件系统保持独立。 */
+  function removeBookmark(target: string): void {
+    const id = connectionId?.value
+    const location = id ? savedLocations.value[id] : undefined
+    if (!id || !location) return
+    savedLocations.value[id] = {
+      ...location,
+      bookmarks: location.bookmarks.filter(item => item.path !== target),
+    }
+  }
 
   const canGoBack = computed(() => state.cursor > 0)
   const canGoForward = computed(() => state.cursor < state.history.length - 1)
@@ -83,8 +145,13 @@ export function useRemoteFiles(sessionId: Ref<string>) {
    * `record` 控制是否写入历史：前进/后退本身不该再产生新历史条目，
    * 否则按几次后退就再也回不到最前面了。
    */
-  async function load(target: string, record = true): Promise<boolean> {
+  async function load(
+    target: string,
+    record = true,
+    reportError = true
+  ): Promise<boolean> {
     const id = sessionId.value
+    const savedId = connectionId?.value
     if (!id || disposed) return false
 
     const currentRequest = ++requestId
@@ -97,15 +164,27 @@ export function useRemoteFiles(sessionId: Ref<string>) {
 
       if (currentRequest !== requestId || sessionId.value !== id) return false
 
+      if (
+        state.path !== listing.path ||
+        !listing.entries.some(entry => entry.path === state.selected)
+      )
+        state.selected = ''
       state.path = listing.path
       state.entries = markRaw(listing.entries)
-      state.selected = ''
+      if (savedId && savedId === connectionId?.value) {
+        const location = savedLocations.value[savedId] ?? { bookmarks: [] }
+        if (location.lastDirectory !== listing.path)
+          savedLocations.value[savedId] = {
+            ...location,
+            lastDirectory: listing.path,
+          }
+      }
 
       if (record) pushHistory(listing.path)
 
       return true
     } catch (err) {
-      if (currentRequest === requestId && sessionId.value === id)
+      if (reportError && currentRequest === requestId && sessionId.value === id)
         state.error = ssh.errorMessage(err)
 
       // 保留原来的列表：进不去新目录时，让用户还能看到刚才那个，
@@ -177,10 +256,10 @@ export function useRemoteFiles(sessionId: Ref<string>) {
     return queuedRefresh
   }
 
-  /** 会话变化时重置并回到家目录 */
+  /** 新会话优先打开这条收藏连接上次成功浏览的目录，失效时回到家目录。 */
   watch(
-    sessionId,
-    async id => {
+    [sessionId, () => connectionId?.value],
+    async ([id, savedId]) => {
       requestId += 1
       state.path = ''
       state.entries = []
@@ -189,10 +268,20 @@ export function useRemoteFiles(sessionId: Ref<string>) {
       state.selected = ''
       state.history = []
       state.cursor = -1
+      temporaryTrash.value = undefined
       releaseQueuedRefresh()
 
-      // 传空串让后端解析成家目录 —— 前端不该猜远端用户的 home 在哪
-      if (id) await load('')
+      if (!id) return
+      const lastDirectory = savedId
+        ? savedLocations.value[savedId]?.lastDirectory
+        : undefined
+      if (lastDirectory) {
+        const openingRequest = requestId + 1
+        if (await load(lastDirectory, true, false)) return
+        if (requestId !== openingRequest || sessionId.value !== id || disposed)
+          return
+      }
+      await load('')
     },
     { immediate: true }
   )
@@ -208,10 +297,15 @@ export function useRemoteFiles(sessionId: Ref<string>) {
     path,
     entries,
     sortedEntries,
+    sort,
+    bookmarks,
+    addBookmark,
+    removeBookmark,
+    trashPreferences,
+    saveTrashPreferences,
     loading,
     error,
     selected,
-    breadcrumbs,
     canGoBack,
     canGoForward,
     load,

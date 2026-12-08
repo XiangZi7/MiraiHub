@@ -13,12 +13,14 @@ export function useFileTransfers() {
     activeTasks,
     completedTasks,
     failedTasks,
+    awaitingConnection,
     unreadCount,
     hasUnreadError,
   } = storeToRefs(store)
   const {
     upload,
     copyRemote,
+    moveRemote,
     download,
     pause,
     resume,
@@ -29,6 +31,7 @@ export function useFileTransfers() {
     clearSettled,
     markAllSeen,
     recordUploadError,
+    recordDownloadError,
   } = store
   return {
     tasks: readonly(store.tasks),
@@ -36,12 +39,15 @@ export function useFileTransfers() {
     activeTasks,
     completedTasks,
     failedTasks,
+    awaitingConnection,
     unreadCount,
     hasUnreadError,
     markAllSeen,
     recordUploadError,
+    recordDownloadError,
     upload,
     copyRemote,
+    moveRemote,
     download,
     pause,
     resume,
