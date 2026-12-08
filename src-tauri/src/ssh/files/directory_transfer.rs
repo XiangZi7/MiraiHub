@@ -263,7 +263,9 @@ mod tests {
     #[tokio::test]
     async fn local_stage_rejects_ownership_mismatch_and_existing_final_directory() {
         let workspace = tempfile::tempdir().unwrap();
-        let target = workspace.path().join("target");
+        // macOS 的临时目录可能经过 /var 符号链接，下载校验需要真实路径。
+        let root = std::fs::canonicalize(workspace.path()).unwrap();
+        let target = root.join("target");
         let fingerprint = plan_fingerprint("source", "target", vec![]).unwrap();
         let stage = prepare_local_stage(&target, "task", &fingerprint, true)
             .await
@@ -362,7 +364,9 @@ mod tests {
             bytes
         );
 
-        let final_path = local.path().join("downloaded");
+        let final_path = std::fs::canonicalize(local.path())
+            .unwrap()
+            .join("downloaded");
         let fingerprint = plan_fingerprint(
             &upload_target,
             &final_path.to_string_lossy(),
