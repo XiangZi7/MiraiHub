@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, useTemplateRef, watch } from 'vue'
+import { useTemplateRef } from 'vue'
 import { useI18n } from 'vue-i18n'
 import AppIcon from '@/components/ui/AppIcon.vue'
 import IconButton from '@/components/ui/IconButton.vue'
@@ -9,7 +9,7 @@ import type { RemoteFileBookmark } from '@/composables/useRemoteFiles'
 import type { SshDirectoryListing, SshRemoteFile } from '@/types/ssh'
 import type { FileSort } from '@/utils/file-sort'
 
-const props = defineProps<{
+defineProps<{
   path: string
   entries: readonly SshRemoteFile[]
   connected: boolean
@@ -31,34 +31,11 @@ const emit = defineEmits<{
 const { t } = useI18n()
 const pathInput =
   useTemplateRef<InstanceType<typeof RemotePathInput>>('pathInput')
-const crumbList = useTemplateRef<HTMLElement>('crumbList')
 const columns = [
   { key: 'name', label: 'Name' },
   { key: 'size', label: 'Size' },
   { key: 'modified', label: 'Modified' },
 ] as const
-const breadcrumbs = computed(() => {
-  if (!props.path.startsWith('/') || props.local) return []
-  const parts = props.path.split('/').filter(Boolean)
-  const roots = [{ name: '/', path: '/' }]
-  return roots.concat(
-    parts.map((name, index) => ({
-      name,
-      path: `/${parts.slice(0, index + 1).join('/')}`,
-    }))
-  )
-})
-
-// 长路径导航完成后显示最末级路径，左侧仍能横向滚动到上层路径。
-watch(
-  breadcrumbs,
-  () => {
-    if (crumbList.value)
-      crumbList.value.scrollLeft = crumbList.value.scrollWidth
-  },
-  { flush: 'post' }
-)
-
 /** 列标题首次点击按升序排列，重复点击在升序与降序之间切换。 */
 function sortBy(key: FileSort['key']): void {
   const current = sort.value
@@ -87,70 +64,34 @@ defineExpose({ focusPath })
 </script>
 <template>
   <div
-    class="border-line-soft flex shrink-0 flex-col gap-1 border-b px-2 py-1.5"
+    class="border-line-soft flex min-w-0 shrink-0 items-center gap-1 border-b px-2 py-1.5"
   >
-    <div class="flex min-w-0 items-center gap-1">
-      <RemotePathInput
-        ref="pathInput"
-        class="min-w-0 flex-1"
-        :path="path"
-        :entries="entries"
-        :connected="connected"
-        :loading="loading"
-        :local="local"
-        :show-hidden="showHidden"
-        :context-key="contextKey"
-        :list-directory="listDirectory"
-        @navigate="emit('navigate', $event)"
-      />
-      <RemoteFileBookmarks
-        v-if="bookmarks"
-        :key="contextKey"
-        :path="path"
-        :bookmarks="bookmarks"
-        :disabled="!connected || !path"
-        @navigate="emit('navigate', $event)"
-        @add="emit('addBookmark', $event)"
-        @remove="emit('removeBookmark', $event)"
-      />
-    </div>
-    <nav
-      v-if="breadcrumbs.length > 1"
-      ref="crumbList"
-      class="scroll-none flex min-w-0 items-center gap-0.5 overflow-x-auto"
-      :aria-label="t('目录层级')"
-    >
-      <template
-        v-for="(crumb, index) in breadcrumbs"
-        :key="crumb.path"
-      >
-        <AppIcon
-          v-if="index"
-          name="lucide:chevron-right"
-          :size="10"
-          class="text-txt-4"
-          aria-hidden="true"
-        />
-        <span
-          v-if="index === breadcrumbs.length - 1"
-          class="text-txt-2 shrink-0 px-1 text-[10px]"
-          aria-current="location"
-          >{{ crumb.name }}</span
-        >
-        <button
-          v-else
-          type="button"
-          class="text-txt-3 hover:bg-hover hover:text-txt shrink-0 rounded px-1 py-0.5 text-[10px]"
-          :title="crumb.path"
-          @click="emit('navigate', crumb.path)"
-        >
-          {{ crumb.name }}
-        </button>
-      </template>
-    </nav>
+    <RemotePathInput
+      ref="pathInput"
+      class="min-w-0 flex-1"
+      :path="path"
+      :entries="entries"
+      :connected="connected"
+      :loading="loading"
+      :local="local"
+      :show-hidden="showHidden"
+      :context-key="contextKey"
+      :list-directory="listDirectory"
+      @navigate="emit('navigate', $event)"
+    />
+    <RemoteFileBookmarks
+      v-if="bookmarks"
+      :key="contextKey"
+      :path="path"
+      :bookmarks="bookmarks"
+      :disabled="!connected || !path"
+      @navigate="emit('navigate', $event)"
+      @add="emit('addBookmark', $event)"
+      @remove="emit('removeBookmark', $event)"
+    />
   </div>
   <div
-    class="border-line-soft flex shrink-0 items-center gap-2 border-b px-3 py-1.5"
+    class="border-line-soft flex min-h-[calc(1.75rem+1px)] shrink-0 items-center gap-2 border-b px-3"
   >
     <AppIcon
       name="lucide:search"

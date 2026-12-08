@@ -1535,7 +1535,6 @@ export const en = {
   已收藏目录: 'Bookmarked directories',
   '移除收藏 {value0}': 'Remove bookmark {value0}',
   此连接暂无目录收藏: 'No directory bookmarks for this connection',
-  目录层级: 'Directory breadcrumbs',
   搜索当前目录及子目录: 'Search this directory and its subdirectories',
   搜索远端文件: 'Search remote files',
   搜索远端文件失败: 'Could not search remote files',
