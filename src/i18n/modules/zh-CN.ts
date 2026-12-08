@@ -176,6 +176,7 @@ export default {
   'files.copyPaths': '复制选中项目的路径',
   'files.downloadDirectory': '选择本地保存目录',
   'files.selectedCount': '已选 {count} 项',
+  'files.deleting': '正在删除…',
   'files.deletedCount': '已删除 {count} 个项目',
   'files.confirmBatchDelete':
     '确定删除选中的 {count} 个远端项目吗？此操作无法撤销；非空目录不会删除。',

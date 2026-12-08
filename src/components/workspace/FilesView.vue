@@ -18,6 +18,7 @@ import {
 import { openPath } from '@tauri-apps/plugin-opener'
 import AppConfirmDialog from '@/components/ui/AppConfirmDialog.vue'
 import AppContextMenu from '@/components/ui/AppContextMenu.vue'
+import AppIcon from '@/components/ui/AppIcon.vue'
 import FileDropOverlay from '@/components/workspace/file-drop-overlay.vue'
 import AppEmptyState from '@/components/ui/AppEmptyState.vue'
 import AppSkeleton from '@/components/ui/AppSkeleton.vue'
@@ -40,7 +41,10 @@ import RemoteFileCreateDialog from '@/components/workspace/RemoteFileCreateDialo
 import RemoteFileChmodDialog from '@/components/workspace/RemoteFileChmodDialog.vue'
 import RemoteFileList from '@/components/workspace/RemoteFileList.vue'
 import FileBrowserControls from '@/components/workspace/file-browser-controls.vue'
-import type { FilePaneDrop } from '@/components/workspace/useFilePaneDrag'
+import {
+  canMoveFilesInto,
+  type FilePaneDrop,
+} from '@/components/workspace/useFilePaneDrag'
 import RemoteFileTransferDialog from '@/components/workspace/RemoteFileTransferDialog.vue'
 import AppDialog from '@/components/ui/AppDialog.vue'
 import LocalFilePane from '@/components/workspace/local-file-pane.vue'
@@ -48,6 +52,13 @@ import { formatBytes } from '@/utils/format'
 import { isMacPlatform } from '@/utils/shortcut'
 
 const { t } = useI18n()
+
+interface FileTransferRequest {
+  mode: 'move' | 'copy'
+  files: FilePaneDrop['files']
+  sessionId: string
+  directory: string
+}
 
 const { settings } = useSettings()
 const emit = defineEmits<{
@@ -109,15 +120,12 @@ const state = reactive({
   menuFiles: [] as SshRemoteFile[],
   // 等待用户确认删除的项目
   pendingDelete: [] as SshRemoteFile[],
+  // 正在删除的目录，用于在对应列表内显示加载状态
+  deleting: null as { sessionId: string; directory: string } | null,
   // 批量操作期间阻止重复提交
   processing: false,
   // 移动/复制弹窗锁定菜单打开时的文件与会话，目录切换不会改变操作目标
-  transfer: null as {
-    mode: 'move' | 'copy'
-    files: SshRemoteFile[]
-    sessionId: string
-    directory: string
-  } | null,
+  transfer: null as FileTransferRequest | null,
   // 属性面板所展示的文件快照
   properties: [] as SshRemoteFile[],
   renaming: null as SshRemoteFile | null,
@@ -166,6 +174,14 @@ const { isDragging: nativeDragging } = useNativeFileDrop(
 )
 const dropActive = computed(() => nativeDragging.value || browserDragging.value)
 const connected = computed(() => Boolean(props.sessionId))
+const deletingCurrentDirectory = computed(
+  () =>
+    state.deleting?.sessionId === props.sessionId &&
+    state.deleting.directory === path.value
+)
+const showDirectorySkeleton = computed(
+  () => loading.value && !deletingCurrentDirectory.value
+)
 const selectedFiles = computed(() =>
   visibleEntries.value.filter(file => state.selection.includes(file.path))
 )
@@ -379,6 +395,7 @@ const contextItems = computed<ContextMenuItem[]>(() => {
       icon: 'lucide:trash-2',
       danger: true,
       separatorBefore: true,
+      disabled: state.processing,
     },
   ]
 })
@@ -565,7 +582,7 @@ function runContextAction(action: string): void {
   else if (action === 'copy-paths') void copySelectedPaths(state.menuFiles)
   else if (action === 'rename') openRename(file)
   else if (action === 'chmod') state.chmodTarget = file
-  else if (action === 'delete') {
+  else if (action === 'delete' && !state.processing) {
     // 目录会被递归删除，即使关闭了删除确认也必须二次确认
     if (
       settings.confirmFileDelete ||
@@ -633,11 +650,20 @@ async function copySelectedNames(): Promise<void> {
   }
 }
 
-// 对锁定的项目逐个移动或复制；同名项目保留，失败不阻断其余项目，最后统一刷新原目录。
+// 提交弹窗锁定的项目，操作完成后只关闭本次提交对应的弹窗。
 async function transferFiles(directory: string): Promise<void> {
   const request = state.transfer
-  if (!request || state.processing || request.sessionId !== props.sessionId)
-    return
+  if (!request || state.processing) return
+  await runFileTransfer(request, directory)
+  if (state.transfer === request) state.transfer = null
+}
+
+// 逐项移动或复制锁定的项目，保留同名项目并汇总失败，完成后刷新受影响的目录。
+async function runFileTransfer(
+  request: FileTransferRequest,
+  directory: string
+): Promise<void> {
+  if (state.processing || request.sessionId !== props.sessionId) return
   state.processing = true
   const failures: string[] = []
   let completed = 0
@@ -659,11 +685,21 @@ async function transferFiles(directory: string): Promise<void> {
         failures.push(`${file.name}: ${ssh.errorMessage(error)}`)
       }
     }
+    const affectedDirectories = [request.directory, directory]
+    const viewedDirectory = path.value
     if (
       props.sessionId === request.sessionId &&
-      path.value === request.directory
-    )
+      affectedDirectories.includes(viewedDirectory)
+    ) {
       await refresh()
+      // 导航成功会跳过旧目录的排队刷新，若刚进入另一个受影响目录则补刷一次。
+      if (
+        props.sessionId === request.sessionId &&
+        path.value !== viewedDirectory &&
+        affectedDirectories.includes(path.value)
+      )
+        await refresh()
+    }
     if (completed)
       toast.success(
         t(request.mode === 'move' ? 'files.movedCount' : 'files.copiedCount', {
@@ -675,7 +711,6 @@ async function transferFiles(directory: string): Promise<void> {
         title: t('files.operationFailed'),
         description: failures.join('\n'),
       })
-    state.transfer = null
   } finally {
     state.processing = false
   }
@@ -825,12 +860,13 @@ async function chmodFile(mode: number, recursive: boolean): Promise<void> {
   }
 }
 
-// 批量删除逐项执行并汇总失败；目录会递归删除其中全部内容。
+// 逐项删除并汇总失败，直到当前目录刷新完成才清除删除状态。
 async function deleteFiles(files: SshRemoteFile[]): Promise<void> {
   if (state.processing || !files.length) return
   const sessionId = props.sessionId
   const directory = path.value
   state.processing = true
+  state.deleting = { sessionId, directory }
   const failures: string[] = []
   let deleted = 0
   try {
@@ -851,6 +887,7 @@ async function deleteFiles(files: SshRemoteFile[]): Promise<void> {
     if (failures.length)
       toast.error({ title: t('删除失败'), description: failures.join('\n') })
   } finally {
+    state.deleting = null
     state.processing = false
   }
 }
@@ -862,7 +899,7 @@ async function confirmDelete(): Promise<void> {
   await deleteFiles(files)
 }
 
-// 同栏上传和跨 SSH 复制共用投放入口，入队时固定两端会话与目标路径。
+// 根据来源处理投放，固定会话与目标目录后再移动、上传或跨 SSH 复制。
 async function receivePaneDrop(event: Event): Promise<void> {
   const detail = (event as CustomEvent<FilePaneDrop>).detail
   const sessionId = props.sessionId
@@ -873,14 +910,23 @@ async function receivePaneDrop(event: Event): Promise<void> {
       await uploadPaths(detail.files.map(file => file.path))
     return
   }
-  if (detail.sessionId === sessionId || loading.value) return
+  if (loading.value) return
+  const sameSession = detail.sessionId === sessionId
   if (
-    detail.directory !== directory &&
+    (sameSession || detail.directory !== directory) &&
     !visibleEntries.value.some(
       entry => entry.kind === 'directory' && entry.path === detail.directory
     )
   )
     return
+  if (sameSession) {
+    if (!canMoveFilesInto(detail.files, detail.directory)) return
+    await runFileTransfer(
+      { mode: 'move', sessionId, directory, files: detail.files },
+      detail.directory
+    )
+    return
+  }
   await remoteClipboard.copyInto(
     detail,
     {
@@ -1065,46 +1111,68 @@ defineExpose({ pickUploadFiles, pickUploadFolder })
           @navigate="load"
         />
 
-        <RemoteFileList
-          ref="fileList"
-          :files="loading ? [] : visibleEntries"
-          :drag-session-id="connected ? sessionId : undefined"
-          :selected="selected"
-          :selection="selection"
-          :renaming="state.renaming"
-          :rename-pending="state.renamePending"
-          @select="selectFiles"
-          @open="openRemote"
-          @rename="openRename"
-          @commit-rename="renameFile"
-          @cancel-rename="state.renaming = null"
-          @contextmenu="openMenu"
-          @background-menu="openMenu"
-          @clipboard-shortcut="handleClipboardShortcut"
-        >
-          <AppSkeleton
-            v-if="loading"
-            :rows="8"
-          />
-          <AppEmptyState
-            v-else-if="!connected"
-            compact
-            icon="lucide:plug-zap"
-            :title="t('连上服务器后可以浏览远端文件')"
-          />
-          <AppEmptyState
-            v-else-if="!visibleEntries.length && !error"
-            compact
-            :icon="filterText.trim() ? 'lucide:search-x' : 'lucide:folder-open'"
-            :title="
-              filterText.trim()
-                ? t('没有匹配的文件')
-                : entries.length
-                  ? t('隐藏文件已在设置中隐藏')
-                  : t('这个目录是空的')
-            "
-          />
-        </RemoteFileList>
+        <div class="relative flex min-h-0 flex-1 flex-col">
+          <RemoteFileList
+            ref="fileList"
+            :files="showDirectorySkeleton ? [] : visibleEntries"
+            :busy="loading || deletingCurrentDirectory"
+            :drag-session-id="connected ? sessionId : undefined"
+            :selected="selected"
+            :selection="selection"
+            :renaming="state.renaming"
+            :rename-pending="state.renamePending"
+            @select="selectFiles"
+            @open="openRemote"
+            @rename="openRename"
+            @commit-rename="renameFile"
+            @cancel-rename="state.renaming = null"
+            @contextmenu="openMenu"
+            @background-menu="openMenu"
+            @clipboard-shortcut="handleClipboardShortcut"
+          >
+            <AppSkeleton
+              v-if="showDirectorySkeleton"
+              :rows="8"
+            />
+            <AppEmptyState
+              v-else-if="!connected"
+              compact
+              icon="lucide:plug-zap"
+              :title="t('连上服务器后可以浏览远端文件')"
+            />
+            <AppEmptyState
+              v-else-if="!visibleEntries.length && !error"
+              compact
+              :icon="
+                filterText.trim() ? 'lucide:search-x' : 'lucide:folder-open'
+              "
+              :title="
+                filterText.trim()
+                  ? t('没有匹配的文件')
+                  : entries.length
+                    ? t('隐藏文件已在设置中隐藏')
+                    : t('这个目录是空的')
+              "
+            />
+          </RemoteFileList>
+          <div
+            class="pointer-events-none absolute inset-0 z-20 flex items-center justify-center"
+            role="status"
+          >
+            <div
+              v-if="deletingCurrentDirectory"
+              class="overlay-surface text-txt-2 flex items-center gap-2 rounded-lg px-3 py-2 text-xs"
+            >
+              <AppIcon
+                name="lucide:loader-circle"
+                :size="16"
+                class="text-accent motion-safe:animate-spin"
+                aria-hidden="true"
+              />
+              {{ t('files.deleting') }}
+            </div>
+          </div>
+        </div>
         <FileDropOverlay
           :active="dropActive && connected"
           :directory="path || t('主目录')"

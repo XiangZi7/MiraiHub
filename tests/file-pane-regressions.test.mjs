@@ -85,7 +85,7 @@ test('日期列按类型挂选择器，值按文本解析和拼回，保留小�
   assert.deepEqual(shiftMonth(2026, 12, 12), { year: 2027, month: 12 })
 })
 
-test('多选拖放匹配本地栏、终端和跨 SSH 目录，取消和会话切换会撤销手势', t => {
+test('多选拖放匹配本地栏、终端和远端目录，取消和会话切换会撤销手势', t => {
   const previousDocument = globalThis.document
   const previousWindow = globalThis.window
   const pointerWindow = new EventTarget()
@@ -98,7 +98,19 @@ test('多选拖放匹配本地栏、终端和跨 SSH 目录，取消和会话切
   }
   target.setAttribute = () => {}
   target.removeAttribute = () => {}
-  globalThis.document = { elementFromPoint: () => ({ closest: () => target }) }
+  const directoryRow = new EventTarget()
+  directoryRow.dataset = {}
+  const rowAttributes = new Map()
+  directoryRow.setAttribute = (name, value) => rowAttributes.set(name, value)
+  directoryRow.removeAttribute = name => rowAttributes.delete(name)
+  globalThis.document = {
+    elementFromPoint: () => ({
+      closest(selector) {
+        if (selector === '[data-file-drop-target]') return target
+        return directoryRow.dataset.remoteDropDirectory ? directoryRow : null
+      },
+    }),
+  }
   t.after(() => {
     if (previousDocument === undefined) delete globalThis.document
     else globalThis.document = previousDocument
@@ -154,6 +166,9 @@ test('多选拖放匹配本地栏、终端和跨 SSH 目录，取消和会话切
   target.addEventListener('mirai-file-drop', event =>
     received.push(event.detail)
   )
+  directoryRow.addEventListener('mirai-file-drop', event =>
+    received.push(event.detail)
+  )
   assert.equal(drag.start(event(0)), true)
   assert.equal(selection.length, 2)
   pointer('pointermove')
@@ -194,6 +209,9 @@ test('多选拖放匹配本地栏、终端和跨 SSH 目录，取消和会话切
   assert.equal(received.length, 2)
 
   source = 'remote'
+  for (const file of files) file.path = `/srv/${file.name}`
+  files[0].kind = 'directory'
+  selection = files.slice(0, 2).map(file => file.path)
   target.dataset.fileDropTarget = 'remote'
   target.dataset.fileDirectory = '/srv'
   drag.start(event(0))
@@ -201,25 +219,49 @@ test('多选拖放匹配本地栏、终端和跨 SSH 目录，取消和会话切
   pointer('pointerup')
   assert.equal(received.length, 2)
 
+  for (const invalid of ['/srv/a', '/srv/a/child']) {
+    directoryRow.dataset.remoteDropDirectory = invalid
+    drag.start(event(0))
+    pointer('pointermove')
+    assert.equal(rowAttributes.has('data-file-drag-over'), false)
+    pointer('pointerup')
+    assert.equal(received.length, 2)
+  }
+
+  directoryRow.dataset.remoteDropDirectory = '/srv/abc'
+  drag.start(event(0))
+  pointer('pointermove')
+  assert.equal(drag.preview.count, 2)
+  assert.equal(rowAttributes.get('data-file-drag-over'), 'true')
+  pointer('pointerup')
+  assert.equal(rowAttributes.has('data-file-drag-over'), false)
+  assert.deepEqual(received[2], {
+    source: 'remote',
+    sessionId: 'session',
+    directory: '/srv/abc',
+    files: files.slice(0, 2),
+  })
+
+  delete directoryRow.dataset.remoteDropDirectory
   target.dataset.fileSessionId = 'other-session'
   drag.start(event(0))
   pointer('pointermove')
   pointer('pointerup')
-  assert.equal(received[2].sessionId, 'session')
-  assert.equal(received[2].source, 'remote')
-  assert.equal(received[2].directory, '/srv')
-  assert.equal(received[2].files.length, 2)
+  assert.equal(received[3].sessionId, 'session')
+  assert.equal(received[3].source, 'remote')
+  assert.equal(received[3].directory, '/srv')
+  assert.equal(received[3].files.length, 2)
 
-  target.dataset.remoteDropDirectory = '/srv/sub'
+  directoryRow.dataset.remoteDropDirectory = '/srv/sub'
   drag.start(event(0))
   pointer('pointermove')
   pointer('pointerup')
-  assert.equal(received[3].directory, '/srv/sub')
+  assert.equal(received[4].directory, '/srv/sub')
   drag.start(event(0))
   pointer('pointermove')
   session = 'reconnected'
   pointer('pointerup')
-  assert.equal(received.length, 4)
+  assert.equal(received.length, 5)
 })
 
 test('文件路径按终端类型引用，拒绝可能作为输入控制键的字符', () => {

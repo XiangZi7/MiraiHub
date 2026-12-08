@@ -23,6 +23,7 @@ import { useFilePaneDrag } from '@/components/workspace/useFilePaneDrag'
 const { t } = useI18n()
 
 const props = defineProps<{
+  busy?: boolean
   dragSessionId?: string
   local?: boolean
   files: SshRemoteFile[]
@@ -242,6 +243,7 @@ defineExpose({ focus })
     class="scroll-thin relative min-h-0 flex-1 outline-none select-none"
     role="listbox"
     aria-multiselectable="true"
+    :aria-busy="busy || undefined"
     :aria-label="local ? t('本地文件') : t('远端文件')"
     :aria-activedescendant="activeDescendant"
     tabindex="0"

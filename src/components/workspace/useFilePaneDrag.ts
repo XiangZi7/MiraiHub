@@ -8,6 +8,21 @@ export interface FilePaneDrop {
   files: Pick<SshRemoteFile, 'path' | 'name' | 'kind'>[]
 }
 
+/** 整批项目只能移入选中目录及其子树之外的文件夹。 */
+export function canMoveFilesInto(
+  files: FilePaneDrop['files'],
+  directory: string
+): boolean {
+  return (
+    files.length > 0 &&
+    !files.some(
+      file =>
+        file.kind === 'directory' &&
+        (directory === file.path || directory.startsWith(`${file.path}/`))
+    )
+  )
+}
+
 /** 内部双栏使用指针拖拽，避免 Windows 原生文件拖放拦截 HTML5 drag 事件。 */
 export function useFilePaneDrag(options: {
   source: () => 'local' | 'remote'
@@ -75,30 +90,31 @@ export function useFilePaneDrag(options: {
     return true
   }
 
-  /** 命中其他 SSH 面板时可投到当前目录或子目录，本地栏和终端沿用会话匹配。 */
+  /** 同一 SSH 会话只接受目录行作为移动目标，跨 SSH 复制也接受面板当前目录。 */
   function destinationAt(event: PointerEvent): HTMLElement | null {
     const element = document.elementFromPoint(event.clientX, event.clientY)
     const hit = element?.closest<HTMLElement>('[data-file-drop-target]')
-    const sessionId = gesture?.sessionId
+    const current = gesture
     if (
-      !sessionId ||
-      sessionId !== options.sessionId() ||
+      !current ||
+      current.sessionId !== options.sessionId() ||
       !hit?.dataset.fileSessionId
     )
       return null
     const source = options.source()
     const targetKind = hit.dataset.fileDropTarget
-    if (hit.dataset.fileSessionId !== sessionId) {
-      if (
-        source !== 'remote' ||
-        targetKind !== 'remote' ||
-        !hit.dataset.fileDirectory
-      )
-        return null
-      return (
-        element?.closest<HTMLElement>('[data-remote-drop-directory]') ?? hit
-      )
+    const sameSession = hit.dataset.fileSessionId === current.sessionId
+    if (source === 'remote' && targetKind === 'remote') {
+      if (!hit.dataset.fileDirectory) return null
+      const row =
+        element?.closest<HTMLElement>('[data-remote-drop-directory]') ?? null
+      if (!sameSession) return row ?? hit
+      const directory = row?.dataset.remoteDropDirectory
+      return directory && canMoveFilesInto(current.files, directory)
+        ? row
+        : null
     }
+    if (!sameSession) return null
     if (targetKind === 'terminal')
       return hit.dataset.fileTerminalSource === source ? hit : null
     return targetKind !== source && hit.dataset.fileDirectory ? hit : null

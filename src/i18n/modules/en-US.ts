@@ -922,6 +922,7 @@ export default {
   'files.copyPaths': 'Copy selected paths',
   'files.downloadDirectory': 'Choose download folder',
   'files.selectedCount': '{count} selected',
+  'files.deleting': 'Deleting…',
   'files.deletedCount': 'Deleted {count} items',
   'files.confirmBatchDelete':
     'Delete {count} selected remote items? This cannot be undone. Non-empty folders will be kept.',
