@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { jsonLanguage } from '@codemirror/lang-json'
 import {
-  onClickOutside,
   useElementSize,
   useEventListener,
   useParentElement,
@@ -22,7 +21,6 @@ import CodeEditor from '@/components/operations/CodeEditor.vue'
 import AppButton from '@/components/ui/AppButton.vue'
 import AppIcon from '@/components/ui/AppIcon.vue'
 import AppResizeHandle from '@/components/ui/AppResizeHandle.vue'
-import AppSwitch from '@/components/ui/AppSwitch.vue'
 import IconButton from '@/components/ui/IconButton.vue'
 import DatabaseAdPolicyOverview from '@/components/workspace/database/DatabaseAdPolicyOverview.vue'
 import DatabaseJsonFieldNotes from '@/components/workspace/database/DatabaseJsonFieldNotes.vue'
@@ -32,7 +30,10 @@ import { copyText } from '@/utils/clipboard'
 import { cn } from '@/utils/cn'
 import { databaseAdPolicyOverview } from '@/utils/database-ad-policy-overview'
 import { decodeBinaryValue, isBinaryValue } from '@/utils/database-grid'
-import { databaseJsonFieldAt } from '@/utils/database-json-fields'
+import {
+  databaseJsonFieldAt,
+  setDatabaseJsonBooleanAtPath,
+} from '@/utils/database-json-fields'
 import { isJsonType, validateDatabaseJson } from '@/utils/database-value'
 
 const { t, locale } = useI18n()
@@ -94,41 +95,25 @@ const viewerWidth = computed({
 const draft = shallowRef(props.value ?? '')
 let baseline = props.value ?? ''
 const activeTab = shallowRef<ViewerTab>('text')
-const adPolicyGroups = computed(() =>
-  props.tableName === 'minis_ad_config' &&
-  props.column === 'policy' &&
-  props.value !== null
+const isAdPolicy = computed(
+  () => props.tableName === 'minis_ad_config' && props.column === 'policy'
+)
+const savedAdPolicyGroups = computed(() =>
+  isAdPolicy.value && props.value !== null
     ? databaseAdPolicyOverview(props.value, locale.value)
     : []
 )
-const adPolicyNotes = computed(
-  () =>
-    new Map(
-      adPolicyGroups.value.flatMap(group =>
-        group.fields.map(
-          field =>
-            [
-              field.path,
-              { label: field.label, description: field.description },
-            ] as const
-        )
-      )
-    )
-)
 
 const columnComment = computed(() => props.columnComment?.trim() ?? '')
-const columnCommentControl = useTemplateRef<HTMLElement>('columnCommentControl')
+const columnCommentId = useId()
 const columnCommentPanel = useTemplateRef<HTMLElement>('columnCommentPanel')
 const columnCommentPosition = shallowRef<CSSProperties>({})
-const columnCommentOpen = shallowRef(false)
 
 /** 在值查看器标题旁定位备注，窗口底部空间不足时向上展开。 */
-function positionColumnComment(
-  anchor: HTMLElement,
-  container: HTMLElement
-): void {
-  const pane = container.getBoundingClientRect()
-  const trigger = anchor.getBoundingClientRect()
+function positionColumnComment(event: MouseEvent): void {
+  const pane = viewer.value?.getBoundingClientRect()
+  if (!pane) return
+  const trigger = (event.currentTarget as HTMLElement).getBoundingClientRect()
   const gutter = 8
   const width = Math.min(340, pane.width - 2 * gutter)
   const right = Math.min(pane.right, window.innerWidth) - gutter
@@ -146,47 +131,15 @@ function positionColumnComment(
   }
 }
 
-/** 收起字段备注并同步标题栏开关。 */
+/** 切换单元格或调整窗口时收起备注。 */
 function closeColumnComment(): void {
-  if (!columnCommentOpen.value) return
   columnCommentPanel.value?.hidePopover()
-  columnCommentOpen.value = false
-}
-
-/** 根据标题栏开关显示或收起当前字段的备注。 */
-function setColumnCommentOpen(open: boolean): void {
-  if (!open) {
-    closeColumnComment()
-    return
-  }
-  const anchor = columnCommentControl.value
-  const container = viewer.value
-  const panel = columnCommentPanel.value
-  if (!anchor || !container || !panel) return
-  positionColumnComment(anchor, container)
-  panel.showPopover()
-  columnCommentOpen.value = true
-}
-
-/** 按 Esc 收起备注，并把键盘焦点交还给备注开关。 */
-function handleColumnCommentEscape(event: KeyboardEvent): void {
-  if (event.key !== 'Escape' || !columnCommentOpen.value) return
-  event.preventDefault()
-  event.stopPropagation()
-  closeColumnComment()
-  columnCommentControl.value?.querySelector('input')?.focus()
 }
 
 watch(
   [() => props.cellKey, columnComment, activeTab, viewerWidth],
   closeColumnComment
 )
-onClickOutside(columnCommentPanel, closeColumnComment, {
-  ignore: [columnCommentControl],
-})
-useEventListener(window, 'keydown', handleColumnCommentEscape, {
-  capture: true,
-})
 useEventListener(window, 'resize', closeColumnComment)
 
 const binary = computed(() => isBinaryValue(props.value, props.dataType))
@@ -249,6 +202,12 @@ const jsonEditable = computed(
 const editingJson = computed(
   () => activeTab.value === 'json' && jsonEditable.value
 )
+const editingOverview = computed(
+  () => activeTab.value === 'overview' && jsonEditable.value
+)
+const usingJsonDraft = computed(
+  () => editingJson.value || editingOverview.value
+)
 const jsonEditor = useTemplateRef<InstanceType<typeof CodeEditor>>('jsonEditor')
 const validationId = useId()
 const jsonError = shallowRef<ReturnType<typeof validateDatabaseJson>>(null)
@@ -259,7 +218,7 @@ const jsonBaseline = computed(() =>
   parsedJson.value ? formattedJson() : (props.value ?? '')
 )
 
-// 同一查看器内切换单元格时保留草稿，应用前草稿只存在于编辑器中。
+// 概览与 JSON 编辑器共用同一单元格的草稿，应用后才进入表格待提交改动。
 const jsonDraft = computed({
   get() {
     const saved = props.cellKey ? jsonDrafts.get(props.cellKey) : undefined
@@ -305,9 +264,46 @@ function updateJsonCaret(line: number, column: number): void {
 }
 
 const jsonDirty = computed(() => jsonDraft.value !== jsonBaseline.value)
-const canApply = computed(() =>
-  editingJson.value ? jsonDirty.value : !jsonEditable.value && dirty.value
+const adPolicyGroups = computed(() =>
+  isAdPolicy.value && jsonEditable.value && jsonDirty.value
+    ? databaseAdPolicyOverview(jsonDraft.value, locale.value)
+    : savedAdPolicyGroups.value
 )
+const hasAdPolicyOverview = computed(
+  () => savedAdPolicyGroups.value.length > 0 || adPolicyGroups.value.length > 0
+)
+const adPolicyNotes = computed(
+  () =>
+    new Map(
+      (adPolicyGroups.value.length
+        ? adPolicyGroups.value
+        : savedAdPolicyGroups.value
+      ).flatMap(group =>
+        group.fields.map(field => [field.path, field] as const)
+      )
+    )
+)
+const canApply = computed(() =>
+  usingJsonDraft.value
+    ? jsonDirty.value &&
+      (!editingOverview.value || adPolicyGroups.value.length > 0)
+    : !jsonEditable.value && dirty.value
+)
+
+/** 概览只改当前单元格草稿中已有的布尔值，应用后才更新表格。 */
+function updateAdPolicySwitch(path: string, checked: boolean): void {
+  if (!editingOverview.value || !props.cellKey || !adPolicyGroups.value.length)
+    return
+  const field = adPolicyNotes.value.get(path)
+  if (
+    field?.checked === undefined ||
+    field.checked === checked ||
+    field.switchDisabledReason
+  )
+    return
+  const updated = setDatabaseJsonBooleanAtPath(jsonDraft.value, path, checked)
+  if (updated !== null) jsonDraft.value = updated
+}
 
 interface JsonLine {
   offset: number
@@ -427,7 +423,7 @@ const hexRows = computed(() => {
 
 const tabs = computed(() => {
   const list: Array<{ id: ViewerTab; label: string }> = []
-  if (adPolicyGroups.value.length)
+  if (hasAdPolicyOverview.value)
     list.push({ id: 'overview', label: t('配置概览') })
   if (parsedJson.value || jsonEditable.value)
     list.push({ id: 'json', label: 'JSON' })
@@ -443,7 +439,7 @@ const tabs = computed(() => {
 
 /** 优先展示可识别的广告配置，其余字段沿用对应的原始值视图。 */
 function defaultTab(): ViewerTab {
-  if (adPolicyGroups.value.length) return 'overview'
+  if (hasAdPolicyOverview.value) return 'overview'
   if (imageMime.value) return 'image'
   if (binary.value) return 'hex'
   return parsedJson.value || jsonEditable.value ? 'json' : 'text'
@@ -487,7 +483,7 @@ onBeforeUnmount(() => flush(props.cellKey))
 function apply(): void {
   const key = props.cellKey
   if (!key || !canApply.value) return
-  if (editingJson.value) {
+  if (usingJsonDraft.value) {
     const text = jsonDraft.value
     jsonError.value = validateDatabaseJson(text)
     if (jsonError.value) {
@@ -511,7 +507,7 @@ function setNull(): void {
 
 /** 还原当前编辑器的草稿，保留已经应用的表格值。 */
 function revert(): void {
-  if (editingJson.value) jsonDraft.value = jsonBaseline.value
+  if (usingJsonDraft.value) jsonDraft.value = jsonBaseline.value
   else draft.value = baseline
 }
 
@@ -560,24 +556,29 @@ const lengthLabel = computed(() => {
       <span class="text-txt min-w-0 flex-1 truncate font-mono text-[11px]">{{
         activeTab === 'overview' ? t('广告配置') : (column ?? t('值查看器'))
       }}</span>
-      <div
+      <AppButton
         v-if="cellKey && columnComment"
-        ref="columnCommentControl"
-        class="flex shrink-0 items-center px-1 whitespace-nowrap"
+        variant="bare"
+        class="text-txt-3 hover:bg-hover hover:text-txt focus-visible:ring-violet h-6 shrink-0 gap-1 rounded px-1.5 text-[11px] whitespace-nowrap focus-visible:ring-1"
+        :popovertarget="columnCommentId"
+        @click="positionColumnComment"
       >
-        <AppSwitch
-          :model-value="columnCommentOpen"
-          :label="t('字段备注')"
-          @update:model-value="setColumnCommentOpen"
+        <AppIcon
+          name="lucide:message-square-text"
+          :size="12"
+          aria-hidden="true"
         />
-      </div>
+        {{ t('字段备注') }}
+      </AppButton>
       <div
         v-if="cellKey && columnComment"
+        :id="columnCommentId"
         ref="columnCommentPanel"
-        popover="manual"
+        popover="auto"
         role="region"
         :aria-label="t('字段备注')"
         tabindex="0"
+        autofocus
         class="scroll-thin border-line-strong bg-panel text-txt-2 shadow-pop fixed inset-auto m-0 max-w-[calc(100vw-16px)] overflow-auto rounded-lg border px-3 py-2.5 text-xs leading-relaxed wrap-anywhere whitespace-pre-wrap select-text"
         :style="columnCommentPosition"
       >
@@ -642,11 +643,22 @@ const lengthLabel = computed(() => {
         </AppButton>
       </div>
 
-      <!-- 广告配置概览以中文标签和已解释的当前值呈现该行策略。 -->
-      <DatabaseAdPolicyOverview
-        v-if="activeTab === 'overview'"
-        :groups="adPolicyGroups"
-      />
+      <!-- 广告配置概览展示该行当前草稿，并允许修改已有的布尔开关。 -->
+      <template v-if="activeTab === 'overview'">
+        <DatabaseAdPolicyOverview
+          v-if="adPolicyGroups.length"
+          :groups="adPolicyGroups"
+          :editable="editingOverview"
+          @toggle="updateAdPolicySwitch"
+        />
+        <p
+          v-else
+          class="text-txt-3 min-h-0 flex-1 p-3 text-xs"
+          role="status"
+        >
+          {{ t('当前 JSON 草稿无法生成配置概览，请在 JSON 页检查后再修改。') }}
+        </p>
+      </template>
       <div
         v-else-if="value === null && !dirty && !textEditable"
         class="text-txt-4 grid min-h-0 flex-1 place-items-center text-xs italic"
@@ -785,27 +797,35 @@ const lengthLabel = computed(() => {
         "
       />
       <footer
-        v-if="editable && activeTab !== 'overview'"
+        v-if="editable"
         class="border-line-soft flex shrink-0 flex-wrap items-center gap-1.5 border-t px-2 py-1.5"
       >
+        <p
+          v-if="editingOverview && canApply"
+          class="text-txt-3 w-full text-[11px]"
+          role="status"
+        >
+          {{ t('应用后，再在表格工具栏提交。') }}
+        </p>
         <AppButton
-          v-if="!jsonEditable || editingJson"
+          v-if="!jsonEditable || usingJsonDraft"
           size="sm"
-          :variant="editingJson ? 'primary' : 'default'"
+          :variant="usingJsonDraft ? 'primary' : 'default'"
           :disabled="!canApply"
           @click="apply"
         >
           {{ t('应用') }}
         </AppButton>
         <AppButton
-          v-if="!jsonEditable || editingJson"
+          v-if="!jsonEditable || usingJsonDraft"
           size="sm"
-          :disabled="editingJson ? !jsonDirty : !dirty"
+          :disabled="usingJsonDraft ? !jsonDirty : !dirty"
           @click="revert"
         >
           {{ t('还原') }}
         </AppButton>
         <AppButton
+          v-if="activeTab !== 'overview'"
           size="sm"
           :disabled="!nullable || value === null"
           :title="nullable ? undefined : t('该字段不允许为 NULL')"

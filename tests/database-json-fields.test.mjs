@@ -2,9 +2,8 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { sourceLoader } from './helpers/source-module.mjs'
 
-const { databaseJsonFieldAt } = await sourceLoader()(
-  'src/utils/database-json-fields.ts'
-)
+const { databaseJsonFieldAt, setDatabaseJsonBooleanAtPath } =
+  await sourceLoader()('src/utils/database-json-fields.ts')
 
 test('属性名、冒号和值定位到最内层字段，数字保持原始精度', () => {
   const source =
@@ -96,4 +95,76 @@ test('根值和无效光标位置不产生字段路径', () => {
   assert.equal(databaseJsonFieldAt('null', 3), null)
   assert.equal(databaseJsonFieldAt('{"a":1}', -1), null)
   assert.equal(databaseJsonFieldAt('{"a":1}', 999), null)
+})
+
+test('更新布尔值仅替换目标 token，保留原始换行、转义和数字', () => {
+  const source =
+    '{\r\n  "id": 9007199254740993123, "other": "\\u4e2d",\r\n  "paid_entry": { "enabled" : false }\r\n}'
+  const expected = source.replace('false', 'true')
+
+  assert.equal(
+    setDatabaseJsonBooleanAtPath(source, '/paid_entry/enabled', true),
+    expected
+  )
+  assert.equal(
+    setDatabaseJsonBooleanAtPath(expected, '/paid_entry/enabled', false),
+    source
+  )
+  assert.equal(
+    setDatabaseJsonBooleanAtPath(source, '/paid_entry/enabled', false),
+    source
+  )
+})
+
+test('更新时可定位转义属性名、空键、数组元素及根布尔值', () => {
+  const source = '[{"a~\\/b.\\u4e2d":[0,{"": false}]}]'
+  assert.equal(
+    setDatabaseJsonBooleanAtPath(source, '/0/a~0~1b.中/1/', true),
+    source.replace('false', 'true')
+  )
+  assert.equal(setDatabaseJsonBooleanAtPath('  false\n', '', true), '  true\n')
+  assert.equal(
+    setDatabaseJsonBooleanAtPath('[true, false]', '/1', true),
+    '[true, true]'
+  )
+})
+
+test('重名属性使用最后一个定义，后续属性覆盖整个旧对象', () => {
+  const source = '{"enabled":false,"enabled":false}'
+  assert.equal(
+    setDatabaseJsonBooleanAtPath(source, '/enabled', true),
+    '{"enabled":false,"enabled":true}'
+  )
+  assert.equal(
+    setDatabaseJsonBooleanAtPath(
+      '{"enabled":false,"\\u0065nabled":0}',
+      '/enabled',
+      true
+    ),
+    null
+  )
+  assert.equal(
+    setDatabaseJsonBooleanAtPath('{"a":{"b":false},"a":{}}', '/a/b', true),
+    null
+  )
+})
+
+test('畸形 JSON、错误路径、缺失字段及非布尔值不允许写入', () => {
+  const inputs = [
+    ['{"enabled":false,}', '/enabled'],
+    ['{"enabled":false', '/enabled'],
+    ['{"enabled":false,"broken":"\\q"}', '/enabled'],
+    ['{"enabled":false}', 'enabled'],
+    ['{"enabled":false}', '/~2enabled'],
+    ['{"enabled":false}', '/missing'],
+    ['{"enabled":"false"}', '/enabled'],
+    ['{"enabled":null}', '/enabled'],
+    ['{"enabled":false}', '/enabled/child'],
+    ['[true]', '/00'],
+    ['[true]', '/-'],
+    ['[true]', '/1'],
+    ['{}', ''],
+  ]
+  for (const [source, path] of inputs)
+    assert.equal(setDatabaseJsonBooleanAtPath(source, path, true), null, path)
 })

@@ -881,6 +881,10 @@ export const en = {
   'JSON 内容': 'JSON content',
   配置概览: 'Configuration overview',
   广告配置: 'Ad configuration',
+  '当前 JSON 草稿无法生成配置概览，请在 JSON 页检查后再修改。':
+    'The current draft has no configuration overview. Check it in the JSON tab before editing.',
+  '应用后，再在表格工具栏提交。':
+    'Apply your changes, then commit from the table toolbar.',
   字段说明: 'Field notes',
   添加字段说明: 'Add field note',
   编辑字段说明: 'Edit field note',

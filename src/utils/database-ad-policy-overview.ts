@@ -6,6 +6,8 @@ export interface DatabaseAdPolicyField {
   value: string
   description: string
   tone?: PolicyTone
+  checked?: boolean
+  switchDisabledReason?: string
 }
 
 export interface DatabaseAdPolicyGroup {
@@ -18,7 +20,7 @@ export interface DatabaseAdPolicyGroup {
 
 type Copy = readonly [zh: string, en: string]
 type Translate = (copy: Copy) => string
-type DisplayValue = Pick<DatabaseAdPolicyField, 'value' | 'tone'>
+type DisplayValue = Pick<DatabaseAdPolicyField, 'value' | 'tone' | 'checked'>
 type FieldFormat = (value: unknown, t: Translate) => DisplayValue | null
 type Setting = readonly [
   key: string,
@@ -30,6 +32,11 @@ type Setting = readonly [
 const enabled: Copy = ['已开启', 'On']
 const disabled: Copy = ['已关闭', 'Off']
 const unset: Copy = ['未配置', 'Not configured']
+const invalidAdUnit: Copy = [
+  '请先在 JSON 中填写有效的广告位 ID。',
+  'Enter a valid ad unit ID in the JSON first.',
+]
+
 const noAdUnit: Copy = ['缺少广告位', 'Missing ad unit']
 const manualStart: Copy = ['等待手动开始', 'Wait for manual start']
 const paidInactive: Copy = [
@@ -50,6 +57,7 @@ const switchValue: FieldFormat = (value, t) =>
     ? {
         value: t(value ? enabled : disabled),
         tone: value ? 'enabled' : 'disabled',
+        checked: value,
       }
     : null
 
@@ -93,6 +101,7 @@ const dismissAction: FieldFormat = (value, t) =>
         value: value
           ? t(['关闭时播放广告', 'Play the ad on dismissal'])
           : t(['关闭时结束本次激励', 'End the reward flow on dismissal']),
+        checked: value,
       }
     : null
 
@@ -160,7 +169,7 @@ const paidSettings: Setting[] = [
   ],
   [
     'close_starts_ad',
-    ['关闭激励弹窗', 'Closing the reward prompt'],
+    ['关闭弹窗时播放广告', 'Play ad when the reward prompt closes'],
     [
       '用户关闭弹窗时，选择播放广告或结束本次买量激励流程。',
       'Determines whether closing the prompt plays the ad or ends the current paid-entry reward flow.',
@@ -297,6 +306,13 @@ const pageNames = {
   language: ['语言设置页覆盖', 'Language settings override'],
 } as const satisfies Record<string, Copy>
 
+/** 开启广告总开关前，按后端规则校验去除首尾空白后的广告位 ID。 */
+function canEnableAdUnit(value: unknown): boolean {
+  if (typeof value !== 'string') return false
+  const length = [...value.trim()].length
+  return length > 0 && length <= 128
+}
+
 /** 将实际保存且类型正确的字段展开为可阅读的值，缺省项继续由后端处理。 */
 function policyFields(
   data: unknown,
@@ -309,14 +325,21 @@ function policyFields(
   return settings.flatMap(([key, label, description, format]) => {
     const display = format(policy[key], t)
     if (!display) return []
-    return [
-      {
-        path: pointer + '/' + key,
-        label: t(label),
-        description: t(description),
-        ...display,
-      },
-    ]
+    const field: DatabaseAdPolicyField = {
+      path: pointer + '/' + key,
+      label: t(label),
+      description: t(description),
+      ...display,
+    }
+    if (
+      (pointer === '/rewarded' || pointer === '/interstitial') &&
+      key === 'enabled' &&
+      display.checked === false &&
+      !canEnableAdUnit(policy.ad_unit_id)
+    )
+      field.switchDisabledReason = t(invalidAdUnit)
+
+    return [field]
   })
 }
 

@@ -12,6 +12,7 @@ const valueNodes = new Set([
   'False',
   'Null',
 ])
+const strictParser = jsonLanguage.parser.configure({ strict: true })
 const boundaryNodes = new Set(['JsonText', 'Object', 'Array', ',', '}', ']'])
 type ArrayIndexes = Map<number, Map<number, number>>
 let parsed:
@@ -102,4 +103,63 @@ export function databaseJsonFieldAt(
         : source.slice(value.from, value.to)
 
   return { path: '/' + path.reverse().join('/'), value: valueText }
+}
+
+/** 按 JSON Pointer 找到直接子值，对象重名属性取最后一个。 */
+function jsonChildAt(
+  source: string,
+  node: SyntaxNode,
+  segment: string
+): SyntaxNode | null {
+  if (node.name === 'Object') {
+    for (
+      let property = node.lastChild;
+      property;
+      property = property.prevSibling
+    ) {
+      if (property.name !== 'Property') continue
+      const key = property.getChild('PropertyName')
+      if (key && pointerSegment(source, key) === segment)
+        return property.lastChild
+    }
+    return null
+  }
+
+  if (node.name !== 'Array') return null
+  let index = Number(segment)
+  if (!Number.isSafeInteger(index) || index < 0 || String(index) !== segment)
+    return null
+  for (let child = node.firstChild; child; child = child.nextSibling) {
+    if (!valueNodes.has(child.name)) continue
+    if (index === 0) return child
+    index -= 1
+  }
+  return null
+}
+
+/** 严格校验 JSON，仅替换指定路径的布尔字面量，保留文档其他原文。 */
+export function setDatabaseJsonBooleanAtPath(
+  source: string,
+  path: string,
+  checked: boolean
+): string | null {
+  if (path && !path.startsWith('/')) return null
+
+  let node: SyntaxNode | null
+  try {
+    node = strictParser.parse(source).topNode.firstChild
+  } catch {
+    return null
+  }
+
+  for (const segment of path ? path.slice(1).split('/') : []) {
+    if (!node) return null
+    node = jsonChildAt(source, node, segment)
+  }
+  if (node?.name !== 'True' && node?.name !== 'False') return null
+  return (
+    source.slice(0, node.from) +
+    (checked ? 'true' : 'false') +
+    source.slice(node.to)
+  )
 }

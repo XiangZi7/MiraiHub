@@ -167,3 +167,91 @@ test('无效 JSON 或未知策略不生成概览', () => {
   assert.deepEqual(overview({ paid_entry: { enabled: 'true' } }), [])
   assert.deepEqual(overview({ interstitial: { start_seconds: 0 } }), [])
 })
+
+test('概览的布尔项保留实际状态和合适的业务标签', () => {
+  const [paid, rewarded, interstitial, home] = overview({
+    paid_entry: {
+      enabled: false,
+      home_enabled: true,
+      close_starts_ad: false,
+      episode_window_enabled: true,
+      auto_start_seconds: 0,
+    },
+    rewarded: { enabled: false, unlock_enabled: true },
+    interstitial: { enabled: false },
+    pages: {
+      theater: {
+        paid_entry: { enabled: false, close_starts_ad: true },
+        interstitial: { enabled: true },
+      },
+    },
+  })
+
+  assert.deepEqual(
+    paid.fields.map(({ value, checked }) => [value, checked]),
+    [
+      ['已关闭', false],
+      ['已开启', true],
+      ['满足条件即播放', undefined],
+      ['关闭时结束本次激励', false],
+      ['已开启', true],
+    ]
+  )
+  assert.ok(paid.fields.every(item => item.switchDisabledReason === undefined))
+  assert.equal(field(rewarded, '/rewarded/unlock_enabled').checked, true)
+  assert.equal(
+    field(rewarded, '/rewarded/unlock_enabled').switchDisabledReason,
+    undefined
+  )
+  assert.equal(field(interstitial, '/interstitial/enabled').checked, false)
+  assert.deepEqual(
+    home.fields.map(({ checked, switchDisabledReason }) => [
+      checked,
+      switchDisabledReason,
+    ]),
+    [
+      [false, undefined],
+      [true, undefined],
+      [true, undefined],
+    ]
+  )
+})
+
+test('只有关闭的广告总开关需要有效的广告位才能开启', () => {
+  const adTypes = ['rewarded', 'interstitial']
+  for (const adType of adTypes) {
+    const path = '/' + adType + '/enabled'
+    for (const ad_unit_id of [
+      undefined,
+      null,
+      10,
+      '',
+      ' \t ',
+      'a'.repeat(129),
+    ]) {
+      const [group] = overview({ [adType]: { enabled: false, ad_unit_id } })
+      const master = field(group, path)
+      assert.equal(master.checked, false)
+      assert.equal(
+        master.switchDisabledReason,
+        '请先在 JSON 中填写有效的广告位 ID。'
+      )
+    }
+
+    const [valid] = overview({
+      [adType]: { enabled: false, ad_unit_id: ' ' + 'a'.repeat(128) + ' ' },
+    })
+    assert.equal(field(valid, path).switchDisabledReason, undefined)
+
+    const [alreadyOn] = overview({
+      [adType]: { enabled: true, ad_unit_id: '' },
+    })
+    assert.equal(field(alreadyOn, path).switchDisabledReason, undefined)
+  }
+
+  const [english] = overview({ rewarded: { enabled: false } }, 'en-US')
+  assert.equal(
+    field(english, '/rewarded/enabled').switchDisabledReason,
+    'Enter a valid ad unit ID in the JSON first.'
+  )
+})

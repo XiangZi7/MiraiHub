@@ -1,8 +1,14 @@
 <script setup lang="ts">
+import AppSwitch from '@/components/ui/AppSwitch.vue'
 import type { DatabaseAdPolicyGroup } from '@/utils/database-ad-policy-overview'
 
 defineProps<{
   groups: DatabaseAdPolicyGroup[]
+  editable?: boolean
+}>()
+
+const emit = defineEmits<{
+  toggle: [path: string, checked: boolean]
 }>()
 
 const statusClasses = {
@@ -55,7 +61,24 @@ const statusClasses = {
             {{ field.label }}
           </dt>
           <dd class="text-right">
+            <div
+              v-if="editable && field.checked !== undefined"
+              class="inline-flex max-w-full flex-wrap items-center justify-end gap-x-1.5 gap-y-0.5 align-middle"
+            >
+              <span class="text-txt-2 text-[11px] leading-4 wrap-anywhere">
+                {{ field.value }}
+              </span>
+              <AppSwitch
+                :model-value="field.checked"
+                :label="[group.label, field.label].join(' · ')"
+                :description="field.switchDisabledReason"
+                :disabled="!!field.switchDisabledReason"
+                hide-label
+                @update:model-value="emit('toggle', field.path, $event)"
+              />
+            </div>
             <span
+              v-else
               class="inline-block max-w-full text-xs leading-4 font-medium wrap-anywhere"
               :class="
                 field.tone
@@ -71,6 +94,16 @@ const statusClasses = {
             class="text-txt-3 col-span-2 text-[11px] leading-relaxed wrap-anywhere whitespace-pre-line"
           >
             {{ field.description }}
+          </dd>
+          <dd
+            v-if="
+              editable &&
+              field.checked !== undefined &&
+              field.switchDisabledReason
+            "
+            class="text-amber col-span-2 text-[11px] leading-relaxed wrap-anywhere"
+          >
+            {{ field.switchDisabledReason }}
           </dd>
         </div>
       </dl>
