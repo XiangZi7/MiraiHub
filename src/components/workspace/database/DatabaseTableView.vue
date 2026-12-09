@@ -2349,6 +2349,7 @@ watch(
             v-if="viewerOpen"
             :cell-key="viewerCell?.key ?? null"
             :column="viewerCell?.name"
+            :table-name="object.name"
             :column-comment="viewerCell?.comment"
             :notes-scope="viewerCell?.notesScope"
             :data-type="viewerCell?.dataType"

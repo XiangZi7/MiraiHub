@@ -23,6 +23,7 @@ type NotesDialog =
 const props = defineProps<{
   scope: string
   field: DatabaseJsonField | null
+  defaultNote?: FieldNote
 }>()
 
 const { t } = useI18n()
@@ -31,7 +32,9 @@ const notes = useStorage<Record<string, FieldNotes>>(
   {}
 )
 const currentNote = computed(() =>
-  props.field ? notes.value[props.scope]?.[props.field.path] : undefined
+  props.field
+    ? (notes.value[props.scope]?.[props.field.path] ?? props.defaultNote)
+    : undefined
 )
 const dialog = shallowRef<NotesDialog | null>(null)
 const draft = reactive({ label: '', description: '', json: '' })
@@ -226,7 +229,13 @@ function submit(): void {
               :label="t('说明')"
             />
             <p class="text-txt-3 text-[11px]">
-              {{ t('名称和说明均留空时会删除这条记录。') }}
+              {{
+                t(
+                  defaultNote
+                    ? '清空后恢复默认说明。'
+                    : '名称和说明均留空时会删除这条记录。'
+                )
+              }}
             </p>
           </template>
           <template v-else>

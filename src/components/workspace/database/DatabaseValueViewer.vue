@@ -1,6 +1,12 @@
 <script setup lang="ts">
 import { jsonLanguage } from '@codemirror/lang-json'
-import { useElementSize, useParentElement, useStorage } from '@vueuse/core'
+import {
+  onClickOutside,
+  useElementSize,
+  useEventListener,
+  useParentElement,
+  useStorage,
+} from '@vueuse/core'
 import {
   computed,
   onBeforeUnmount,
@@ -9,25 +15,29 @@ import {
   useId,
   useTemplateRef,
   watch,
+  type CSSProperties,
 } from 'vue'
 import { useI18n } from 'vue-i18n'
 import CodeEditor from '@/components/operations/CodeEditor.vue'
 import AppButton from '@/components/ui/AppButton.vue'
 import AppIcon from '@/components/ui/AppIcon.vue'
 import AppResizeHandle from '@/components/ui/AppResizeHandle.vue'
+import AppSwitch from '@/components/ui/AppSwitch.vue'
 import IconButton from '@/components/ui/IconButton.vue'
+import DatabaseAdPolicyOverview from '@/components/workspace/database/DatabaseAdPolicyOverview.vue'
 import DatabaseJsonFieldNotes from '@/components/workspace/database/DatabaseJsonFieldNotes.vue'
 import { usePointerDeferredStorage } from '@/composables/useAgentPaneWidth'
 import { toast } from '@/composables/useToast'
 import { copyText } from '@/utils/clipboard'
 import { cn } from '@/utils/cn'
+import { databaseAdPolicyOverview } from '@/utils/database-ad-policy-overview'
 import { decodeBinaryValue, isBinaryValue } from '@/utils/database-grid'
 import { databaseJsonFieldAt } from '@/utils/database-json-fields'
 import { isJsonType, validateDatabaseJson } from '@/utils/database-value'
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
 
-type ViewerTab = 'text' | 'json' | 'hex' | 'image'
+type ViewerTab = 'overview' | 'text' | 'json' | 'hex' | 'image'
 
 /** 十六进制视图最多展示的字节数，超大 BLOB 不把 DOM 撑爆。 */
 const HEX_LIMIT = 4096
@@ -37,6 +47,7 @@ const props = defineProps<{
   /** 当前单元格的标识，用于区分选择切换时各单元格的草稿。 */
   cellKey: string | null
   column?: string
+  tableName?: string
   columnComment?: string
   notesScope?: string
   dataType?: string
@@ -83,6 +94,100 @@ const viewerWidth = computed({
 const draft = shallowRef(props.value ?? '')
 let baseline = props.value ?? ''
 const activeTab = shallowRef<ViewerTab>('text')
+const adPolicyGroups = computed(() =>
+  props.tableName === 'minis_ad_config' &&
+  props.column === 'policy' &&
+  props.value !== null
+    ? databaseAdPolicyOverview(props.value, locale.value)
+    : []
+)
+const adPolicyNotes = computed(
+  () =>
+    new Map(
+      adPolicyGroups.value.flatMap(group =>
+        group.fields.map(
+          field =>
+            [
+              field.path,
+              { label: field.label, description: field.description },
+            ] as const
+        )
+      )
+    )
+)
+
+const columnComment = computed(() => props.columnComment?.trim() ?? '')
+const columnCommentControl = useTemplateRef<HTMLElement>('columnCommentControl')
+const columnCommentPanel = useTemplateRef<HTMLElement>('columnCommentPanel')
+const columnCommentPosition = shallowRef<CSSProperties>({})
+const columnCommentOpen = shallowRef(false)
+
+/** 在值查看器标题旁定位备注，窗口底部空间不足时向上展开。 */
+function positionColumnComment(
+  anchor: HTMLElement,
+  container: HTMLElement
+): void {
+  const pane = container.getBoundingClientRect()
+  const trigger = anchor.getBoundingClientRect()
+  const gutter = 8
+  const width = Math.min(340, pane.width - 2 * gutter)
+  const right = Math.min(pane.right, window.innerWidth) - gutter
+  const roomBelow = window.innerHeight - trigger.bottom - 2 * gutter
+  const roomAbove = trigger.top - 2 * gutter
+  const openAbove = roomBelow < 140 && roomAbove > roomBelow
+  columnCommentPosition.value = {
+    left: Math.max(gutter, right - width) + 'px',
+    width: width + 'px',
+    top: openAbove ? undefined : trigger.bottom + gutter + 'px',
+    bottom: openAbove
+      ? window.innerHeight - trigger.top + gutter + 'px'
+      : undefined,
+    maxHeight: Math.min(240, openAbove ? roomAbove : roomBelow) + 'px',
+  }
+}
+
+/** 收起字段备注并同步标题栏开关。 */
+function closeColumnComment(): void {
+  if (!columnCommentOpen.value) return
+  columnCommentPanel.value?.hidePopover()
+  columnCommentOpen.value = false
+}
+
+/** 根据标题栏开关显示或收起当前字段的备注。 */
+function setColumnCommentOpen(open: boolean): void {
+  if (!open) {
+    closeColumnComment()
+    return
+  }
+  const anchor = columnCommentControl.value
+  const container = viewer.value
+  const panel = columnCommentPanel.value
+  if (!anchor || !container || !panel) return
+  positionColumnComment(anchor, container)
+  panel.showPopover()
+  columnCommentOpen.value = true
+}
+
+/** 按 Esc 收起备注，并把键盘焦点交还给备注开关。 */
+function handleColumnCommentEscape(event: KeyboardEvent): void {
+  if (event.key !== 'Escape' || !columnCommentOpen.value) return
+  event.preventDefault()
+  event.stopPropagation()
+  closeColumnComment()
+  columnCommentControl.value?.querySelector('input')?.focus()
+}
+
+watch(
+  [() => props.cellKey, columnComment, activeTab, viewerWidth],
+  closeColumnComment
+)
+onClickOutside(columnCommentPanel, closeColumnComment, {
+  ignore: [columnCommentControl],
+})
+useEventListener(window, 'keydown', handleColumnCommentEscape, {
+  capture: true,
+})
+useEventListener(window, 'resize', closeColumnComment)
 
 const binary = computed(() => isBinaryValue(props.value, props.dataType))
 const bytes = computed<Uint8Array | null>(() => {
@@ -322,6 +427,8 @@ const hexRows = computed(() => {
 
 const tabs = computed(() => {
   const list: Array<{ id: ViewerTab; label: string }> = []
+  if (adPolicyGroups.value.length)
+    list.push({ id: 'overview', label: t('配置概览') })
   if (parsedJson.value || jsonEditable.value)
     list.push({ id: 'json', label: 'JSON' })
   if (!binary.value)
@@ -334,7 +441,9 @@ const tabs = computed(() => {
   return list
 })
 
+/** 优先展示可识别的广告配置，其余字段沿用对应的原始值视图。 */
 function defaultTab(): ViewerTab {
+  if (adPolicyGroups.value.length) return 'overview'
   if (imageMime.value) return 'image'
   if (binary.value) return 'hex'
   return parsedJson.value || jsonEditable.value ? 'json' : 'text'
@@ -449,8 +558,31 @@ const lengthLabel = computed(() => {
       class="border-line-soft flex h-8 shrink-0 items-center gap-1 border-b pr-1 pl-2.5"
     >
       <span class="text-txt min-w-0 flex-1 truncate font-mono text-[11px]">{{
-        column ?? t('值查看器')
+        activeTab === 'overview' ? t('广告配置') : (column ?? t('值查看器'))
       }}</span>
+      <div
+        v-if="cellKey && columnComment"
+        ref="columnCommentControl"
+        class="flex shrink-0 items-center px-1 whitespace-nowrap"
+      >
+        <AppSwitch
+          :model-value="columnCommentOpen"
+          :label="t('字段备注')"
+          @update:model-value="setColumnCommentOpen"
+        />
+      </div>
+      <div
+        v-if="cellKey && columnComment"
+        ref="columnCommentPanel"
+        popover="manual"
+        role="region"
+        :aria-label="t('字段备注')"
+        tabindex="0"
+        class="scroll-thin border-line-strong bg-panel text-txt-2 shadow-pop fixed inset-auto m-0 max-w-[calc(100vw-16px)] overflow-auto rounded-lg border px-3 py-2.5 text-xs leading-relaxed wrap-anywhere whitespace-pre-wrap select-text"
+        :style="columnCommentPosition"
+      >
+        {{ columnComment }}
+      </div>
       <IconButton
         v-if="cellKey && parsedJson"
         icon="lucide:clipboard-copy"
@@ -481,17 +613,12 @@ const lengthLabel = computed(() => {
     </div>
     <template v-else>
       <div
+        v-if="activeTab !== 'overview'"
         class="border-line-soft text-txt-4 flex shrink-0 flex-wrap items-center gap-x-2 border-b px-2.5 py-1 text-[10px]"
       >
         <span class="text-blue font-mono">{{ dataType }}</span>
         <span>{{ lengthLabel }}</span>
       </div>
-      <p
-        v-if="columnComment"
-        class="border-line-soft text-txt-3 max-h-20 shrink-0 overflow-auto border-b px-2.5 py-1.5 text-[11px] break-words"
-      >
-        {{ columnComment }}
-      </p>
       <div
         v-if="tabs.length > 1"
         class="border-line-soft flex shrink-0 flex-wrap items-center gap-0.5 border-b px-1.5 py-1"
@@ -515,8 +642,13 @@ const lengthLabel = computed(() => {
         </AppButton>
       </div>
 
+      <!-- 广告配置概览以中文标签和已解释的当前值呈现该行策略。 -->
+      <DatabaseAdPolicyOverview
+        v-if="activeTab === 'overview'"
+        :groups="adPolicyGroups"
+      />
       <div
-        v-if="value === null && !dirty && !textEditable"
+        v-else-if="value === null && !dirty && !textEditable"
         class="text-txt-4 grid min-h-0 flex-1 place-items-center text-xs italic"
       >
         NULL
@@ -646,9 +778,14 @@ const lengthLabel = computed(() => {
         v-if="notesScope && activeTab === 'json'"
         :scope="notesScope"
         :field="currentJsonField"
+        :default-note="
+          currentJsonField
+            ? adPolicyNotes.get(currentJsonField.path)
+            : undefined
+        "
       />
       <footer
-        v-if="editable"
+        v-if="editable && activeTab !== 'overview'"
         class="border-line-soft flex shrink-0 flex-wrap items-center gap-1.5 border-t px-2 py-1.5"
       >
         <AppButton

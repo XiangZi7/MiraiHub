@@ -879,6 +879,8 @@ export const en = {
   调整值查看器宽度: 'Resize value viewer',
   '查看 JSON': 'View JSON',
   'JSON 内容': 'JSON content',
+  配置概览: 'Configuration overview',
+  广告配置: 'Ad configuration',
   字段说明: 'Field notes',
   添加字段说明: 'Add field note',
   编辑字段说明: 'Edit field note',
@@ -887,6 +889,7 @@ export const en = {
   '当前值 {value}': 'Current value {value}',
   '名称和说明均留空时会删除这条记录。':
     'Clear both fields to delete this note.',
+  '清空后恢复默认说明。': 'Clear both fields to restore the default note.',
   '粘贴字段说明 JSON': 'Paste field notes JSON',
   '导入会覆盖相同路径的说明。': 'Importing replaces notes at matching paths.',
   '请输入以 JSON 路径为键的说明对象。': 'Enter an object keyed by JSON paths.',
