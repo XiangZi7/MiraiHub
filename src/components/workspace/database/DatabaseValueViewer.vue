@@ -140,7 +140,7 @@ watch(
   [() => props.cellKey, columnComment, activeTab, viewerWidth],
   closeColumnComment
 )
-useEventListener(window, 'resize', closeColumnComment)
+useEventListener('resize', closeColumnComment)
 
 const binary = computed(() => isBinaryValue(props.value, props.dataType))
 const bytes = computed<Uint8Array | null>(() => {
