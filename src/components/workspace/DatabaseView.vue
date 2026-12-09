@@ -2318,6 +2318,7 @@ registerDatabaseCommandSource(
                 :session-id="sessionId"
                 :database-kind="databaseKind"
                 :database-name="tabDatabase(tab)"
+                :connection-id="connection?.id"
                 :object="tab.object"
                 :initial-panel="tab.panel"
                 :panel-nonce="tab.panelNonce"

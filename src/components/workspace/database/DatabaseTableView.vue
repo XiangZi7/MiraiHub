@@ -97,6 +97,7 @@ const props = defineProps<{
   sessionId: string
   databaseKind?: DatabaseKind
   databaseName?: string
+  connectionId?: string
   object: DatabaseObject
   initialPanel?: 'data' | 'columns'
   panelNonce?: number
@@ -1676,6 +1677,16 @@ const viewerCell = computed(() => {
   return {
     key: `${viewerGeneration.value}:${cell.row}:${cell.column}`,
     name: column.name,
+    comment: columnComments.value.get(column.name),
+    notesScope: props.connectionId
+      ? JSON.stringify([
+          props.connectionId,
+          props.databaseName || props.object.schema,
+          props.object.schema,
+          props.object.name,
+          column.name,
+        ])
+      : undefined,
     dataType: jsonColumnTypes.value[cell.column] ?? column.dataType,
     value: displayValue(cell.row, cell.column),
     editable: canEditExisting.value && !deletedRows.has(cell.row),
@@ -2338,6 +2349,8 @@ watch(
             v-if="viewerOpen"
             :cell-key="viewerCell?.key ?? null"
             :column="viewerCell?.name"
+            :column-comment="viewerCell?.comment"
+            :notes-scope="viewerCell?.notesScope"
             :data-type="viewerCell?.dataType"
             :value="viewerCell?.value ?? null"
             :editable="viewerCell?.editable"

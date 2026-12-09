@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { jsonLanguage } from '@codemirror/lang-json'
+import { useElementSize, useParentElement, useStorage } from '@vueuse/core'
 import {
   computed,
   onBeforeUnmount,
@@ -13,11 +14,15 @@ import { useI18n } from 'vue-i18n'
 import CodeEditor from '@/components/operations/CodeEditor.vue'
 import AppButton from '@/components/ui/AppButton.vue'
 import AppIcon from '@/components/ui/AppIcon.vue'
+import AppResizeHandle from '@/components/ui/AppResizeHandle.vue'
 import IconButton from '@/components/ui/IconButton.vue'
+import DatabaseJsonFieldNotes from '@/components/workspace/database/DatabaseJsonFieldNotes.vue'
+import { usePointerDeferredStorage } from '@/composables/useAgentPaneWidth'
 import { toast } from '@/composables/useToast'
 import { copyText } from '@/utils/clipboard'
 import { cn } from '@/utils/cn'
 import { decodeBinaryValue, isBinaryValue } from '@/utils/database-grid'
+import { databaseJsonFieldAt } from '@/utils/database-json-fields'
 import { isJsonType, validateDatabaseJson } from '@/utils/database-value'
 
 const { t } = useI18n()
@@ -32,6 +37,8 @@ const props = defineProps<{
   /** 当前单元格的标识，用于区分选择切换时各单元格的草稿。 */
   cellKey: string | null
   column?: string
+  columnComment?: string
+  notesScope?: string
   dataType?: string
   value: string | null
   editable?: boolean
@@ -42,6 +49,36 @@ const emit = defineEmits<{
   save: [value: string | null, cellKey: string]
   close: []
 }>()
+
+const viewer = useTemplateRef<HTMLElement>('viewer')
+const viewerId = useId()
+const defaultWidth = 320
+const widthKey = computed(() => 'miraihub:database-value-viewer-width')
+const preferredWidth = usePointerDeferredStorage(
+  useStorage(widthKey, defaultWidth),
+  widthKey
+)
+const { width: containerWidth } = useElementSize(useParentElement(viewer))
+const availableWidth = computed(() => Math.floor(containerWidth.value || 800))
+const minWidth = computed(() =>
+  Math.min(240, Math.floor(availableWidth.value / 2))
+)
+const maxWidth = computed(
+  () =>
+    availableWidth.value - Math.min(240, Math.floor(availableWidth.value / 3))
+)
+/** 根据表格所在区域限制查看器宽度，临时缩小区域时保留用户的宽度偏好。 */
+const viewerWidth = computed({
+  get: () => {
+    const preferred = Number.isFinite(preferredWidth.value)
+      ? preferredWidth.value
+      : defaultWidth
+    return Math.min(maxWidth.value, Math.max(minWidth.value, preferred))
+  },
+  set: (width: number) => {
+    preferredWidth.value = width
+  },
+})
 
 const draft = shallowRef(props.value ?? '')
 let baseline = props.value ?? ''
@@ -133,6 +170,35 @@ const jsonDraft = computed({
     else jsonDrafts.set(key, { value: props.value, text })
   },
 })
+const jsonCaret = shallowRef<{ line: number; column: number } | null>(null)
+const previewFieldOffset = shallowRef<number | null>(null)
+const jsonLineOffsets = computed(() => [
+  0,
+  ...Array.from(
+    jsonDraft.value.matchAll(/\r\n?|\n/gu),
+    newline => newline.index + newline[0].length
+  ),
+])
+const currentJsonField = computed(() => {
+  if (!props.notesScope || activeTab.value !== 'json') return null
+  if (editingJson.value) {
+    const caret = jsonCaret.value
+    if (!caret) return null
+    const lineStart = jsonLineOffsets.value[caret.line - 1]
+    if (lineStart === undefined) return null
+    return databaseJsonFieldAt(jsonDraft.value, lineStart + caret.column - 1)
+  }
+  const offset = previewFieldOffset.value
+  return offset === null || !parsedJson.value
+    ? null
+    : databaseJsonFieldAt(parsedJson.value.source, offset)
+})
+
+/** 同步编辑器光标位置，以便按当前草稿查找对应的 JSON 字段。 */
+function updateJsonCaret(line: number, column: number): void {
+  if (props.notesScope) jsonCaret.value = { line, column }
+}
+
 const jsonDirty = computed(() => jsonDraft.value !== jsonBaseline.value)
 const canApply = computed(() =>
   editingJson.value ? jsonDirty.value : !jsonEditable.value && dirty.value
@@ -145,6 +211,7 @@ interface JsonLine {
   text: string
   tone: string
   foldable?: boolean
+  selectable?: boolean
   collapsed?: boolean
 }
 
@@ -193,6 +260,7 @@ function buildJsonLines(ignoreCollapse: boolean, limit: number): JsonLine[] {
       text: empty ? `${token}${close}` : folded ? `${token} … ${close}` : token,
       tone: scalarTone ?? (folded ? 'text-txt-4' : 'text-txt-2'),
       foldable: opening && !empty,
+      selectable: depth > 0 && !closing,
       collapsed: folded,
     })
     key = undefined
@@ -285,6 +353,8 @@ watch(
     baseline = props.value ?? ''
     draft.value = baseline
     collapsed.clear()
+    jsonCaret.value = null
+    previewFieldOffset.value = null
     jsonError.value = null
     activeTab.value = defaultTab()
   }
@@ -295,6 +365,7 @@ watch(
     baseline = value ?? ''
     draft.value = baseline
     collapsed.clear()
+    previewFieldOffset.value = null
     jsonError.value = null
     if (!tabs.value.some(tab => tab.id === activeTab.value))
       activeTab.value = defaultTab()
@@ -359,9 +430,21 @@ const lengthLabel = computed(() => {
 
 <template>
   <aside
-    class="border-line-soft bg-panel flex w-80 shrink-0 flex-col border-l"
+    :id="viewerId"
+    ref="viewer"
+    class="database-value-viewer border-line-soft bg-panel relative flex min-w-0 shrink-0 flex-col border-l"
+    :style="{ width: `${viewerWidth}px` }"
     :aria-label="t('值查看器')"
   >
+    <AppResizeHandle
+      v-model="viewerWidth"
+      class="value-viewer-resize"
+      pane-side="right"
+      :min="minWidth"
+      :max="maxWidth"
+      :label="t('调整值查看器宽度')"
+      :aria-controls="viewerId"
+    />
     <header
       class="border-line-soft flex h-8 shrink-0 items-center gap-1 border-b pr-1 pl-2.5"
     >
@@ -403,9 +486,15 @@ const lengthLabel = computed(() => {
         <span class="text-blue font-mono">{{ dataType }}</span>
         <span>{{ lengthLabel }}</span>
       </div>
+      <p
+        v-if="columnComment"
+        class="border-line-soft text-txt-3 max-h-20 shrink-0 overflow-auto border-b px-2.5 py-1.5 text-[11px] break-words"
+      >
+        {{ columnComment }}
+      </p>
       <div
         v-if="tabs.length > 1"
-        class="border-line-soft flex shrink-0 items-center gap-0.5 border-b px-1.5 py-1"
+        class="border-line-soft flex shrink-0 flex-wrap items-center gap-0.5 border-b px-1.5 py-1"
       >
         <AppButton
           v-for="tab in tabs"
@@ -443,6 +532,7 @@ const lengthLabel = computed(() => {
         :described-by="jsonError ? validationId : undefined"
         class="bg-terminal"
         compact
+        @cursor="updateJsonCaret"
       />
       <textarea
         v-else-if="activeTab === 'text'"
@@ -480,12 +570,31 @@ const lengthLabel = computed(() => {
               :size="10"
             />
           </button>
+          <button
+            v-if="notesScope && line.selectable"
+            type="button"
+            class="focus-visible:ring-violet inline cursor-pointer rounded text-start select-text hover:underline focus-visible:ring-1"
+            :aria-pressed="previewFieldOffset === line.offset"
+            :class="line.key === undefined ? line.tone : 'text-violet'"
+            @click="previewFieldOffset = line.offset"
+          >
+            {{ line.key ?? line.text }}
+          </button>
+          <span
+            v-else-if="line.key !== undefined"
+            class="text-violet"
+            >{{ line.key }}</span
+          >
           <span
             v-if="line.key !== undefined"
-            class="text-violet"
-            >{{ line.key }}<span class="text-txt-4">:&nbsp;</span></span
+            class="text-txt-4"
+            >:&nbsp;</span
           >
-          <span :class="line.tone">{{ line.text }}</span>
+          <span
+            v-if="!notesScope || !line.selectable || line.key !== undefined"
+            :class="line.tone"
+            >{{ line.text }}</span
+          >
         </div>
         <p
           v-if="jsonLines.length > JSON_LINE_LIMIT"
@@ -533,6 +642,11 @@ const lengthLabel = computed(() => {
       >
         {{ t('JSON 语法错误（第 {line} 行，第 {column} 列）', jsonError) }}
       </p>
+      <DatabaseJsonFieldNotes
+        v-if="notesScope && activeTab === 'json'"
+        :scope="notesScope"
+        :field="currentJsonField"
+      />
       <footer
         v-if="editable"
         class="border-line-soft flex shrink-0 flex-wrap items-center gap-1.5 border-t px-2 py-1.5"
@@ -566,3 +680,10 @@ const lengthLabel = computed(() => {
     </template>
   </aside>
 </template>
+
+<style scoped>
+.database-value-viewer > .value-viewer-resize {
+  position: absolute;
+  inset: 0 auto 0 -6px;
+}
+</style>

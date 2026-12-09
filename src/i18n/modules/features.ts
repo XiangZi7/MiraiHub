@@ -876,8 +876,21 @@ export const en = {
   值查看器: 'Value viewer',
   关闭值查看器: 'Close value viewer',
   打开值查看器: 'Open value viewer',
+  调整值查看器宽度: 'Resize value viewer',
   '查看 JSON': 'View JSON',
   'JSON 内容': 'JSON content',
+  字段说明: 'Field notes',
+  添加字段说明: 'Add field note',
+  编辑字段说明: 'Edit field note',
+  导入字段说明: 'Import field notes',
+  '选中 JSON 字段查看说明': 'Select a JSON field to view its note',
+  '当前值 {value}': 'Current value {value}',
+  '名称和说明均留空时会删除这条记录。':
+    'Clear both fields to delete this note.',
+  '粘贴字段说明 JSON': 'Paste field notes JSON',
+  '导入会覆盖相同路径的说明。': 'Importing replaces notes at matching paths.',
+  '请输入以 JSON 路径为键的说明对象。': 'Enter an object keyed by JSON paths.',
+  '已导入 {count} 条字段说明': 'Imported {count} field notes',
   'JSON 语法错误（第 {line} 行，第 {column} 列）':
     'JSON syntax error at line {line}, column {column}',
   '“{column}”的 JSON 格式无效（第 {line} 行，第 {columnNumber} 列）':
@@ -1715,7 +1728,8 @@ export const en = {
   'Docker 连接': 'Docker connection',
   '新建 Docker 连接': 'New Docker connection',
   '编辑 Docker 连接': 'Edit Docker connection',
-  '找不到要编辑的 Docker 连接': 'The Docker connection to edit could not be found',
+  '找不到要编辑的 Docker 连接':
+    'The Docker connection to edit could not be found',
   'Docker 连接成功': 'Connected to Docker',
   'Docker 连接失败': 'Could not connect to Docker',
   'Docker 连接已保存': 'Docker connection saved',
@@ -1727,16 +1741,21 @@ export const en = {
   'Docker 引擎地址': 'Docker Engine address',
   直接连接: 'Direct',
   'HTTP(S) 代理地址': 'HTTP(S) proxy address',
-  '留空以直接连接 Docker 引擎': 'Leave empty to connect directly to Docker Engine.',
-  '使用所选 SSH 连接的代理设置': 'Uses the proxy settings of the selected SSH connection.',
-  '本地 Socket 和命名管道直接连接 Docker 引擎': 'Local sockets and named pipes connect directly to Docker Engine.',
+  '留空以直接连接 Docker 引擎':
+    'Leave empty to connect directly to Docker Engine.',
+  '使用所选 SSH 连接的代理设置':
+    'Uses the proxy settings of the selected SSH connection.',
+  '本地 Socket 和命名管道直接连接 Docker 引擎':
+    'Local sockets and named pipes connect directly to Docker Engine.',
   '请输入有效的 Docker 端点': 'Enter a valid Docker endpoint',
   '请输入 Unix Socket 的绝对路径': 'Enter an absolute Unix socket path',
   请输入有效的本地命名管道路径: 'Enter a valid local named pipe path',
-  '端点需为所选协议的主机地址，可包含端口': 'Enter an origin with the selected protocol, hostname and optional port',
+  '端点需为所选协议的主机地址，可包含端口':
+    'Enter an origin with the selected protocol, hostname and optional port',
   命名管道仅支持本地直连: 'Named pipes require a direct local connection',
   '请选择 SSH 隧道连接': 'Choose an SSH connection for the tunnel',
-  '请为直接 HTTP(S) 连接填写有效的代理地址': 'Enter a valid proxy origin for a direct HTTP(S) connection',
+  '请为直接 HTTP(S) 连接填写有效的代理地址':
+    'Enter a valid proxy origin for a direct HTTP(S) connection',
   '选择 SSH 主机以查看容器': 'Select an SSH host to view its containers',
   '此主机上没有 Docker 容器': 'No Docker containers on this host',
   '无法读取 Docker 容器': 'Unable to load Docker containers',
