@@ -105,7 +105,37 @@
         doc.querySelector('button[data-skin="twilight"]').click()
         await until(() => skinRuntime.layout === 'twilight', '主窗口未切换布局')
         assert(skinRuntime.background.endsWith('/wallpaper-dark.jpg'), '未加载深色壁纸')
-        assert(skinRuntime.opacity === 1, '默认壁纸应使用完整不透明度')
+        assert(skinRuntime.opacity === 1, '透视效果不应改写壁纸滑块')
+        const root = document.documentElement
+        const win = document.querySelector('.win')
+        root.classList.add('is-tauri')
+        win.classList.add('workspace-window')
+        try {
+          // 切换材质会过渡背景色，等过渡完成后再检查实际绘制的颜色。
+          const transparent = el =>
+            getComputedStyle(el).backgroundColor === 'rgba(0, 0, 0, 0)'
+          await until(
+            () => [root, document.body, win].every(transparent),
+            '原生窗口底层遮住了系统材质'
+          )
+          await until(() => {
+            const wallpaper = win.querySelector('.skin-wallpaper')
+            if (!wallpaper) return false
+            const opacity = Number(getComputedStyle(wallpaper).opacity)
+            return opacity > 0 && opacity < 1
+          }, '原生壁纸应保留环境光并透出桌面')
+          root.classList.add('material-solid')
+          await until(
+            () =>
+              !transparent(win) &&
+              getComputedStyle(win).backgroundColor ===
+                getComputedStyle(root).backgroundColor,
+            '纯色窗口必须保持不透明'
+          )
+        } finally {
+          root.classList.remove('material-solid', 'is-tauri')
+          win.classList.remove('workspace-window')
+        }
         assert(loadSettings().skinTheme === 'default', '预览被提前保存')
         button(doc, '关闭 (Esc)').click()
         await until(() => !skinRuntime.layout && !skinRuntime.background, '暮光布局未撤销')

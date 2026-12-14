@@ -1,9 +1,10 @@
 <script setup lang="ts">
+import { computed, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-
-import { computed } from 'vue'
+import { useVirtualList } from '@vueuse/core'
 import AppCheckbox from '@/components/ui/AppCheckbox.vue'
 import AppIcon from '@/components/ui/AppIcon.vue'
+import SearchField from '@/components/ui/SearchField.vue'
 import type { SshConfigTransferItem } from '@/types/ssh-config-transfer'
 
 const { t } = useI18n()
@@ -11,18 +12,48 @@ const { t } = useI18n()
 const props = defineProps<{
   items: readonly SshConfigTransferItem[]
   disabled?: boolean
+  loading?: boolean
 }>()
 const selectedIds = defineModel<string[]>({ required: true })
 
+const query = shallowRef('')
+const selected = computed(() => new Set(selectedIds.value))
+const filtered = computed(() => {
+  const term = query.value.trim().toLowerCase()
+  if (!term) return props.items
+  return props.items.filter(item =>
+    [item.name, item.group, `${item.username}@${item.host}:${item.port}`].some(
+      value => value.toLowerCase().includes(term)
+    )
+  )
+})
+// 单个备份最多有 5000 条连接，保持固定行高，仅渲染可见区域。
+const rowHeight = 46
+const { list, containerProps, wrapperProps, scrollTo } = useVirtualList(
+  filtered,
+  {
+    itemHeight: rowHeight,
+    overscan: 6,
+  }
+)
+// 过滤后回到第一条，避免沿用长列表末尾的偏移。
+watch(query, () => scrollTo(0))
+
+// 筛选后全选或清空只影响匹配项，未显示的勾选状态保持不变。
 const allSelected = computed({
   get: () =>
-    props.items.length > 0 &&
-    props.items.every(item => selectedIds.value.includes(item.id)),
-  set: selected => {
-    selectedIds.value = selected ? props.items.map(item => item.id) : []
+    filtered.value.length > 0 &&
+    filtered.value.every(item => selected.value.has(item.id)),
+  set: checked => {
+    const next = new Set(selected.value)
+    for (const item of filtered.value)
+      if (checked) next.add(item.id)
+      else next.delete(item.id)
+    selectedIds.value = [...next]
   },
 })
 
+/** 单行复选框和键盘操作都保留其他连接的选择状态。 */
 function setSelected(id: string, selected: boolean): void {
   const next = new Set(selectedIds.value)
   if (selected) next.add(id)
@@ -30,6 +61,7 @@ function setSelected(id: string, selected: boolean): void {
   selectedIds.value = [...next]
 }
 
+/** 展示备份记录中的认证类型。 */
 function authLabel(type: SshConfigTransferItem['authType']): string {
   return {
     password: t('密码'),
@@ -40,65 +72,103 @@ function authLabel(type: SshConfigTransferItem['authType']): string {
 </script>
 
 <template>
-  <div class="ssh-config-checklist">
-    <div class="ssh-config-checklist-header">
-      <AppCheckbox
-        v-model="allSelected"
-        :label="
-          t('全选（{value0}/{value1}）', {
-            value0: selectedIds.length,
-            value1: items.length,
-          })
-        "
-        :disabled="disabled || !items.length"
-      />
-    </div>
-
+  <div
+    class="ssh-config-checklist border-line min-w-0 overflow-hidden rounded-[10px] border"
+    :aria-busy="loading"
+  >
     <div
-      v-if="items.length"
-      class="scroll-thin ssh-config-checklist-items"
+      v-if="loading"
+      role="status"
+      class="text-txt-2 flex min-h-32 items-center justify-center gap-2 text-xs"
     >
+      <AppIcon
+        name="lucide:loader-circle"
+        :size="16"
+        class="motion-safe:animate-spin"
+      />
+      {{ t('读取中…') }}
+    </div>
+    <template v-else-if="items.length">
       <div
-        v-for="item in items"
-        :key="item.id"
-        class="ssh-config-checklist-row"
+        class="ssh-config-checklist-header border-line-soft flex min-h-10 items-center justify-between gap-2 border-b px-3 py-1.5"
       >
         <AppCheckbox
-          :model-value="selectedIds.includes(item.id)"
-          :label="t('选择 {value0}', { value0: item.name })"
-          hide-label
-          :disabled="disabled"
-          @update:model-value="setSelected(item.id, $event)"
+          v-model="allSelected"
+          :label="query.trim() ? t('全选匹配项') : t('全选')"
+          :disabled="disabled || !filtered.length"
         />
-        <AppIcon
-          name="lucide:server"
-          :size="14"
-          class="text-txt-3 shrink-0"
-        />
-        <span class="min-w-0 flex-1">
-          <span class="text-txt block truncate text-[11.5px]">{{
-            item.name
-          }}</span>
-          <span class="text-txt-4 mt-0.5 block truncate font-mono text-[9.5px]">
-            {{ item.username }}@{{ item.host }}:{{ item.port }}
-          </span>
-        </span>
-        <span
-          v-if="item.group"
-          class="ssh-config-checklist-group"
-          :title="item.group"
+        <span class="text-txt-2 mr-auto text-[11px] tabular-nums"
+          >{{ selectedIds.length }} / {{ items.length }}</span
         >
-          {{ item.group }}
-        </span>
-        <span class="text-txt-3 shrink-0 text-[9.5px]">
-          {{ authLabel(item.authType) }}
-        </span>
+        <SearchField
+          v-if="items.length > 5"
+          v-model="query"
+          icon="lucide:search"
+          :placeholder="t('搜索名称、地址或分组')"
+          class="h-7 max-w-56 min-w-0 flex-1 px-2"
+        />
       </div>
-    </div>
 
+      <div
+        v-show="filtered.length"
+        v-bind="containerProps"
+        class="scroll-thin ssh-config-checklist-items"
+        :style="{ height: `${Math.min(6, filtered.length) * rowHeight}px` }"
+      >
+        <div v-bind="wrapperProps">
+          <div
+            v-for="{ data: item } in list"
+            :key="item.id"
+            class="ssh-config-checklist-row border-line-soft relative flex min-w-0 items-center gap-2.5 border-b px-3"
+            :style="{ height: `${rowHeight}px` }"
+            :title="`${item.name} · ${item.username}@${item.host}:${item.port}`"
+          >
+            <AppCheckbox
+              :model-value="selected.has(item.id)"
+              :label="t('选择 {value0}', { value0: item.name })"
+              hide-label
+              :disabled="disabled"
+              @update:model-value="setSelected(item.id, $event)"
+            />
+            <span
+              class="bg-violet/10 text-violet flex size-6 shrink-0 items-center justify-center rounded-md"
+            >
+              <AppIcon
+                name="lucide:server"
+                :size="14"
+              />
+            </span>
+            <span class="min-w-0 flex-1">
+              <span class="text-txt block truncate text-xs font-medium">{{
+                item.name
+              }}</span>
+              <span
+                class="text-txt-2 mt-0.5 block truncate font-mono text-[10.5px]"
+                >{{ item.username }}@{{ item.host }}:{{ item.port }}</span
+              >
+            </span>
+            <span
+              v-if="item.group"
+              class="bg-txt/5 text-txt-2 max-w-28 truncate rounded-full px-2 py-0.5 text-[10.5px]"
+            >
+              {{ item.group }}
+            </span>
+            <span class="text-txt-2 w-16 shrink-0 text-right text-[11px]">
+              {{ authLabel(item.authType) }}
+            </span>
+          </div>
+        </div>
+      </div>
+      <p
+        v-if="!filtered.length"
+        class="text-txt-3 px-3 py-8 text-center text-xs"
+      >
+        {{ t('没有匹配的连接') }}
+      </p>
+    </template>
     <p
       v-else
-      class="text-txt-4 px-3 py-8 text-center text-[11px]"
+      class="text-txt-3 px-3 py-8 text-center text-xs"
     >
       {{ t('没有可选择的 SSH 配置') }}
     </p>
@@ -107,49 +177,23 @@ function authLabel(type: SshConfigTransferItem['authType']): string {
 
 <style scoped>
 .ssh-config-checklist {
-  overflow: hidden;
-  border: 1px solid var(--color-line);
-  border-radius: 8px;
+  background: var(--group-bg, var(--color-card));
 }
 
 .ssh-config-checklist-header {
-  border-bottom: 1px solid var(--color-line-soft);
-  background: color-mix(in oklch, var(--color-panel) 82%, transparent);
-  padding: 8px 10px;
+  background: var(--fill-1, var(--color-panel));
 }
 
 .ssh-config-checklist-items {
-  max-height: 280px;
-  overflow-y: auto;
-}
-
-.ssh-config-checklist-row {
-  display: flex;
-  min-height: 46px;
-  cursor: pointer;
-  align-items: center;
-  gap: 8px;
-  border-bottom: 1px solid var(--color-line-soft);
-  padding: 6px 10px;
-}
-
-.ssh-config-checklist-row:last-child {
-  border-bottom: 0;
+  max-height: clamp(138px, 100vh - 496px, 276px);
 }
 
 .ssh-config-checklist-row:hover {
   background: var(--color-hover);
 }
 
-.ssh-config-checklist-group {
-  max-width: 92px;
-  overflow: hidden;
-  border: 1px solid var(--color-line);
-  border-radius: 999px;
-  padding: 2px 6px;
-  color: var(--color-txt-3);
-  font-size: 9px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+/* 原生复选框覆盖整行，鼠标点名称或分组也能切换，并保留键盘交互。 */
+.ssh-config-checklist-row :deep(.app-checkbox) {
+  position: static;
 }
 </style>

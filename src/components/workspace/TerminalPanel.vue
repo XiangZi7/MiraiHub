@@ -80,6 +80,7 @@ const emit = defineEmits<{
 defineSlots<{
   metrics(): VNode[]
   actions(): VNode[]
+  panel?(): VNode[]
 }>()
 
 const containerRef = useTemplateRef<HTMLElement>('terminal')
@@ -663,8 +664,10 @@ defineExpose({
         @close="emit('close')"
         @reconnect="reconnect"
         @disconnect="disconnectSession"
-        ><slot name="actions"
-      /></TerminalActions>
+      >
+        <template #panel><slot name="panel" /></template>
+        <slot name="actions" />
+      </TerminalActions>
     </div>
 
     <div

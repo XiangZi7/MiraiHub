@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n'
 import { computed, onMounted, reactive, shallowRef, useId, watch } from 'vue'
 import AppButton from '@/components/ui/AppButton.vue'
 import AppCheckbox from '@/components/ui/AppCheckbox.vue'
+import AppSegmentGroup from '@/components/ui/AppSegmentGroup.vue'
 import AppSelect from '@/components/ui/AppSelect.vue'
 import AppTextField from '@/components/ui/AppTextField.vue'
 import * as connectionsStore from '@/api/connections'
@@ -461,7 +462,8 @@ async function saveConnection(): Promise<void> {
     class="flex min-h-0 flex-1 flex-col"
     @submit.prevent="saveConnection"
   >
-    <div
+    <!-- SSH 配置分段栏，切换时保留各区域已填写的内容。 -->
+    <AppSegmentGroup
       class="connection-tabs"
       role="tablist"
       :aria-label="t('SSH connection settings')"
@@ -480,7 +482,7 @@ async function saveConnection(): Promise<void> {
       >
         {{ t(section.label) }}
       </button>
-    </div>
+    </AppSegmentGroup>
 
     <div class="scroll-thin min-h-0 flex-1 overflow-y-auto px-5 py-4">
       <div

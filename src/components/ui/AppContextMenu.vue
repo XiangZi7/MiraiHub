@@ -175,6 +175,7 @@ useEventListener(window, 'blur', () => props.open && emit('close'))
         @contextmenu.prevent
       >
         <AppMenuSurface />
+        <slot name="tools" />
         <template
           v-for="item in items"
           :key="item.id"

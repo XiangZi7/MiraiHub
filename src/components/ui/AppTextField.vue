@@ -117,3 +117,10 @@ const passwordButtonTitle = computed(() =>
     </div>
   </div>
 </template>
+
+<style scoped>
+/* WebView2 在输入密码后会追加原生显示按钮，这里只保留组件自己的开关。 */
+input[type='password']::-ms-reveal {
+  display: none;
+}
+</style>

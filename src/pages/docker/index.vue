@@ -8,6 +8,7 @@ import AppButton from '@/components/ui/AppButton.vue'
 import AppDataTable from '@/components/ui/AppDataTable.vue'
 import AppEmptyState from '@/components/ui/AppEmptyState.vue'
 import AppIcon from '@/components/ui/AppIcon.vue'
+import AppSegmentGroup from '@/components/ui/AppSegmentGroup.vue'
 import AppSelect from '@/components/ui/AppSelect.vue'
 import IconButton from '@/components/ui/IconButton.vue'
 import SearchField from '@/components/ui/SearchField.vue'
@@ -384,7 +385,7 @@ onScopeDispose(() => {
         </div>
         <!-- 暮光容器工具栏按状态分段，搜索框仅过滤已读取的列表。 -->
         <template v-else>
-          <div
+          <AppSegmentGroup
             role="group"
             :aria-label="t('容器状态')"
             class="docker-filters scroll-none mr-auto flex max-w-full overflow-x-auto"
@@ -400,7 +401,7 @@ onScopeDispose(() => {
               {{ t(label) }}
               <span>{{ containersByStatus[key].length }}</span>
             </AppButton>
-          </div>
+          </AppSegmentGroup>
           <!-- 容器搜索框支持名称、镜像、服务与容器 ID。 -->
           <SearchField
             v-model="state.query"

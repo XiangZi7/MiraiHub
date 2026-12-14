@@ -17,6 +17,7 @@ import IconButton from '@/components/ui/IconButton.vue'
 import AppContextMenu from '@/components/ui/AppContextMenu.vue'
 import { toast } from '@/composables/useToast'
 import { useSettings } from '@/composables/useSettings'
+import { skinRuntime } from '@/utils/skin-state'
 import { terminalSearchDecorations } from '@/constants/terminal'
 import { copyText } from '@/utils/clipboard'
 import { matchesShortcut } from '@/utils/shortcut'
@@ -58,6 +59,11 @@ const emit = defineEmits<{
 const castInput = useTemplateRef<HTMLInputElement>('castInput')
 const input = useTemplateRef<HTMLInputElement>('input')
 const menuTrigger = shallowRef<HTMLElement | null>(null)
+const toolsTarget = useTemplateRef<HTMLDivElement>('toolsTarget')
+// 单终端把附加工具移入更多菜单，分屏时让布局、广播和关闭按钮保持可见。
+const compactTools = computed(
+  () => skinRuntime.layout === 'twilight' && !props.split
+)
 // 响应式状态
 const state = reactive({
   // 是否展开搜索栏
@@ -461,33 +467,38 @@ function insertCommand(command: string): void {
     role="group"
     :aria-label="t('终端操作')"
   >
-    <div
-      v-if="!local"
-      class="terminal-command-action"
+    <Teleport
+      :to="toolsTarget ?? 'body'"
+      :disabled="!compactTools || !toolsTarget"
     >
-      <TerminalCommandMenu
-        :connected="status === 'connected' && Boolean(terminal)"
-        @insert="insertCommand"
+      <div
+        v-if="!local"
+        class="terminal-command-action"
+      >
+        <TerminalCommandMenu
+          :connected="status === 'connected' && Boolean(terminal)"
+          @insert="insertCommand"
+        />
+      </div>
+      <IconButton
+        v-if="!local"
+        icon="lucide:rows-2"
+        :size="14"
+        :title="t('分屏：点击在下方新开，按住拖到边缘可选方向')"
+        :disabled="!available"
+        :class="split && 'text-accent'"
+        @pointerdown="emit('splitPointerDown', $event)"
+        @click="emit('split')"
       />
-    </div>
-    <IconButton
-      v-if="!local"
-      icon="lucide:rows-2"
-      :size="14"
-      :title="t('分屏：点击在下方新开，按住拖到边缘可选方向')"
-      :disabled="!available"
-      :class="split && 'text-accent'"
-      @pointerdown="emit('splitPointerDown', $event)"
-      @click="emit('split')"
-    />
-    <IconButton
-      v-if="closable"
-      icon="lucide:x"
-      :size="14"
-      :title="t('关闭此分屏')"
-      @click="emit('close')"
-    />
-    <slot />
+      <IconButton
+        v-if="closable"
+        icon="lucide:x"
+        :size="14"
+        :title="t('关闭此分屏')"
+        @click="emit('close')"
+      />
+      <slot />
+    </Teleport>
     <input
       ref="castInput"
       type="file"
@@ -523,6 +534,10 @@ function insertCommand(command: string): void {
       :title="local ? t('重新启动') : t('重连')"
       :disabled="!available || status === 'connecting'"
       @click="emit('reconnect')"
+    />
+    <slot
+      v-if="compactTools"
+      name="panel"
     />
     <IconButton
       icon="lucide:ellipsis"
@@ -598,7 +613,16 @@ function insertCommand(command: string): void {
       :trigger="menuTrigger"
       @close="closeMenu"
       @select="runAction"
-    />
+    >
+      <template #tools>
+        <div
+          v-if="compactTools"
+          ref="toolsTarget"
+          class="terminal-tools"
+          @click="menuOpen = false"
+        />
+      </template>
+    </AppContextMenu>
   </div>
 </template>
 

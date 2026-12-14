@@ -340,6 +340,7 @@ export default {
   打开设置: 'Open settings',
   调整主侧栏宽度: 'Resize main sidebar',
   收起机器面板: 'Collapse machine panel',
+  展开机器面板: 'Expand machine panel',
   连接已移出分组: 'Connection moved out of its group',
   移出分组: 'Move out of group',
   移动连接失败: 'Could not move connection',

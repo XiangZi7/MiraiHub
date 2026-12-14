@@ -457,6 +457,22 @@ export const en = {
   '导出 SSH 配置': 'Export SSH configurations',
   '导入 SSH 配置': 'Import SSH configurations',
   'SSH 配置导入导出': 'Import and export SSH configurations',
+  选择文件: 'Choose file',
+  更换文件: 'Change file',
+  '选择文件或粘贴 JSON 备份路径': 'Choose a file or paste a JSON backup path',
+  '此备份已加密，请输入备份密码。':
+    'Enter the password for this encrypted backup.',
+  解密并预览: 'Decrypt and preview',
+  请检查文件路径和备份格式: 'Check the file path and backup format',
+  '选择 SSH 配置备份': 'Choose an SSH configuration backup',
+  '选择后自动识别文件，确认导入前可预览并勾选连接。':
+    'The file is detected automatically. Preview and select connections before importing.',
+  '旧版备份中的内嵌私钥将保存到本机 ~/.ssh。':
+    'Private keys embedded in legacy backups will be saved locally in ~/.ssh.',
+  '自动跳过相同 ID 的连接': 'Connections with matching IDs are skipped',
+  文件仅在本机处理: 'Files are processed locally',
+  全选匹配项: 'Select matches',
+  '搜索名称、地址或分组': 'Search name, address or group',
   '批量选择 SSH 连接；导入和导出文件均由 Rust 在本机处理。':
     'Select SSH connections in bulk. Import and export files are processed locally by Rust.',
   '导出中…': 'Exporting…',

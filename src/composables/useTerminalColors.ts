@@ -14,7 +14,8 @@ const LIST_COMMAND =
 
 /** 识别常见 Unix 和 Windows 提示符，只标记账号、主机和路径。 */
 function parsePrompt(
-  text: string
+  text: string,
+  twilight: boolean
 ): { path: string; command: string; spans: Span[] } | undefined {
   const unix =
     /^([\w.-]+@[\w.-]+:)((?:~|\/).*?)(?:\s+[⎇⑂]\s*\S+)?[$#%](?: |$)/u.exec(
@@ -27,13 +28,33 @@ function parsePrompt(
       path,
       command: text.slice(unix[0].length).trim(),
       spans: [
-        { start: 0, end: prefix.indexOf('@'), role: 'green' },
+        {
+          start: 0,
+          end: twilight ? prefix.length - 1 : prefix.indexOf('@'),
+          role: 'green',
+        },
         {
           start: prefix.length,
           end: prefix.length + path.length,
           role: 'blue',
         },
       ],
+    }
+  }
+
+  // 方括号提示符里的目录常常只有末级名称，只补色，不用它查询远端路径。
+  if (twilight) {
+    const bracket = /^\[([\w.-]+@[\w.-]+) ([^\]]+)\][$#](?: |$)/u.exec(text)
+    if (bracket) {
+      const end = 1 + bracket[1]!.length
+      return {
+        path: '',
+        command: text.slice(bracket[0].length).trim(),
+        spans: [
+          { start: 1, end, role: 'green' },
+          { start: end + 1, end: end + 1 + bracket[2]!.length, role: 'blue' },
+        ],
+      }
     }
   }
 
@@ -214,6 +235,8 @@ export function useTerminalColors(
         }
 
         if (buffer.type === 'normal' && palette.size) {
+          const twilight =
+            document.documentElement.dataset.skinLayout === 'twilight'
           const top = buffer.viewportY
           const bottom = Math.min(buffer.length, top + terminal!.rows)
           const cursor = buffer.baseY + buffer.cursorY
@@ -222,7 +245,7 @@ export function useTerminalColors(
           for (let row = top - 1; row >= Math.max(0, top - 120); row--) {
             const line = buffer.getLine(row)
             if (!line || line.isWrapped) continue
-            const prompt = parsePrompt(line.translateToString(true))
+            const prompt = parsePrompt(line.translateToString(true), twilight)
             if (!prompt) continue
             if (LIST_COMMAND.test(prompt.command)) listPath = prompt.path
             break
@@ -231,7 +254,7 @@ export function useTerminalColors(
             const line = buffer.getLine(row)
             if (!line) continue
             const text = line.translateToString(true)
-            const prompt = !line.isWrapped && parsePrompt(text)
+            const prompt = !line.isWrapped && parsePrompt(text, twilight)
             if (prompt) {
               listPath =
                 row < cursor && LIST_COMMAND.test(prompt.command)

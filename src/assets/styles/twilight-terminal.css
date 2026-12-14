@@ -1,3 +1,30 @@
+@keyframes twilight-blink {
+  50% {
+    opacity: 0;
+  }
+}
+
+@keyframes twilight-live {
+  0% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, currentColor 55%, transparent);
+  }
+  70%,
+  100% {
+    box-shadow: 0 0 0 6px transparent;
+  }
+}
+
+/* 内置配色与工具栏统一。自定义副本沿用用户设置的终端色。 */
+:root[data-skin='twilight'][data-skin-layout='twilight'] {
+  --color-term-fg: #ededee;
+  --color-term-green: var(--sys-green);
+  --color-term-blue: var(--sys-blue);
+
+  &[data-skin-scheme='light'] {
+    --color-term-fg: #24242c;
+  }
+}
+
 /* 终端与机器面板共用工作区玻璃底，边界保留拖动热区。 */
 :root[data-skin-layout='twilight'] {
   .terminal-pane.pane,
@@ -10,6 +37,8 @@
 
   .terminal-header,
   .machine-pane > header {
+    font-family: var(--ui-font);
+    font-variant-numeric: tabular-nums;
     height: 48px;
     gap: 8px;
     padding-inline: 12px 6px;
@@ -17,6 +46,7 @@
   }
 
   .terminal-header > [role='status'] {
+    font-size: 11px;
     height: 22px;
     padding-inline: 8px 10px;
     border-radius: 99px;
@@ -30,6 +60,7 @@
     border-radius: 5px;
     padding: 1px 6px;
     background: var(--fill-2);
+    color: var(--label-2);
     font: 600 10.5px/14px var(--font-mono);
   }
 
@@ -41,24 +72,33 @@
   }
 
   .terminal-actions {
-    gap: 1px;
+    gap: 4px;
   }
 
   .terminal-actions > .icon-btn,
-  .terminal-actions .command-trigger {
-    width: 26px;
+  .terminal-tools .icon-btn,
+  .terminal-tools .command-trigger {
+    width: 28px;
     height: 28px;
     padding: 0;
     justify-content: center;
     border-radius: 7px;
   }
 
-  .terminal-actions [aria-pressed='true'] {
+  .terminal-actions [aria-pressed='true'],
+  .terminal-tools [aria-pressed='true'] {
     background: var(--fill-2);
     color: var(--accent);
   }
 
-  /* 更多菜单保留复制，省下的位置给监控指标。 */
+  .terminal-tools {
+    display: flex;
+    justify-content: space-evenly;
+    border-bottom: 1px solid var(--sep);
+    padding: 2px 0 6px;
+    margin-bottom: 4px;
+  }
+
   .terminal-copy-action {
     display: none;
   }
@@ -67,9 +107,9 @@
     background-color: var(--term-bg);
   }
 
-  /* FitAddon 按挂载点尺寸计算真实列数，留白应收缩挂载点而非挤压网格。 */
+  /* 留白在 xterm 挂载点之外，FitAddon 仍以实际可用区域计算行列数。 */
   .terminal-mount {
-    inset: 16px 8px 12px 20px;
+    inset: 16px 20px;
     padding: 0;
     align-content: start;
   }
@@ -78,25 +118,18 @@
     --mirai-cursor-color: var(--label);
   }
 
-  .server-metrics {
-    flex: 1;
-    gap: 0;
-    padding: 0;
-    padding-left: 8px;
-    border-left: 1px solid var(--sep);
+  .mirai-terminal-cursor::after {
+    border-radius: 2px;
   }
 
-  .server-metric {
-    gap: 8px;
-    height: 36px;
-    padding-inline: 8px;
-    border-radius: 8px;
-    font-size: 10.5px;
-    color: var(--label-3);
-  }
-
-  .server-metric:hover {
-    background: var(--fill-1);
+  @media (prefers-reduced-motion: no-preference) {
+    &:not(.reduce-motion)
+      .mirai-terminal-cursor[data-focused='true'][data-blink='true'] {
+      animation: twilight-blink 1.1s step-end infinite;
+    }
+    &:not(.reduce-motion) .terminal-header [role='status'] .glow {
+      animation: twilight-live 2.4s cubic-bezier(0.32, 0.72, 0, 1) infinite;
+    }
   }
 
   .metrics-details,
@@ -104,53 +137,16 @@
     background: var(--mat-elevated);
   }
 
-  .server-gauge {
-    display: grid;
-    gap: 5px;
-    line-height: 16px;
+  .terminal-metrics {
+    min-width: 20px;
   }
 
-  .server-gauge strong {
-    color: var(--label);
-    font-size: 12px;
-    font-weight: 600;
-  }
-
-  .server-gauge-track {
-    width: 64px;
-    height: 3px;
-    border-radius: 99px;
-    background: var(--fill-2);
-  }
-
-  .server-gauge-track > span {
-    display: block;
-    height: 100%;
-    border-radius: inherit;
-    transition: width 700ms cubic-bezier(0.32, 0.72, 0, 1);
-  }
-
-  .server-analyze {
-    height: 28px;
-    gap: 6px;
-    padding: 0 11px;
-    white-space: nowrap;
-    border-radius: 99px;
-    color: #ff5c9a;
-    font-size: 12px;
-    font-weight: 600;
-  }
-
-  .server-analyze span {
-    background: linear-gradient(
-      90deg,
-      #ff8a3d,
-      #ff3d9a 35%,
-      #a64dff 65%,
-      #3d8bff
-    );
-    background-clip: text;
-    color: transparent;
+  /* 只在 Vue 进出场期间做宽度过渡，拖动面板边界时保持跟手。 */
+  [data-side-pane][class*='transition-']:has(.machine-pane) {
+    transition:
+      width var(--sidebar-motion),
+      opacity var(--sidebar-motion);
+    transform: none;
   }
 
   @container terminal (min-width: 1024px) {
@@ -162,45 +158,9 @@
     }
   }
 
-  /* 详情弹层始终提供所有指标，随终端宽度逐级收起次要数据。 */
-  @container terminal (width < 1152px) {
-    .server-metric[data-metric='uptime'] {
-      display: none;
-    }
-  }
-
-  @container terminal (width < 1000px) {
-    .server-metric:is([data-metric='download'], [data-metric='upload']) {
-      display: none;
-    }
-  }
-
-  @container terminal (width < 890px) {
-    .server-metric[data-metric='disk'] {
-      display: none;
-    }
-  }
-
-  @container terminal (width < 672px) {
-    .server-metric[data-metric='memory'] {
-      display: none;
-    }
-    .server-analyze {
-      width: 28px;
-      justify-content: center;
-      padding: 0;
-    }
-    .server-analyze span {
-      display: none;
-    }
-  }
-
-  @container terminal (500px <= width <= 640px) {
+  @container terminal (480px <= width <= 640px) {
     .terminal-metrics {
       display: flex;
-    }
-    .server-metrics {
-      padding-left: 0;
     }
   }
 
@@ -251,6 +211,14 @@
     display: none;
   }
 
+  /* 单终端已在状态栏提供开关，分屏时仍通过面板自身收起。 */
+  [data-workspace-split-pane]:has(.terminal-panel-toggle)
+    .machine-pane
+    > header
+    > .machine-close {
+    display: none;
+  }
+
   .machine-views {
     display: flex;
     flex: 1;
@@ -275,10 +243,6 @@
 
   .machine-views .seg-active {
     color: var(--label);
-    background: var(--control-selected);
-    box-shadow:
-      0 1px 2px #0003,
-      0 0 0 0.5px var(--control-border);
   }
 
   .machine-beta {
@@ -404,8 +368,7 @@
     }
   }
 
-  /* 监控入口、欢迎图标和输入区沿用同一圈渐变描边。 */
-  .server-analyze,
+  /* AI 面板的欢迎图标和输入区共用渐变描边。 */
   .agent-welcome > :first-child,
   [data-agent-composer] > form {
     position: relative;
@@ -449,7 +412,6 @@
   @media (prefers-reduced-motion: no-preference) {
     &:not(.reduce-motion)
       :is(
-        .server-analyze,
         .agent-welcome > :first-child,
         [data-agent-composer] > form
       )::before {

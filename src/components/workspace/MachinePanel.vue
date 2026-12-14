@@ -12,6 +12,7 @@ import {
   watch,
 } from 'vue'
 import AppIcon from '@/components/ui/AppIcon.vue'
+import AppSegmentGroup from '@/components/ui/AppSegmentGroup.vue'
 import IconButton from '@/components/ui/IconButton.vue'
 import { MACHINE_VIEWS } from '@/constants/workspace'
 import type { MachineViewId } from '@/types'
@@ -143,7 +144,7 @@ watch(
     <header
       class="border-line-soft flex h-10 shrink-0 items-center gap-1 border-b px-2"
     >
-      <div class="machine-views contents">
+      <AppSegmentGroup class="machine-views contents">
         <button
           v-for="item in views"
           :key="item.id"
@@ -165,7 +166,7 @@ watch(
             >BETA</span
           >
         </button>
-      </div>
+      </AppSegmentGroup>
 
       <div class="machine-spacer flex-1" />
 
@@ -178,8 +179,15 @@ watch(
         :aria-pressed="dualPane"
         @click="dualPane = !dualPane"
       />
+      <!-- 保留双栏按钮的空间，避免切到 AI 时分段栏和文字突然变宽。 -->
+      <span
+        v-else-if="!localSettings && skinRuntime.layout === 'twilight'"
+        class="size-6 shrink-0"
+        aria-hidden="true"
+      />
       <IconButton
         icon="lucide:panel-right-close"
+        class="machine-close"
         :size="14"
         :title="t('收起机器面板')"
         @click="$emit('close')"

@@ -453,8 +453,6 @@
       }
 
       &:is([aria-pressed='true'], [aria-selected='true']) {
-        background: var(--control-selected);
-        box-shadow: 0 1px 3px rgb(0 0 0 / 14%);
         color: var(--label);
       }
 

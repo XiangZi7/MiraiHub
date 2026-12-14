@@ -3,6 +3,7 @@ import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { open as openDialog } from '@tauri-apps/plugin-dialog'
 import AppIcon from '@/components/ui/AppIcon.vue'
+import AppSegmentGroup from '@/components/ui/AppSegmentGroup.vue'
 import AppSelect from '@/components/ui/AppSelect.vue'
 import AppSlider from '@/components/ui/AppSlider.vue'
 import AppSwitch from '@/components/ui/AppSwitch.vue'
@@ -203,11 +204,12 @@ function displayValue(field: SettingField): string {
               />
 
               <!-- 暮光模式缩略图和时间格式分段按钮：与下拉框共用选项和保存流程。 -->
-              <div
+              <AppSegmentGroup
                 v-else-if="
                   skinRuntime.layout === 'twilight' &&
                   (field.key === 'colorMode' || field.key === 'timeFormat')
                 "
+                :static="field.key === 'colorMode'"
                 role="group"
                 :aria-label="field.label"
                 :class="
@@ -242,7 +244,7 @@ function displayValue(field: SettingField): string {
                   </span>
                   {{ option.label }}
                 </button>
-              </div>
+              </AppSegmentGroup>
 
               <!-- 设置选项选择：在当前值和候选项中显示图标。 -->
               <AppSelect

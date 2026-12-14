@@ -37,6 +37,13 @@ const TERMINAL_LINE_HEIGHT = 1.4
 // 混合字体同时探测中英文，防止只加载默认空格而遗漏汉仪中文回退字体。
 const FONT_SAMPLE = 'MW汉字'
 
+/** 以当前窗口正在预览的布局为准，非浏览器宿主保持默认网格。 */
+function usesTwilightLayout(): boolean {
+  return (
+    globalThis.document?.documentElement?.dataset?.skinLayout === 'twilight'
+  )
+}
+
 /** 将终端字体设置解析为内置字体和系统等宽字体的回退顺序。 */
 export function terminalFontFamily(): string {
   return resolveTerminalFontFamily(settingsSnapshot().terminalFont)
@@ -102,11 +109,14 @@ export function useXterm(onOptionsChange: () => void) {
     cursor?.reset()
   }
 
-  // 皮肤变化只同步配色，复用 WebGL、字体网格、缓冲区与 SSH 会话，避免文字密度跳变。
+  // 同一布局切换明暗只刷新配色。跨布局切换行距时复用缓冲区、渲染器和会话。
   useEventListener(window, SKIN_CHANGE_EVENT, () => {
     const terminal = term.value
     if (!terminal) return
     terminal.options.theme = rendererTheme()
+    const previousHeight = terminal.options.lineHeight
+    syncFontMetrics(terminal)
+    if (terminal.options.lineHeight !== previousHeight) onOptionsChange()
     cursor?.refresh()
   })
 
@@ -114,7 +124,7 @@ export function useXterm(onOptionsChange: () => void) {
   watch(pixelRatio, () => {
     const terminal = term.value
     if (!terminal?.element?.isConnected) return
-    syncLetterSpacing(terminal)
+    syncFontMetrics(terminal)
     onOptionsChange()
   })
 
@@ -133,7 +143,7 @@ export function useXterm(onOptionsChange: () => void) {
     )
       return
     if (webglAddon) {
-      syncLetterSpacing(terminal)
+      syncFontMetrics(terminal)
       return
     }
     try {
@@ -152,14 +162,14 @@ export function useXterm(onOptionsChange: () => void) {
         stopWebglAlpha?.()
         stopWebglAlpha = undefined
         addon.dispose()
-        syncLetterSpacing(terminal)
+        syncFontMetrics(terminal)
         onOptionsChange()
       })
       terminal.loadAddon(addon)
       webglAddon = addon
       stopWebglAlpha?.()
       stopWebglAlpha = bindWebglAlpha(terminal)
-      syncLetterSpacing(terminal)
+      syncFontMetrics(terminal)
       onOptionsChange()
     } catch {
       /* 不支持 WebGL2 时保留 DOM 渲染。 */
@@ -205,23 +215,38 @@ export function useXterm(onOptionsChange: () => void) {
     }
   }
 
-  /** 补偿 WebGL 的字宽向下取整，按字体与系统缩放贴近原浅色 DOM 网格；普通 fit 复用测量。 */
-  function syncLetterSpacing(terminal: Terminal): void {
-    if (!webglAddon) {
+  /** 暮光按 1.6em 排版。xterm 以实测字形高度为基数，换算为设备像素后再给倍率。 */
+  function syncFontMetrics(terminal: Terminal): void {
+    const twilight = usesTwilightLayout()
+    if (!webglAddon && !twilight) {
       terminal.options.letterSpacing = 0
+      terminal.options.lineHeight = TERMINAL_LINE_HEIGHT
       measuredFont = ''
       return
     }
     const ratio = window.devicePixelRatio || 1
-    const font = `${terminal.options.fontSize}px ${terminal.options.fontFamily}`
-    const key = `${ratio}:${font}`
+    const size = terminal.options.fontSize ?? 13
+    const font = `${size}px ${terminal.options.fontFamily}`
+    const key = `${twilight}:${Boolean(webglAddon)}:${ratio}:${font}`
     if (measuredFont === key) return
     fontContext ??= document.createElement('canvas').getContext('2d')
     if (!fontContext) return
     fontContext.font = font
-    const width = fontContext.measureText('W').width * ratio
+    const metrics = fontContext.measureText('W')
+    const width = metrics.width * ratio
     if (!Number.isFinite(width) || width <= 0) return
-    terminal.options.letterSpacing = Math.round(width) - Math.floor(width)
+    // 字宽取整补偿仅用于 WebGL，DOM 渲染器按原字宽计算。
+    terminal.options.letterSpacing = webglAddon
+      ? Math.round(width) - Math.floor(width)
+      : 0
+    const glyphHeight = Math.ceil(
+      (metrics.fontBoundingBoxAscent + metrics.fontBoundingBoxDescent) * ratio
+    )
+    const rowHeight = Math.round(size * 1.6 * ratio)
+    terminal.options.lineHeight =
+      twilight && glyphHeight > 0
+        ? Math.max(1, rowHeight / glyphHeight)
+        : TERMINAL_LINE_HEIGHT
     measuredFont = key
   }
 
@@ -294,7 +319,7 @@ export function useXterm(onOptionsChange: () => void) {
       !fitAddon
     )
       return false
-    syncLetterSpacing(terminal)
+    syncFontMetrics(terminal)
     fitAddon.fit()
     return true
   }
@@ -353,6 +378,7 @@ export function useXterm(onOptionsChange: () => void) {
     terminal.loadAddon(new Unicode11Addon())
     terminal.unicode.activeVersion = '11'
     loadWebLinks(terminal)
+    if (usesTwilightLayout()) syncFontMetrics(terminal)
     terminal.open(container)
     addon.fit()
     cursor = createTerminalCursor(terminal, () => settings.terminalCursorBlink)

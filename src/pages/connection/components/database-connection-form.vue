@@ -5,6 +5,7 @@ import { computed, onMounted, reactive, shallowRef } from 'vue'
 import AppButton from '@/components/ui/AppButton.vue'
 import AppCheckbox from '@/components/ui/AppCheckbox.vue'
 import AppIcon from '@/components/ui/AppIcon.vue'
+import AppSegmentGroup from '@/components/ui/AppSegmentGroup.vue'
 import AppSelect from '@/components/ui/AppSelect.vue'
 import AppSwitch from '@/components/ui/AppSwitch.vue'
 import AppTextField from '@/components/ui/AppTextField.vue'
@@ -483,7 +484,8 @@ async function saveConnection(): Promise<void> {
     class="flex min-h-0 flex-1 flex-col"
     @submit.prevent="saveConnection"
   >
-    <div
+    <!-- 数据库连接分段栏，按数据库类型展示可配置的区域。 -->
+    <AppSegmentGroup
       class="connection-tabs"
       role="tablist"
       :aria-label="`${databaseLabel} connection settings`"
@@ -508,7 +510,7 @@ async function saveConnection(): Promise<void> {
       >
         {{ t(section.label) }}
       </AppButton>
-    </div>
+    </AppSegmentGroup>
 
     <div class="scroll-thin min-h-0 flex-1 overflow-y-auto px-5 py-4">
       <div

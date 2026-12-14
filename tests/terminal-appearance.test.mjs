@@ -108,7 +108,11 @@ function fixture(t, scheme = 'dark') {
         // 按当前字体串模拟 JetBrains Mono 字宽，统计真实重测而非普通布局调用。
         measureText() {
           measurements++
-          return { width: Number.parseFloat(this.font) * 0.6 }
+          return {
+            width: Number.parseFloat(this.font) * 0.6,
+            fontBoundingBoxAscent: 13,
+            fontBoundingBoxDescent: 4,
+          }
         },
       }),
     }),
@@ -412,6 +416,27 @@ for (const failure of ['返回空上下文', '读取上下文失败']) {
     assert.equal(terminal.options.lineHeight, 1.4)
   })
 }
+
+test('暮光按实际字形高度换算 1.6em 行距，切换皮肤保留缓冲区且可恢复原排版', async t => {
+  const { terminal, pending, changes } = fixture(t)
+  await finishFonts(pending)
+  const original = terminalLayout(terminal)
+  const buffer = terminal.buffer
+  const before = changes()
+  document.documentElement.dataset.skinLayout = 'twilight'
+  window.dispatchEvent(new Event('skin-change'))
+  assert.equal(Math.floor(17 * terminal.options.lineHeight), 21)
+  assert.equal(terminal.options.fontSize, original.fontSize)
+  assert.equal(changes(), before + 1)
+  document.documentElement.dataset.skinScheme = 'light'
+  window.dispatchEvent(new Event('skin-change'))
+  assert.equal(changes(), before + 1)
+  document.documentElement.dataset.skinLayout = ''
+  window.dispatchEvent(new Event('skin-change'))
+  assert.deepEqual(terminalLayout(terminal), original)
+  assert.equal(terminal.buffer, buffer)
+  assert.equal(changes(), before + 2)
+})
 
 test('明暗主题共用 WebGL 与浅色基准排版，切换只更新配色', async t => {
   const created = WebglAddon.created

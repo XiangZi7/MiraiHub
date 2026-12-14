@@ -293,6 +293,13 @@ function isExpanded(groupId: string): boolean {
     : state.collapsed[groupId] === false
 }
 
+/** 橙色提示只标记已打开但尚未连上的会话，未打开的连接不推断主机是否离线。 */
+function hasDisconnectedSession(group: ConnectionGroupView): boolean {
+  return group.items.some(
+    node => props.openIds.has(node.id) && !props.connectedIds.has(node.id)
+  )
+}
+
 // 切换分类时写入当前模式对应的折叠状态，搜索操作不会污染普通列表。
 function toggleGroup(groupId: string): void {
   if (groupReorder.consumeSuppressedClick(groupId)) return
@@ -519,14 +526,19 @@ function runContextAction(action: string): void {
               class="text-txt-3"
             />
             <span class="flex-1 truncate text-left">{{ group.name }}</span>
-            <span class="text-txt-4 shrink-0 text-[10px]">{{
+            <span
+              v-if="twilight && hasDisconnectedSession(group)"
+              class="twilight-status"
+              :title="t('未连接')"
+            />
+            <span class="sidebar-count text-txt-4 shrink-0 text-[10px]">{{
               group.items.length
             }}</span>
           </button>
         </template>
 
         <AppCollapse :open="group.loose || isExpanded(group.id)">
-          <div class="space-y-0.5">
+          <div :class="{ 'space-y-0.5': !twilight || group.loose }">
             <button
               v-for="node in group.items"
               :key="node.id"
@@ -557,7 +569,13 @@ function runContextAction(action: string): void {
               @pointerdown="groupDrag.start($event, node, group)"
             >
               <span
-                v-if="twilight && group.loose"
+                v-if="twilight && !group.loose"
+                class="twilight-status"
+                :class="{ 'is-connected': connectedIds.has(node.id) }"
+                aria-hidden="true"
+              />
+              <span
+                v-else-if="twilight"
                 class="twilight-tile"
               >
                 <AppIcon
@@ -571,11 +589,6 @@ function runContextAction(action: string): void {
                   :size="15"
                 />
               </span>
-              <span
-                v-else-if="twilight"
-                class="twilight-status"
-                :class="{ 'is-connected': connectedIds.has(node.id) }"
-              />
               <DatabaseConnectionIcon
                 v-else-if="isDatabaseConnection(node)"
                 :kind="node.kind"
@@ -615,7 +628,7 @@ function runContextAction(action: string): void {
                 :class="{ 'is-connected': connectedIds.has(node.id) }"
               />
               <span
-                v-if="node.tags.length"
+                v-if="node.tags.length && (!twilight || group.loose)"
                 class="connection-tags-preview"
               >
                 <ConnectionTagBadge
@@ -645,9 +658,14 @@ function runContextAction(action: string): void {
       <button
         v-if="loaded && !groups.length"
         type="button"
-        class="border-line text-txt-4 hover:border-line-strong hover:text-txt-3 w-full rounded-lg border border-dashed px-3 py-4 text-center text-[11px] transition-colors"
+        class="sidebar-create border-line text-txt-4 hover:border-line-strong hover:text-txt-3 w-full rounded-lg border border-dashed px-3 py-4 text-center text-[11px] transition-colors"
         @click="emit('addConnection')"
       >
+        <AppIcon
+          v-if="twilight"
+          name="lucide:circle-plus"
+          :size="15"
+        />
         {{ t('还没有连接，点这里新建') }}
       </button>
     </div>

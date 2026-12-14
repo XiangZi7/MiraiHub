@@ -58,6 +58,8 @@ export const en: Record<string, string> = {
   '内存使用率 {value0}%': 'Memory usage {value0}%',
   '磁盘使用率 {value0}%': 'Disk usage {value0}%',
   '负载 {value0}（{value1} 核）': 'Load {value0} ({value1} cores)',
+  '{count} 核': '1 core | {count} cores',
+  '已运行 {duration}': 'Up {duration}',
   '让 AI 分析': 'Ask AI to analyze',
   '服务器监控快照.txt': 'server-metrics-snapshot.txt',
   '没有可用的 AI 助手，请先连接终端':

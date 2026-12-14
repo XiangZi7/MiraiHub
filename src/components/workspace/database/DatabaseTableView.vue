@@ -21,6 +21,7 @@ import AppConfirmDialog from '@/components/ui/AppConfirmDialog.vue'
 import AppContextMenu from '@/components/ui/AppContextMenu.vue'
 import AppIcon from '@/components/ui/AppIcon.vue'
 import AppInput from '@/components/ui/AppInput.vue'
+import AppSegmentGroup from '@/components/ui/AppSegmentGroup.vue'
 import AppSelect from '@/components/ui/AppSelect.vue'
 import AppTextarea from '@/components/ui/AppTextarea.vue'
 import IconButton from '@/components/ui/IconButton.vue'
@@ -1772,7 +1773,7 @@ watch(
           <template v-if="object.comment"> · {{ object.comment }}</template>
         </span>
       </div>
-      <div
+      <AppSegmentGroup
         class="database-panels scroll-none flex min-w-0 items-center gap-1 overflow-x-auto"
       >
         <AppButton
@@ -1809,7 +1810,7 @@ watch(
             "
           >{{ state.detail.foreignKeys.length }}</span>
         </AppButton>
-      </div>
+      </AppSegmentGroup>
       <div class="flex-1" />
       <DatabaseExportMenu
         :data="exportData"

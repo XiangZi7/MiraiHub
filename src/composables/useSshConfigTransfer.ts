@@ -17,21 +17,24 @@ import {
   type ConnectionSnapshot,
 } from '@/utils/connection-backup'
 
+/** 备份密码与原生端使用相同的 UTF-8 字节数。 */
 function utf8Length(value: string): number {
   return new TextEncoder().encode(value).length
 }
 
+/** 管理 SSH 备份的本地预览与用户确认后的读写操作。 */
 export function useSshConfigTransfer(opened: MaybeRefOrGetter<boolean>) {
   const { settings } = useSettings()
   const state = reactive({
     snapshot: null as ConnectionSnapshot | null,
     loading: false,
-    error: '',
+    loadingSnapshot: false,
     exportBasicOnly: true,
     exportPassword: '',
     selectedExportIds: [] as string[],
     importPath: '',
     importPassword: '',
+    previewStatus: 'idle' as 'idle' | 'reading' | 'locked' | 'ready' | 'failed',
     importPreview: null as SshConfigTransferPreview | null,
     selectedImportIds: [] as string[],
     importCredentials: false,
@@ -65,35 +68,55 @@ export function useSshConfigTransfer(opened: MaybeRefOrGetter<boolean>) {
   )
   const canImportCredentials = computed(() => settings.rememberPasswords)
 
-  async function loadSnapshot(): Promise<void> {
-    state.loading = true
-    state.error = ''
+  let visit = 0
+  let previewRevision = 0
+  let previewTimer: ReturnType<typeof setTimeout> | undefined
+
+  /** 切换文件或关闭窗口时丢弃待触发和正在返回的旧预览。 */
+  function clearPreview(): void {
+    clearTimeout(previewTimer)
+    previewRevision++
+    state.previewStatus = 'idle'
+    state.importPreview = null
+    state.selectedImportIds = []
+    state.importCredentials = false
+    state.importStartupCommands = false
+  }
+
+  /** 读取当前连接用于导出，不阻塞用户选择导入文件。 */
+  async function loadSnapshot(session: number): Promise<void> {
+    state.loadingSnapshot = true
     try {
-      state.snapshot = await connections.backupSnapshot()
+      const snapshot = await connections.backupSnapshot()
+      if (session !== visit) return
+      state.snapshot = snapshot
       state.selectedExportIds = exportItems.value.map(item => item.id)
     } catch (error) {
-      state.error = operations.errorMessage(error)
+      if (session === visit) toast.error(operations.errorMessage(error))
     } finally {
-      state.loading = false
+      if (session === visit) state.loadingSnapshot = false
     }
   }
 
   watch(
     () => toValue(opened),
-    value => {
-      if (!value) {
+    (value, _, onCleanup) => {
+      if (!value) return
+      onCleanup(() => {
+        visit++
+        clearPreview()
+        state.snapshot = null
+        state.selectedExportIds = []
         state.exportPassword = ''
+        state.importPath = ''
         state.importPassword = ''
-        return
-      }
-      state.error = ''
-      state.importPreview = null
-      state.selectedImportIds = []
-      void loadSnapshot()
+      })
+      void loadSnapshot(visit)
     },
     { immediate: true }
   )
 
+  /** 只打包已选连接及其使用的分组与标签。 */
   function selectedSnapshot(): ConnectionSnapshot {
     if (!state.snapshot) throw new Error(i18n.global.t('SSH 配置尚未加载完成'))
     const ids = new Set(state.selectedExportIds)
@@ -122,15 +145,15 @@ export function useSshConfigTransfer(opened: MaybeRefOrGetter<boolean>) {
     }
   }
 
+  /** 校验导出选项后调用原生保存对话框。 */
   async function exportSelected(): Promise<boolean> {
-    if (state.loading) return false
-    state.error = ''
+    if (state.loading || state.loadingSnapshot) return false
     if (!state.selectedExportIds.length) {
-      state.error = i18n.global.t('请至少选择一个 SSH 配置')
+      toast.error(i18n.global.t('请至少选择一个 SSH 配置'))
       return false
     }
     if (!state.exportBasicOnly && utf8Length(state.exportPassword) < 10) {
-      state.error = i18n.global.t('包含密码和私钥时，备份密码至少需要 10 字节')
+      toast.error(i18n.global.t('包含密码和私钥时，备份密码至少需要 10 字节'))
       return false
     }
 
@@ -166,56 +189,89 @@ export function useSshConfigTransfer(opened: MaybeRefOrGetter<boolean>) {
       })
       return true
     } catch (error) {
-      state.error = operations.errorMessage(error)
+      toast.error(operations.errorMessage(error))
       return false
     } finally {
       state.loading = false
     }
   }
 
-  async function chooseImportFile(): Promise<void> {
-    if (state.loading) return
-    const path = await open({
-      title: i18n.global.t('选择 SSH 配置文件'),
-      directory: false,
-      multiple: false,
-      filters: [{ name: i18n.global.t('SSH 配置备份'), extensions: ['json'] }],
-    })
-    if (typeof path !== 'string') return
-    state.importPath = path
-    state.importPreview = null
-    state.selectedImportIds = []
-    state.error = ''
+  /** 兼容资源管理器“复制文件地址”附带的成对引号。 */
+  function normalizedPath(path: string): string {
+    return path.trim().replace(/^"(.+)"$/, '$1')
   }
 
-  async function previewImport(): Promise<void> {
-    if (!state.importPath || state.loading) return
-    state.loading = true
-    state.error = ''
-    state.importPreview = null
+  /** 输入时清空旧文件的密码和选择。完整的本地 JSON 路径停止输入后自动预览。 */
+  function editImportPath(path: string): void {
+    if (state.loading) return
+    clearPreview()
+    state.importPath = path
+    state.importPassword = ''
+    if (/^(?:[a-z]:[\\/]|\/).+\.json$/i.test(normalizedPath(path)))
+      previewTimer = setTimeout(previewImport, 300)
+  }
+
+  /** 文件选择器确认后立即读取，取消选择时保留原有预览。 */
+  async function chooseImportFile(): Promise<void> {
+    if (state.loading) return
+    const session = visit
     try {
-      const preview = await operations.previewSshConfigBackup(
-        state.importPath,
-        state.importPassword
-      )
-      state.importPreview = preview
-      state.selectedImportIds = preview.connections.map(item => item.id)
-      state.importCredentials =
-        preview.includesCredentials && settings.rememberPasswords
-      // 启动命令会在用户下次连接时执行，必须由用户显式选择恢复。
-      state.importStartupCommands = false
+      const path = await open({
+        title: i18n.global.t('选择 SSH 配置文件'),
+        directory: false,
+        multiple: false,
+        filters: [
+          { name: i18n.global.t('SSH 配置备份'), extensions: ['json'] },
+        ],
+      })
+      if (session !== visit || typeof path !== 'string') return
+      state.importPath = path
+      state.importPassword = ''
+      await previewImport()
     } catch (error) {
-      state.error = operations.errorMessage(error)
-    } finally {
-      state.loading = false
+      if (session === visit) toast.error(operations.errorMessage(error))
     }
   }
 
+  /** 只读取备份元数据，密码由用户确认后再提交，过期响应不能覆盖新文件。 */
+  async function previewImport(): Promise<void> {
+    const path = normalizedPath(state.importPath)
+    if (!path || state.loading || !toValue(opened)) return
+    clearPreview()
+    const revision = previewRevision
+    state.importPath = path
+    state.previewStatus = 'reading'
+    try {
+      const preview = await operations.previewSshConfigBackup(
+        path,
+        state.importPassword
+      )
+      if (revision !== previewRevision) return
+      state.importPreview = preview
+      state.previewStatus = 'ready'
+      state.selectedImportIds = preview.connections.map(item => item.id)
+      state.importCredentials =
+        preview.includesCredentials && settings.rememberPasswords
+    } catch (error) {
+      if (revision !== previewRevision) return
+      const message = operations.errorMessage(error)
+      // 原生端对加密备份的空密码返回长度校验错误，普通文件无需额外填写密码。
+      const needsPassword = message === '备份密码需为 10–1024 字节'
+      state.previewStatus =
+        needsPassword || state.importPassword ? 'locked' : 'failed'
+      if (!needsPassword || state.importPassword)
+        toast.error({
+          title: i18n.global.t('读取配置失败'),
+          description: message,
+        })
+    }
+  }
+
+  /** 用户确认后再导入所选配置，跳过已有 ID，启动命令始终需要显式勾选。 */
   async function importSelected(): Promise<boolean> {
     if (!state.importPreview || state.loading) return false
-    state.error = ''
     if (!state.selectedImportIds.length) {
-      state.error = i18n.global.t('请至少选择一个 SSH 配置')
+      toast.error(i18n.global.t('请至少选择一个 SSH 配置'))
       return false
     }
     state.loading = true
@@ -270,7 +326,7 @@ export function useSshConfigTransfer(opened: MaybeRefOrGetter<boolean>) {
       })
       return true
     } catch (error) {
-      state.error = operations.errorMessage(error)
+      toast.error(operations.errorMessage(error))
       return false
     } finally {
       state.loading = false
@@ -282,6 +338,7 @@ export function useSshConfigTransfer(opened: MaybeRefOrGetter<boolean>) {
     exportItems,
     canImportCredentials,
     exportSelected,
+    editImportPath,
     chooseImportFile,
     previewImport,
     importSelected,

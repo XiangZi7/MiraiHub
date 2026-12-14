@@ -325,6 +325,22 @@ defineExpose({
             </template>
             <template
               v-if="pane.id === ROOT_PANE_ID"
+              #panel
+            >
+              <IconButton
+                class="terminal-panel-toggle"
+                :icon="
+                  machineOpen
+                    ? 'lucide:panel-right-close'
+                    : 'lucide:panel-right-open'
+                "
+                :title="machineOpen ? t('收起机器面板') : t('展开机器面板')"
+                :aria-pressed="machineOpen"
+                @click="machineOpen = !machineOpen"
+              />
+            </template>
+            <template
+              v-if="pane.id === ROOT_PANE_ID"
               #actions
             >
               <!-- 平铺时各格等分，横竖排切换看不出效果，先收起 -->

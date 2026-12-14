@@ -1,6 +1,66 @@
 /* 颜色与材质来自 skins/twilight/skin.css，退出该布局时不影响其他皮肤。 */
 :root[data-skin-layout='twilight'] {
   background: var(--color-canvas);
+  --sidebar-motion: 400ms cubic-bezier(0.18, 0.78, 0.2, 1);
+  /* 参考侧栏的无回弹弹簧，旧版 WebView 使用上方近似曲线。 */
+  @supports (transition-timing-function: linear(0, 1)) {
+    --sidebar-motion: 400ms
+      linear(
+        0,
+        0.0788,
+        0.2361,
+        0.403,
+        0.5509,
+        0.6711,
+        0.7638,
+        0.8329,
+        0.8832,
+        0.9191,
+        0.9445,
+        0.9621,
+        0.9743,
+        0.9827,
+        0.9884,
+        0.9922,
+        0.9948,
+        0.9965,
+        0.9977,
+        0.9985,
+        1
+      );
+  }
+
+  /* 让 WebView 下的系统材质透出来。壁纸只提供环境光，窗口与内容面板分层着色。
+     浏览器仍使用完整壁纸，纯色材质不透出桌面。 */
+  &.is-tauri:not(.material-solid) {
+    background: transparent;
+    --skin-wallpaper-strength: calc(
+      24% - var(--window-background-fade, 0%) * 0.24
+    );
+    --mat-window: color-mix(in srgb, var(--color-window) 84%, transparent);
+    --mat-content: color-mix(
+      in srgb,
+      var(--color-pane),
+      transparent calc(32% + var(--window-background-fade, 0%) * 0.48)
+    );
+
+    .workspace-window,
+    .dialog-window {
+      background: transparent;
+    }
+
+    .dialog-window::before {
+      background: color-mix(
+        in srgb,
+        color-mix(
+          in srgb,
+          var(--sheet),
+          transparent var(--window-background-fade, 0%)
+        ),
+        var(--color-canvas) var(--window-background-fill, 0%)
+      );
+    }
+  }
 
   body {
     font-family: var(--preferred-ui-font, var(--ui-font));
@@ -21,11 +81,11 @@
     position: relative;
     display: grid;
     grid-template-columns: auto auto minmax(0, 1fr);
-    grid-template-rows: 44px minmax(0, 1fr);
+    grid-template-rows: 36px minmax(0, 1fr);
     flex: 1;
     min-height: 0;
     margin: min(1.6vw, 24px);
-    padding: 8px;
+    padding: 0 8px 8px;
     overflow: hidden;
     border-radius: 22px;
     background: color-mix(
@@ -53,11 +113,13 @@
 
   .workspace-sidebar {
     grid-area: 1 / 1 / 3 / 2;
+    min-width: 0;
+    margin-top: 8px;
   }
 
   .workspace-body > .app-resize-handle {
     grid-area: 1 / 2 / 3 / 3;
-    margin: 0;
+    margin: 8px 0 0 -8px;
   }
 
   .workspace-main {
@@ -107,20 +169,33 @@
     grid-area: 1 / 3;
     gap: 4px;
     min-width: 0;
-    height: 44px;
+    height: 100%;
     border: 0;
     padding: 0;
     background: transparent;
   }
 
-  .workspace-window-controls {
-    align-self: start;
-    height: 52px;
-    margin: -8px -8px 0 4px;
+  .sidebar-toggle-enter-active,
+  .sidebar-toggle-leave-active {
+    overflow: hidden;
+    transition:
+      width var(--sidebar-motion),
+      margin-right var(--sidebar-motion),
+      opacity 180ms ease;
 
-    button {
-      padding-top: 8px;
+    svg {
+      flex-shrink: 0;
     }
+  }
+  .sidebar-toggle-enter-from,
+  .sidebar-toggle-leave-to {
+    width: 0;
+    margin-right: -4px;
+    opacity: 0;
+  }
+
+  .workspace-window-controls {
+    margin: 0 -8px 0 4px;
 
     button:hover {
       background: var(--fill-2);
@@ -182,8 +257,13 @@
     font-family: inherit;
   }
 
-  #workspace-title-tabs {
+  #workspace-title-tabs,
+  #workspace-title-tabs > [data-workspace-tab-bar] {
     height: 100%;
+  }
+
+  #workspace-title-tabs .tab-item {
+    height: 28px;
   }
 
   [data-workspace-tab-bar] {
@@ -247,36 +327,50 @@
   /* 主侧栏 */
   .app-sidebar {
     position: relative;
+    margin-right: 8px;
     border: none;
     border-radius: 13px;
-    background: var(--mat-sidebar);
-    box-shadow: 0 1px 2px rgb(0 0 0 / 10%);
+    background:
+      linear-gradient(
+        152deg,
+        color-mix(in srgb, var(--accent) 6%, transparent),
+        transparent 38%
+      ),
+      var(--mat-sidebar);
+    box-shadow: 0 2px 6px rgb(0 0 0 / 9%);
     isolation: isolate;
+    transition:
+      width var(--sidebar-motion),
+      margin-right var(--sidebar-motion),
+      opacity var(--sidebar-motion);
 
-    &.is-collapsed {
-      max-width: 0;
+    /* 和参考实现一样，只裁切外层，折叠时连接名、标签和标题不会被逐字挤压。 */
+    > * {
+      width: var(--sidebar-width);
+    }
+
+    &[inert] {
+      margin-right: 0;
+      opacity: 0;
     }
 
     > .scroll-thin {
-      padding: 0 10px 12px;
+      padding: 0 9px 12px;
+      overflow-x: hidden;
     }
 
     nav {
-      margin: 0 0 14px;
+      display: grid;
+      gap: 2px;
+      margin: 3px 0 20px;
       position: relative;
 
       &::after {
         position: absolute;
         content: '';
-        inset: auto 6px -11px;
+        inset: auto 6px -12px;
         height: 1px;
         background: var(--sep);
-      }
-
-      .nav-item > svg {
-        width: 16px;
-        height: 16px;
-        color: var(--accent);
       }
     }
 
@@ -285,43 +379,112 @@
       display: flex;
       align-items: center;
       height: 28px;
-      padding: 6px 4px 0 8px;
+      padding: 2px 4px 0 9px;
       text-transform: none;
-      letter-spacing: 0;
-      color: var(--label-3);
+      letter-spacing: 0.035em;
+      color: color-mix(in srgb, var(--label-2) 70%, var(--label-3));
       font-size: 11px;
       line-height: 14px;
     }
 
     .nav-item {
-      height: 28px;
-      padding: 0 8px;
+      height: 32px;
+      padding: 0 10px;
       margin: 0;
-      gap: 8px;
-      color: var(--label);
-      border-radius: 7px;
+      gap: 10px;
+      color: color-mix(in srgb, var(--label) 62%, var(--label-2));
+      border-radius: 8px;
+
+      &:hover {
+        background-color: var(--fill-1);
+        color: var(--label);
+      }
     }
 
-    .nav-item-active {
-      background: var(--fill-2);
-      box-shadow: inset 0 0 0 0.5px var(--sep);
+    nav .nav-item {
+      position: relative;
+      height: 34px;
+      font-weight: 500;
+
+      > svg {
+        width: 16px;
+        height: 16px;
+        color: var(--label-2);
+      }
+    }
+
+    nav .nav-item-active {
+      color: var(--label);
+      background: linear-gradient(
+        100deg,
+        color-mix(in srgb, var(--accent) 21%, var(--fill-1)),
+        var(--fill-2)
+      );
+      box-shadow:
+        inset 0 0 0 1px color-mix(in srgb, var(--accent) 11%, var(--sep)),
+        inset 0 1px var(--rim-mid);
+      > svg {
+        color: var(--accent);
+      }
+      .sidebar-count {
+        color: var(--label);
+        background: color-mix(in srgb, var(--accent) 18%, var(--fill-1));
+      }
+    }
+
+    .sidebar-count {
+      flex: none;
+      min-width: 20px;
+      border-radius: 5px;
+      padding: 0 5px;
+      font: 500 11px/17px var(--font-sans);
+      font-variant-numeric: tabular-nums;
+      text-align: center;
+      color: var(--label-2);
+      background-color: var(--fill-1);
     }
 
     .sidebar-group-draggable {
       gap: 6px;
-      padding-left: 4px;
-      svg:first-child {
+      padding-inline: 4px 8px;
+      height: 28px;
+      border-radius: 7px;
+      color: var(--label);
+      font-size: 13px;
+      line-height: 18px;
+
+      > svg:first-child {
         color: var(--label-3);
         width: 12px;
+        height: 12px;
+        stroke-width: 2.4;
+        transition-duration: 200ms;
+        transition-timing-function: cubic-bezier(0.32, 0.72, 0, 1);
       }
-      svg:nth-child(2) {
+      > svg:nth-child(2) {
         color: var(--accent);
         width: 15px;
         height: 15px;
       }
-      > span:last-child {
+      .twilight-status {
+        background: var(--sys-orange);
+      }
+      .sidebar-count {
+        min-width: 0;
+        padding: 0;
+        background: transparent;
         color: var(--label-3);
+        font: inherit;
         font-size: 12px;
+        line-height: 16px;
+        font-variant-numeric: tabular-nums;
+      }
+    }
+
+    @media (prefers-reduced-motion: no-preference) {
+      .sidebar-group-draggable + .app-collapse {
+        transition-duration: 240ms;
+        transition-timing-function: cubic-bezier(0.32, 0.72, 0, 1);
       }
     }
 
@@ -329,68 +492,139 @@
       margin: 0;
     }
 
-    .sidebar-group-list > button {
+    .sidebar-create {
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      gap: 7px;
+      min-height: 46px;
+      padding: 6px;
+      font-size: 12px;
+      background: var(--fill-1);
       color: var(--label-2);
+      border: 1px solid var(--sep);
+
+      > svg {
+        color: var(--accent);
+      }
+      &:hover {
+        color: var(--label);
+        background: var(--fill-2);
+        border-color: var(--sep-strong);
+      }
     }
 
-    .connection-node {
-      padding-block: 0;
+    /* 分组内保持单行，悬停或键盘聚焦时再显示地址，长地址给名称留出空间。 */
+    .connection-node:not(.is-loose) {
       min-height: 26px;
       height: 26px;
+      padding: 0 8px 0 29px;
       border-radius: 7px;
-      padding-left: 29px;
+      gap: 8px;
+      color: var(--label-2);
+      font-size: 12px;
+      line-height: 16px;
+      transition-duration: 150ms;
 
-      &:hover {
+      .twilight-status {
+        box-shadow: none;
+      }
+      .connection-info {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+      .connection-info > :first-child {
+        flex: 1;
+        color: inherit;
+        font-size: inherit;
+      }
+      .connection-info > :nth-child(2) {
+        display: none;
+        max-width: 55%;
+        margin: 0;
+        color: var(--label-3);
+        font-size: 10.5px;
+        line-height: 14px;
+      }
+      &:is(:hover, :focus-visible) {
+        color: var(--label);
+        background: var(--fill-1);
+        .connection-info > :nth-child(2) {
+          display: block;
+        }
+      }
+      &[aria-current='true'],
+      &.nav-item-active {
+        color: var(--label);
+        background: var(--fill-2);
+      }
+    }
+
+    .connection-node.is-loose {
+      padding-block: 5px;
+      min-height: 42px;
+      border-radius: 8px;
+      padding-left: 10px;
+      position: relative;
+      gap: 10px;
+
+      &:is(:hover, :focus-visible) {
         background: var(--fill-1);
       }
 
       &[aria-current='true'],
       &.nav-item-active {
-        background: var(--fill-2);
+        background: color-mix(in srgb, var(--accent) 12%, var(--fill-2));
+        box-shadow: inset 0 0 0 0.5px var(--sep-strong);
+      }
+
+      &[aria-current='true']::before {
+        position: absolute;
+        content: '';
+        left: 2px;
+        height: 15px;
+        width: 3px;
+        border-radius: 3px;
+        background: var(--accent);
       }
 
       .connection-info > :first-child {
-        font-size: 12px;
-        line-height: 18px;
-        color: var(--label-2);
+        font-size: 13px;
+        font-weight: 500;
+        line-height: 17px;
+        color: var(--label);
       }
 
       .connection-info > :nth-child(2) {
-        color: var(--label-3);
-        margin: 0;
+        color: var(--label-2);
+        margin-top: 1px;
         font-size: 10.5px;
         line-height: 14px;
       }
+    }
 
-      &:not(.is-loose) {
-        margin: 0;
-        .connection-info {
-          display: flex;
-          align-items: center;
-          gap: 6px;
-          > :nth-child(2) {
-            display: none;
-          }
-        }
+    .sidebar-footer {
+      gap: 6px;
+      padding: 10px;
+      background: linear-gradient(180deg, var(--rim-mid), transparent);
 
-        &:hover .connection-info > :nth-child(2) {
-          display: block;
-          max-width: 54%;
-          margin-left: auto;
+      .btn {
+        height: 32px;
+        font-size: 12px;
+        color: var(--label);
+        border-color: var(--sep-strong);
+        background: var(--fill-2);
+        box-shadow:
+          inset 0 1px var(--rim-mid),
+          0 1px 3px #0001;
+        &:hover {
+          background: var(--fill-3);
         }
       }
-
-      &.is-loose {
-        border-radius: 8px;
-        height: 42px;
-        padding-left: 8px;
-        gap: 10px;
-
-        .connection-info > :first-child {
-          color: var(--label);
-          font-weight: 500;
-          font-size: 13px;
-        }
+      .icon-btn {
+        width: 30px;
+        height: 30px;
       }
     }
   }
@@ -398,15 +632,22 @@
   .twilight-sidebar-heading {
     display: flex;
     align-items: center;
-    gap: 6px;
-    padding: 0 8px 0 15px;
-    height: 44px;
+    gap: 5px;
+    padding: 0 9px 0 14px;
+    height: 36px;
     flex-shrink: 0;
 
-    .twilight-app-icon {
-      width: 22px;
-      height: 22px;
-      border-radius: 5px;
+    h1 {
+      padding-left: 3px;
+    }
+
+    .brand-wordmark {
+      width: 72px;
+    }
+
+    .icon-btn {
+      width: 25px;
+      height: 25px;
     }
   }
 
@@ -463,19 +704,25 @@
 
     &.is-connected {
       background: var(--sys-green);
+      box-shadow: 0 0 6px color-mix(in srgb, var(--sys-green) 55%, transparent);
     }
   }
 
   .connection-list-tools {
-    margin: 0;
+    margin: 0 0 4px;
     > div {
-      min-height: 28px;
+      min-height: 32px;
       margin: 0;
     }
     .icon-btn {
       width: 21px;
       height: 22px;
-      opacity: 0;
+      color: var(--label-2);
+      opacity: 0.78;
+      transition:
+        opacity 150ms,
+        background-color 150ms,
+        color 150ms;
     }
     &:is(:hover, :focus-within) .icon-btn {
       opacity: 1;

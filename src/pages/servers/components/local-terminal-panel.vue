@@ -286,6 +286,19 @@ defineExpose({
           @reconnect="reconnect"
           @disconnect="disconnect"
         >
+          <template #panel>
+            <IconButton
+              class="terminal-panel-toggle"
+              :icon="
+                sideOpen
+                  ? 'lucide:panel-right-close'
+                  : 'lucide:panel-right-open'
+              "
+              :title="sideOpen ? t('收起机器面板') : t('展开机器面板')"
+              :aria-pressed="sideOpen"
+              @click="toggleSidePane(sideView)"
+            />
+          </template>
           <IconButton
             icon="lucide:folder-open"
             :size="14"

@@ -6,6 +6,8 @@ import AppConfirmDialog from '@/components/ui/AppConfirmDialog.vue'
 import AppContextMenu from '@/components/ui/AppContextMenu.vue'
 import AppIcon from '@/components/ui/AppIcon.vue'
 import AppCollapse from '@/components/ui/AppCollapse.vue'
+import BrandLogo from '@/components/ui/BrandLogo.vue'
+import BrandWordmark from '@/components/ui/BrandWordmark.vue'
 import IconButton from '@/components/ui/IconButton.vue'
 import { useConnections } from '@/composables/useConnections'
 import { useSettings } from '@/composables/useSettings'
@@ -120,6 +122,16 @@ const addMenuItems = computed<ContextMenuItem[]>(() => [
 const currentGroupKind = computed(() => NAV_GROUP_KIND[active.value])
 const projectGroups = computed(() => groupsFor(currentGroupKind.value))
 const twilight = computed(() => skinRuntime.layout === 'twilight')
+// 原布局收成图标栏，暮光侧栏则整块滑出，内层列表保持原宽和滚动位置。
+const iconRail = computed(() => collapsed.value && !twilight.value)
+const sidebarStyle = computed(() => ({
+  '--sidebar-width': `${width.value}px`,
+  width: iconRail.value
+    ? '3.25rem'
+    : collapsed.value
+      ? '0px'
+      : 'var(--sidebar-width)',
+}))
 // 按工作区的实际连接类型计数，包含本地终端与远程桌面。
 const connectionCounts = computed(() => {
   const counts = { ssh: 0, database: 0, docker: 0 }
@@ -355,8 +367,8 @@ async function confirmRemoval(): Promise<void> {
   <aside
     class="app-sidebar"
     :inert="twilight && collapsed"
-    :class="{ 'is-collapsed': collapsed }"
-    :style="{ width: collapsed ? '3.25rem' : `${width}px` }"
+    :class="{ 'is-collapsed': iconRail }"
+    :style="sidebarStyle"
     :aria-label="t('主侧边栏')"
   >
     <!-- 顶部工具条 -->
@@ -366,14 +378,11 @@ async function confirmRemoval(): Promise<void> {
       data-tauri-drag-region
       @dblclick.self="toggleMaximizeWindow()"
     >
-      <span class="twilight-app-icon pointer-events-none"
-        ><AppIcon
-          name="lucide:infinity"
-          :size="15"
-      /></span>
-      <strong class="pointer-events-none flex-1 text-[13px] font-semibold"
-        >MiraiHub</strong
-      >
+      <BrandLogo :size="24" />
+      <h1 class="pointer-events-none flex-1">
+        <span class="sr-only">MiraiHub</span>
+        <BrandWordmark />
+      </h1>
       <IconButton
         icon="lucide:layout-grid"
         :title="t('恢复默认布局')"
@@ -382,6 +391,7 @@ async function confirmRemoval(): Promise<void> {
       <IconButton
         icon="lucide:panel-left"
         :title="t('折叠侧栏')"
+        :aria-expanded="!collapsed"
         @click="collapsed = true"
       />
     </div>
@@ -416,11 +426,11 @@ async function confirmRemoval(): Promise<void> {
     <div
       :class="[
         'scroll-thin flex-1 overflow-y-auto py-3',
-        collapsed ? 'px-1.5' : 'px-2',
+        iconRail ? 'px-1.5' : 'px-2',
       ]"
     >
       <!-- 工作区 -->
-      <AppCollapse :open="!collapsed">
+      <AppCollapse :open="!iconRail">
         <p class="group-label mb-1.5">{{ t('Workspace') }}</p>
       </AppCollapse>
       <nav class="space-y-0.5">
@@ -432,11 +442,11 @@ async function confirmRemoval(): Promise<void> {
           :class="
             cn(
               'nav-item w-full',
-              collapsed && 'justify-center px-0',
+              iconRail && 'justify-center px-0',
               active === item.id && 'nav-item-active'
             )
           "
-          :title="collapsed ? translateLabel(item.label) : undefined"
+          :title="iconRail ? translateLabel(item.label) : undefined"
         >
           <AppIcon
             :name="item.icon"
@@ -445,19 +455,19 @@ async function confirmRemoval(): Promise<void> {
           />
           <span
             class="sidebar-label"
-            :aria-hidden="collapsed"
+            :aria-hidden="iconRail"
             >{{ translateLabel(item.label) }}</span
           >
           <span
             v-if="twilight"
-            class="text-txt-3 ml-auto text-xs tabular-nums"
+            class="sidebar-count ml-auto tabular-nums"
           >
             {{ connectionCounts[NAV_GROUP_KIND[item.id]] }}
           </span>
         </RouterLink>
       </nav>
 
-      <AppCollapse :open="!collapsed">
+      <AppCollapse :open="!iconRail">
         <SidebarProjects
           :kind="currentGroupKind"
           :label="groupsLabel"
@@ -489,14 +499,14 @@ async function confirmRemoval(): Promise<void> {
     <!-- 底部操作 -->
     <div
       :class="[
-        'border-line-soft flex shrink-0 items-center gap-2 border-t',
-        collapsed ? 'flex-col p-1.5' : 'p-2.5',
+        'sidebar-footer border-line-soft flex shrink-0 items-center gap-2 border-t',
+        iconRail ? 'flex-col p-1.5' : 'p-2.5',
       ]"
     >
       <button
         type="button"
-        :class="['btn', collapsed ? 'size-7 px-0' : 'flex-1']"
-        :title="collapsed ? t('Add Connection') : undefined"
+        :class="['btn', iconRail ? 'size-7 px-0' : 'flex-1']"
+        :title="iconRail ? t('Add Connection') : undefined"
         aria-haspopup="menu"
         :aria-expanded="state.addMenuOpen"
         @click="openAddMenu"
@@ -507,7 +517,7 @@ async function confirmRemoval(): Promise<void> {
         />
         <span
           class="sidebar-label"
-          :aria-hidden="collapsed"
+          :aria-hidden="iconRail"
           >{{ t('Add Connection') }}</span
         >
       </button>

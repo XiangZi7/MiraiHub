@@ -382,13 +382,15 @@ useEventListener(window, 'keydown', (event: KeyboardEvent) => {
           </h1>
         </div>
 
-        <template v-if="twilight && sidebarCollapsed">
+        <Transition name="sidebar-toggle">
           <IconButton
+            v-if="twilight && sidebarCollapsed"
             icon="lucide:panel-left"
             :title="t('展开侧栏')"
+            :aria-expanded="false"
             @click="sidebarCollapsed = false"
           />
-        </template>
+        </Transition>
         <NavigationControls :chevrons="twilight" />
         <!-- 单组标签与搜索共用标题栏，分屏时各组仍保留各自的可拖动标签。 -->
         <div
