@@ -74,7 +74,6 @@
           0 0 0 3px color-mix(in srgb, var(--accent) 28%, transparent),
           inset 0 0 0 0.5px var(--accent);
       }
-
     }
 
     .icon-btn {
@@ -602,6 +601,19 @@
     font-size: 12px;
     line-height: 16px;
 
+    /* 整行吸顶并共享一个玻璃层；列宽手柄仍以各自的单元格定位。 */
+    .database-glass-header--sticky {
+      position: sticky;
+      top: 0;
+      z-index: 10;
+
+      > tr > th {
+        position: relative;
+        top: auto;
+        z-index: auto;
+      }
+    }
+
     thead th {
       height: 32px;
       padding-block: 0;
@@ -610,6 +622,14 @@
       background-color: var(--mat-header);
       font-weight: 600;
     }
+  }
+
+  &:is(.material-solid, .reduce-motion)
+    :is(.database-grid, .docker-container-list)
+    thead
+    th {
+    background-color: var(--color-canvas);
+    background-color: oklch(from var(--mat-header) l c h);
   }
 
   .database-grid {
@@ -972,6 +992,10 @@
 }
 
 /* prettier-ignore */
-:root[data-skin-layout=twilight]:not(.material-solid, .reduce-motion) :is(.database-grid, .docker-container-list) thead th {
+:root[data-skin-layout=twilight] :is(.database-grid, .docker-container-list) .database-glass-header--sticky > tr > th {
+  backdrop-filter: none;
+}
+/* prettier-ignore */
+:root[data-skin-layout=twilight]:not(.material-solid, .reduce-motion) :is(.database-grid, .docker-container-list) .database-glass-header--sticky {
   backdrop-filter: blur(18px) saturate(180%);
 }

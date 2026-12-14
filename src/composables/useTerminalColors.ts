@@ -146,12 +146,25 @@ export function useTerminalColors(
       >()
       let frame = 0
       let disposed = false
+      let inViewport = false
+      let canPaint = false
       let renderedTheme = terminal.options.theme
       let palette = new Map<Role, string>()
 
       /** 合并输出、回滚及主题切换的请求，同一帧只刷新一次。 */
       function schedule(): void {
-        if (!frame && !disposed) frame = requestAnimationFrame(render)
+        if (canPaint && !frame && !disposed)
+          frame = requestAnimationFrame(render)
+      }
+
+      /** 隐藏标签仍接收 xterm 输出，恢复时按最新缓冲区和主题补色一次。 */
+      function syncVisibility(): void {
+        canPaint = inViewport && !globalThis.document?.hidden
+        if (canPaint) schedule()
+        else if (frame) {
+          cancelAnimationFrame(frame)
+          frame = 0
+        }
       }
 
       /** 查询同一会话中的目录。并发刷新复用结果，迟到的响应只在原会话生效。 */
@@ -215,6 +228,7 @@ export function useTerminalColors(
       /** 给提示符补色，并只在已提交的列表命令范围内给文件名补色。 */
       function render(): void {
         frame = 0
+        if (!canPaint || disposed) return
         const { active: buffer } = terminal!.buffer
         const visible = new Set<number>()
         const theme = terminal!.options.theme
@@ -284,13 +298,34 @@ export function useTerminalColors(
           if (renderedTheme !== terminal.options.theme) schedule()
         }),
       ]
+
+      // 只在终端进出可视区域时更新状态，输出事件无需逐次读取 DOM 布局。
+      let observer: IntersectionObserver | undefined
+      if (terminal.element && typeof IntersectionObserver !== 'undefined') {
+        observer = new IntersectionObserver(entries => {
+          inViewport = entries.at(-1)?.isIntersecting ?? false
+          syncVisibility()
+        })
+        observer.observe(terminal.element)
+      } else {
+        inViewport = true
+      }
+      globalThis.document?.addEventListener?.(
+        'visibilitychange',
+        syncVisibility
+      )
       cleanup(() => {
         disposed = true
+        observer?.disconnect()
+        globalThis.document?.removeEventListener?.(
+          'visibilitychange',
+          syncVisibility
+        )
         cancelAnimationFrame(frame)
         for (const listener of listeners) listener.dispose()
         for (const { marker } of painted.values()) marker.dispose()
       })
-      schedule()
+      syncVisibility()
     },
     { immediate: true }
   )

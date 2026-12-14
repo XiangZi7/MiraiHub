@@ -44,6 +44,27 @@ function usesTwilightLayout(): boolean {
   )
 }
 
+/** 只等待影响当前终端的宽度过渡。拖拽分隔条、切换标签和调整窗口时仍实时适配。 */
+function panelTransition(element: HTMLElement): Animation | undefined {
+  const sidebar = element
+    .closest('.workspace-shell')
+    ?.querySelector('.app-sidebar')
+  const sidePane = element
+    .closest('[data-workspace-split-pane]')
+    ?.querySelector('[data-side-pane]')
+  for (const panel of [sidebar, sidePane]) {
+    const transition = panel
+      ?.getAnimations()
+      .find(
+        animation =>
+          'transitionProperty' in animation &&
+          animation.transitionProperty === 'width' &&
+          animation.playState === 'running'
+      )
+    if (transition) return transition
+  }
+}
+
 /** 将终端字体设置解析为内置字体和系统等宽字体的回退顺序。 */
 export function terminalFontFamily(): string {
   return resolveTerminalFontFamily(settingsSnapshot().terminalFont)
@@ -89,9 +110,11 @@ export function useXterm(onOptionsChange: () => void) {
   let rendererRevision = 0
   let fontContext: CanvasRenderingContext2D | null | undefined
   let measuredFont = ''
+  let pendingFit: Animation | undefined
   let cursor: ReturnType<typeof createTerminalCursor>
   const cursorDisposables: IDisposable[] = []
   onScopeDispose(() => {
+    pendingFit = undefined
     cursorDisposables.forEach(item => item.dispose())
     stopWebglAlpha?.()
     stopWebglAlpha = undefined
@@ -314,11 +337,25 @@ export function useXterm(onOptionsChange: () => void) {
   function fit(): boolean {
     const terminal = term.value
     if (
+      pendingFit ||
       !terminal?.element?.clientWidth ||
       !terminal.element.clientHeight ||
       !fitAddon
     )
       return false
+    // 宽度动画会逐帧通知 ResizeObserver。只在收放结束后重排缓冲区、重建画布并同步 PTY。
+    const transition = usesTwilightLayout() && panelTransition(terminal.element)
+    if (transition) {
+      pendingFit = transition
+      const resume = () => {
+        if (pendingFit !== transition) return
+        pendingFit = undefined
+        if (term.value === terminal) onOptionsChange()
+      }
+      // 反向折叠会取消原过渡，下一帧重新检查最新的动画。
+      void transition.finished.then(resume, resume)
+      return false
+    }
     syncFontMetrics(terminal)
     fitAddon.fit()
     return true

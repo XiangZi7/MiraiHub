@@ -12,7 +12,7 @@ import { skinRuntime } from '@/utils/skin-runtime'
       :style="{
         backgroundImage: `url(${JSON.stringify(skinRuntime.background)})`,
         opacity: skinRuntime.opacity,
-        filter: `blur(${skinRuntime.blur}px)`,
+        '--wallpaper-blur': `${skinRuntime.blur}px`,
         backgroundSize: skinRuntime.fit,
         backgroundPosition: skinRuntime.position,
         inset: skinRuntime.blur ? `-${skinRuntime.blur * 2}px` : '0',
@@ -30,6 +30,7 @@ import { skinRuntime } from '@/utils/skin-runtime'
   background-position: center;
   background-size: cover;
   background-repeat: no-repeat;
+  filter: blur(var(--wallpaper-blur));
   transition:
     opacity 360ms ease,
     filter 200ms ease;

@@ -33,6 +33,7 @@ const load = sourceLoader(
   },
   [
     'src/components/workspace/SidebarProjects.vue',
+    'src/components/ui/AppCollapse.vue',
     'src/pages/connection/components/connection-tag-editor.vue',
     'src/components/workspace/WorkspaceTabBar.vue',
     'src/components/workspace/WorkspaceSplitNode.vue',
@@ -239,6 +240,67 @@ test('server search temporarily expands matches and restores manual group foldin
   await nextTick()
   assert.equal(group('a').props['aria-expanded'], false)
   assert.equal(group('b').props['aria-expanded'], true)
+})
+
+test('暮光分组只在展开及收起过渡中保留连接，快速重开与搜索不丢失选中项', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const { skinRuntime } = await load('src/utils/skin-state.ts')
+  const previous = skinRuntime.layout
+  skinRuntime.layout = 'twilight'
+  t.after(() => { skinRuntime.layout = previous })
+  const groups = [{
+    id: 'group',
+    name: 'Group',
+    kind: 'ssh',
+    items: [{ ...connection('server', 'Server'), kind: 'ssh' }],
+  }]
+  const root = mount({
+    render: () => h(SidebarProjects, {
+      label: 'Servers',
+      kind: 'ssh',
+      groups,
+      loaded: true,
+      activeId: 'server',
+      connectedIds: new Set(),
+      openIds: new Set(),
+    }),
+  }, t)
+  const find = key => all(root).find(el => el.props[key])
+  const toggle = async () => {
+    find('data-reorderable-connection-group-id').props.onClick()
+    await nextTick()
+  }
+  const end = async (propertyName = 'grid-template-rows') => {
+    const el = find('onTransitionend')
+    el.props.onTransitionend({ target: el, currentTarget: el, propertyName })
+    await nextTick()
+  }
+  assert.equal(find('aria-current'), undefined)
+  await toggle()
+  const selected = find('aria-current')
+  assert.equal(selected.props['aria-current'], 'true')
+  await toggle()
+  await end('opacity')
+  assert.equal(find('aria-current'), selected)
+  await toggle()
+  await end()
+  t.mock.timers.tick(500)
+  await nextTick()
+  assert.equal(find('aria-current'), selected)
+  await toggle()
+  await end()
+  assert.equal(find('aria-current'), undefined)
+  find('data-search').props.onInput('Server')
+  await nextTick()
+  assert.equal(find('aria-current').props['aria-current'], 'true')
+  find('data-search').props.onInput('')
+  await nextTick()
+  t.mock.timers.tick(500)
+  await nextTick()
+  assert.equal(find('aria-current'), undefined)
+  skinRuntime.layout = ''
+  await nextTick()
+  assert.equal(find('aria-current').props['aria-current'], 'true')
 })
 
 test('tag input preserves explicit casing even when a shared tag has different casing', async t => {

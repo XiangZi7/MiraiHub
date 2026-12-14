@@ -44,7 +44,7 @@ body{font-family:var(--ui-font)}
 .win{background:var(--color-canvas)}
 .win-bar{position:absolute;inset:8px 20px auto auto;z-index:1;padding:0;border:0}
 .win-bar>:not(:last-child){display:none}
-.layout{height:100%;background:var(--mat-window);backdrop-filter:blur(var(--blur)) saturate(190%);padding:8px;gap:8px}
+.layout{height:100%;background:var(--mat-window);padding:8px;gap:8px}
 .app-sidebar{width:20%;border:1px solid var(--sep-strong);border-radius:13px}
 .tools{font-weight:600;color:var(--label);margin-bottom:16px}
 .nav-item-active{background:var(--fill-2);color:var(--label)}
@@ -80,7 +80,8 @@ export function skinPreviewDocument(
   const twilight = skinLayout(settings) === 'twilight'
   // 浅色令牌必须排在皮肤 CSS 之前，顺序与运行时一致：皮肤自带配色压在最上面。
   const scheme = usesLightScheme(values) ? 'light' : 'dark'
-  const css = `:root {${tokens}}\n${scheme === 'light' ? lightTokens : ''}\n${previewCss}\n${twilight ? twilightPreviewCss : ''}\n${skinCss(settings)}\n.wallpaper{background-image:${image ? `url(${JSON.stringify(image)})` : 'none'};opacity:${Number(settings.skinBackgroundOpacity) / 100};filter:blur(${Number(settings.skinBackgroundBlur)}px);inset:-${Number(settings.skinBackgroundBlur) * 2}px;background-size:${settings.skinBackgroundFit};background-position:${settings.skinBackgroundPosition}}`
+  const effect = twilight ? ' blur(var(--blur)) saturate(190%)' : ''
+  const css = `:root {${tokens}}\n${scheme === 'light' ? lightTokens : ''}\n${previewCss}\n${twilight ? twilightPreviewCss : ''}\n${skinCss(settings)}\n.wallpaper{background-image:${image ? `url(${JSON.stringify(image)})` : 'none'};opacity:${Number(settings.skinBackgroundOpacity) / 100};filter:blur(${Number(settings.skinBackgroundBlur)}px)${effect};inset:-${Number(settings.skinBackgroundBlur) * 2}px;background-size:${settings.skinBackgroundFit};background-position:${settings.skinBackgroundPosition}}`
   // CSS is text, never markup; the sandbox also disallows scripts/navigation.
   return `<!doctype html><html lang="${locale === 'zh-CN' ? 'zh-CN' : 'en-US'}" data-skin-scheme="${scheme}"><head><meta charset="UTF-8"><meta name="color-scheme" content="dark light"><style>${css.replace(/</g, '\\3c ')}</style></head><body>
 <section class="win"><div class="wallpaper"></div><header class="win-bar"><span class="brand">M</span><span>MiraiHub</span><span class="spacer"></span><span class="muted">‹　↗　−　□　×</span></header>

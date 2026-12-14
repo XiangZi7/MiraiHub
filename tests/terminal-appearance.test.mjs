@@ -522,6 +522,45 @@ function setTerminalHeight(terminal, height) {
   })
 }
 
+test('暮光收放面板时只在宽度过渡结束后适配，反向切换与卸载不会留下旧请求', async t => {
+  const { api, terminal, pending, changes, scope } = fixture(t)
+  await finishFonts(pending)
+  setTerminalHeight(terminal, 480)
+  document.documentElement.dataset.skinLayout = 'twilight'
+  const before = changes()
+  const panel = { getAnimations: () => animations }
+  let animations = [{ transitionProperty: 'opacity', playState: 'running' }]
+  terminal.element.closest = () => ({ querySelector: () => panel })
+  assert.equal(api.fit(), true, '仅透明度变化时不延迟拖拽或窗口缩放')
+  function start() {
+    const transition = Promise.withResolvers()
+    animations = [{
+      transitionProperty: 'width',
+      playState: 'running',
+      finished: transition.promise,
+    }]
+    for (let frame = 0; frame < 10; frame++) assert.equal(api.fit(), false)
+    return transition
+  }
+  const closing = start()
+  assert.equal(changes(), before)
+  closing.reject(new Error('reversed'))
+  await Promise.resolve()
+  assert.equal(changes(), before + 1)
+
+  const opening = start()
+  animations = []
+  opening.resolve()
+  await Promise.resolve()
+  assert.equal(changes(), before + 2)
+  assert.equal(api.fit(), true)
+  const last = start()
+  scope.stop()
+  last.resolve()
+  await Promise.resolve()
+  assert.equal(changes(), before + 2)
+})
+
 test('窗口和分屏高度变化保持浅色基准行距，普通 fit 不重复测量字体', async t => {
   const { api, terminal, pending, measurements } = fixture(t, 'light')
   await finishFonts(pending)

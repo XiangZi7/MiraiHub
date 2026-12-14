@@ -6,11 +6,13 @@
 
 @keyframes twilight-live {
   0% {
-    box-shadow: 0 0 0 0 color-mix(in srgb, currentColor 55%, transparent);
+    opacity: 0.55;
+    transform: scale(1);
   }
   70%,
   100% {
-    box-shadow: 0 0 0 6px transparent;
+    opacity: 0;
+    transform: scale(3);
   }
 }
 
@@ -128,7 +130,17 @@
       animation: twilight-blink 1.1s step-end infinite;
     }
     &:not(.reduce-motion) .terminal-header [role='status'] .glow {
-      animation: twilight-live 2.4s cubic-bezier(0.32, 0.72, 0, 1) infinite;
+      position: relative;
+      box-shadow: none;
+
+      &::after {
+        content: '';
+        position: absolute;
+        inset: 0;
+        border-radius: 50%;
+        background: currentColor;
+        animation: twilight-live 2.4s cubic-bezier(0.32, 0.72, 0, 1) infinite;
+      }
     }
   }
 
@@ -410,9 +422,13 @@
   }
 
   @media (prefers-reduced-motion: no-preference) {
+    /* 渐变角度每帧都要重新绘制。交互时转一圈，闲置面板保留静态光晕。 */
     &:not(.reduce-motion)
-      :is(.agent-welcome > :first-child, [data-agent-composer] > form)::before {
-      animation: twilight-ai-rotate 5s linear infinite;
+      :is(
+        .agent-welcome > :first-child:hover,
+        [data-agent-composer] > form:focus-within
+      )::before {
+      animation: twilight-ai-rotate 2s ease-in-out;
     }
   }
 

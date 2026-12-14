@@ -555,7 +555,10 @@ function runContextAction(action: string): void {
           </button>
         </template>
 
-        <AppCollapse :open="group.loose || isExpanded(group.id)">
+        <AppCollapse
+          :open="group.loose || isExpanded(group.id)"
+          :unmount-on-hide="twilight && !group.loose"
+        >
           <div :class="{ 'space-y-0.5': !twilight || group.loose || dataRows }">
             <button
               v-for="node in group.items"
