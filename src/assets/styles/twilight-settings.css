@@ -1,0 +1,574 @@
+/* 暮光设置与连接表单共用原生窗口、滚动容器及表单控件。 */
+:root[data-skin-layout='twilight'] {
+  .settings-window {
+    --settings-rail: 232px;
+    --group-shadow:
+      inset 0 0 0 0.5px var(--sep-strong), 0 1px 2px rgb(0 0 0 / 6%);
+  }
+
+  .theme-cards .theme-card {
+    flex-basis: clamp(180px, calc((100% - 40px) / 3), 232px);
+  }
+
+  .settings-titlebar {
+    height: 52px;
+    border: 0;
+    padding: 0 46px 0 0;
+    background: transparent;
+
+    &::before {
+      content: '';
+      position: absolute;
+      inset: 0 0 0 calc(var(--settings-rail) - 1px);
+      pointer-events: none;
+      border-left: 1px solid var(--sep);
+      border-bottom: 1px solid var(--sep);
+      background: var(--sheet-content);
+    }
+
+    h1 {
+      position: relative;
+      flex: 0 0 var(--settings-rail);
+      padding-left: 16px;
+      font-size: 15px;
+      letter-spacing: -0.01em;
+    }
+  }
+
+  .settings-history {
+    position: relative;
+    margin: 0 8px 0 0;
+    padding-left: 12px;
+  }
+
+  /* 子窗口保留右上角的 Windows 关闭按钮，沿用各自取消、撤销预览的入口。 */
+  .dialog-window .dialog-close {
+    position: absolute;
+    top: 0;
+    right: 0;
+    width: 46px;
+    height: 32px;
+    border-radius: 0;
+    color: var(--label-2);
+
+    &:is(:hover, :focus-visible) {
+      background: #c42b1c;
+      color: white;
+    }
+  }
+
+  .settings-sidebar {
+    display: flex;
+    flex-direction: column;
+    width: var(--settings-rail);
+    min-width: 0;
+    max-width: none;
+    overflow: hidden;
+    border-color: var(--sep);
+    background: transparent;
+
+    nav {
+      overflow-y: auto;
+      padding: 0 10px 12px;
+    }
+
+    .settings-nav-item {
+      position: relative;
+      height: 30px;
+      gap: 10px;
+      margin: 0;
+      padding-inline: 8px;
+      border-radius: 7px;
+      font-size: 13px;
+      color: var(--label);
+
+      &:hover {
+        background: var(--fill-1);
+      }
+
+      &.settings-nav-item-active {
+        color: white;
+        background: var(--color-accent);
+      }
+
+      &:focus-visible {
+        outline: 2px solid var(--color-accent);
+        outline-offset: 1px;
+      }
+    }
+
+    nav:not(:has(.settings-nav-filtered))
+      :is(
+        [data-category='appearance'],
+        [data-category='connections'],
+        [data-category='notifications']
+      ) {
+      margin-top: 13px;
+
+      &::before {
+        content: '';
+        position: absolute;
+        inset: -7px 8px auto;
+        height: 1px;
+        background: var(--sep);
+      }
+    }
+  }
+
+  @container settings (width >= 768px) {
+    .settings-sidebar .settings-nav-filtered {
+      display: none;
+    }
+  }
+
+  @container settings (width < 768px) {
+    .settings-titlebar,
+    .settings-sidebar {
+      --settings-rail: 64px;
+    }
+
+    .settings-titlebar h1 {
+      padding: 0;
+      text-align: center;
+      font-size: 12px;
+    }
+
+    .settings-sidebar .settings-nav-item {
+      justify-content: center;
+    }
+
+    .settings-search,
+    .settings-no-results,
+    .settings-nav-item > span {
+      display: none;
+    }
+  }
+
+  /* 同一分类在导航和内容标题复用相同的渐变底色。 */
+  .settings-window [data-category] {
+    --tile: linear-gradient(#a7a7ae, #77777f);
+    &[data-category='ai'] {
+      --tile: linear-gradient(135deg, #ff9a3d, #ff3d8f 45%, #7a5cff);
+    }
+    &[data-category='appearance'],
+    &[data-category='terminal'] {
+      --tile: linear-gradient(#4a4a52, #1c1c21);
+    }
+    &[data-category='skin'] {
+      --tile: linear-gradient(135deg, #ff74b8, #a35cff);
+    }
+    &[data-category='connections'] {
+      --tile: linear-gradient(#4fa6ff, #1a6fe6);
+    }
+    &[data-category='files'] {
+      --tile: linear-gradient(#72c8ff, #2d96f0);
+    }
+    &[data-category='backup'] {
+      --tile: linear-gradient(#52dc82, #1fa14b);
+    }
+    &[data-category='data'] {
+      --tile: linear-gradient(#ffb544, #ff8500);
+    }
+    &[data-category='security'] {
+      --tile: linear-gradient(#6f8dff, #3a52e0);
+    }
+    &[data-category='notifications'] {
+      --tile: linear-gradient(#ff6c63, #e3302a);
+    }
+  }
+
+  .settings-window .settings-tile,
+  .connection-tile {
+    width: 20px;
+    height: 20px;
+    padding: 4px;
+    border-radius: 27%;
+    background: var(--tile);
+    box-shadow:
+      inset 0 0.5px rgb(255 255 255 / 35%),
+      0 0.5px 1.5px rgb(0 0 0 / 28%);
+    color: white;
+    stroke-width: 2.1;
+  }
+
+  .settings-content {
+    background: var(--sheet-content);
+  }
+
+  .settings-page {
+    overflow-y: auto;
+    padding: 20px max(24px, 50% - 296px) 40px;
+  }
+
+  .settings-page-header {
+    display: grid;
+    grid-template-columns: 42px 1fr;
+    align-content: center;
+    column-gap: 14px;
+    margin-bottom: 24px;
+    padding: 16px;
+    border: 0;
+    border-radius: 12px;
+    background: var(--group-bg);
+    box-shadow: inset 0 0 0 0.5px var(--sep-strong);
+
+    .settings-tile {
+      grid-row: span 2;
+      align-self: center;
+      width: 42px;
+      height: 42px;
+      padding: 8.5px;
+    }
+
+    h2 {
+      align-self: end;
+      font-size: 15px;
+      line-height: 20px;
+      letter-spacing: -0.01em;
+    }
+
+    p {
+      color: var(--label-2);
+      font-size: 12px;
+      line-height: 16px;
+    }
+  }
+
+  .settings-groups {
+    flex: none;
+    overflow: visible;
+
+    .theme-preview {
+      height: 148px;
+      aspect-ratio: auto;
+      margin-bottom: 24px;
+      border-radius: 14px;
+    }
+  }
+
+  .settings-group {
+    border: 0;
+    padding: 0;
+  }
+
+  .settings-group + .settings-group {
+    margin-top: 24px;
+    border: 0;
+  }
+
+  .settings-group-title {
+    margin-bottom: 6px;
+    padding: 0 4px;
+    color: var(--label-2);
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 16px;
+    text-transform: none;
+    letter-spacing: normal;
+  }
+
+  .settings-rows,
+  .backup-card,
+  .ai-config-management,
+  .ai-prompt-card,
+  .ai-extension-card,
+  .security-rules {
+    border: 0;
+    border-radius: 11px;
+    background: var(--group-bg);
+    box-shadow: var(--group-shadow);
+  }
+
+  .settings-row {
+    position: relative;
+    min-height: 46px;
+    padding: 8px 14px;
+
+    & + .settings-row {
+      border: 0;
+
+      &::before {
+        content: '';
+        position: absolute;
+        inset: 0 14px auto;
+        height: 1px;
+        background: var(--sep);
+      }
+    }
+
+    p:first-child {
+      font-size: 13px;
+      line-height: 18px;
+    }
+
+    p + p {
+      font-size: 11px;
+    }
+
+    p.text-txt-4 {
+      color: var(--label-3);
+    }
+
+    .app-select-value,
+    .settings-input {
+      font-size: 12px;
+    }
+
+    .settings-input:not(:focus-visible, .settings-input-invalid) {
+      background: var(--control);
+      border-color: var(--control-border);
+    }
+  }
+
+  .settings-row > div:has(> .app-select-trigger) {
+    min-width: 136px;
+  }
+
+  .settings-page:has([data-category='general'])
+    .settings-row
+    > div:has(> .app-select-trigger) {
+    width: 136px;
+  }
+
+  .settings-footer {
+    min-height: 56px;
+    height: auto;
+    gap: 8px;
+    padding-inline: 16px;
+    border-color: var(--sep);
+    background: transparent;
+
+    > button:first-child:not(:hover, :focus-visible) {
+      background: transparent;
+      border-color: transparent;
+      box-shadow: none;
+      color: var(--label-2);
+    }
+
+    > span::before {
+      content: '';
+      display: inline-block;
+      width: 6px;
+      height: 6px;
+      margin-right: 6px;
+      border-radius: 50%;
+      background: var(--color-accent);
+    }
+  }
+
+  /* 外观选项的缩略图在跟随系统时沿对角线展示两种模式。 */
+  .settings-row:has(.settings-modes) > div:first-child {
+    display: none;
+  }
+
+  .settings-modes button {
+    color: var(--label-2);
+
+    &[value='light'] {
+      order: -1;
+    }
+
+    &[aria-pressed='true'] {
+      font-weight: 600;
+      color: var(--label);
+    }
+
+    &[aria-pressed='true'] .settings-mode-window {
+      box-shadow:
+        0 0 0 2.5px var(--color-accent),
+        0 4px 12px rgb(0 0 0 / 25%);
+    }
+  }
+
+  .settings-mode-window {
+    position: relative;
+    width: min(104px, 18cqw);
+    aspect-ratio: 104 / 68;
+    overflow: hidden;
+    border-radius: 10px;
+    box-shadow:
+      0 0 0 0.5px var(--sep-strong),
+      0 2px 6px rgb(0 0 0 / 18%);
+
+    > span {
+      position: absolute;
+      inset: 0;
+      background: #252535 var(--mode-dark) center / cover;
+
+      &::before {
+        content: '';
+        position: absolute;
+        inset: 16% 10% 0;
+        border-radius: 6px 6px 0 0;
+        background:
+          linear-gradient(#9a7bff 0 0) 8% 16% / 20% 10% no-repeat,
+          linear-gradient(to right, #ffffff14 32%, transparent 32%),
+          rgb(28 28 36 / 82%);
+      }
+    }
+
+    .mode-light {
+      background: #efedfa var(--mode-light) center / cover;
+
+      &::before {
+        background:
+          linear-gradient(#7652f0 0 0) 8% 16% / 20% 10% no-repeat,
+          linear-gradient(to right, #00000009 32%, transparent 32%),
+          rgb(250 250 252 / 82%);
+      }
+    }
+
+    .mode-light + .mode-dark {
+      clip-path: polygon(100% 0, 100% 100%, 0 100%);
+    }
+  }
+
+  /* 时间格式和连接分类使用同一款分段选择控件。 */
+  .settings-segments,
+  .connection-tabs {
+    display: flex;
+    flex-shrink: 0;
+    height: auto;
+    padding: 2px;
+    gap: 0;
+    border: 0;
+    border-radius: 8px;
+    box-shadow: inset 0 0 0 0.5px var(--sep);
+    background: var(--track);
+
+    > button {
+      flex: 1;
+      min-width: 0;
+      justify-content: center;
+      height: 22px;
+      padding: 0 8px;
+      border-radius: 6px;
+      white-space: nowrap;
+      color: var(--label-2);
+      font-size: 11px;
+      font-weight: 500;
+
+      &:hover {
+        color: var(--label);
+      }
+
+      &:is([aria-pressed='true'], [aria-selected='true']) {
+        background: var(--control-selected);
+        box-shadow: 0 1px 3px rgb(0 0 0 / 14%);
+        color: var(--label);
+      }
+
+      &:focus-visible {
+        outline: 2px solid var(--color-accent);
+      }
+    }
+  }
+
+  .connection-titlebar {
+    gap: 12px;
+    height: auto;
+    padding: 20px 46px 14px 20px;
+    border: 0;
+
+    .connection-tile {
+      --tile: linear-gradient(
+        color-mix(in srgb, var(--color-accent) 72%, white),
+        var(--color-accent)
+      );
+      width: 40px;
+      height: 40px;
+      padding: 8px;
+    }
+
+    [data-kind='database'] {
+      --tile: linear-gradient(#4fb3dc, #1b7aa6);
+    }
+    [data-kind='docker'] {
+      --tile: linear-gradient(#45a8ff, #1d63ed);
+    }
+  }
+
+  .connection-tabs {
+    margin: 0 20px 16px;
+    overflow-x: auto;
+
+    > button {
+      min-width: max-content;
+      height: 24px;
+      font-size: 12px;
+    }
+
+    .connection-tab-active::after {
+      content: none;
+    }
+  }
+
+  .connection-window form {
+    > .scroll-thin {
+      border-block: 1px solid var(--sep);
+      background: var(--sheet-content);
+    }
+
+    > footer {
+      gap: 8px;
+      height: 56px;
+      padding: 0 20px;
+      border: 0;
+      background: transparent;
+    }
+
+    .field {
+      height: 28px;
+    }
+
+    .field input {
+      min-width: 0;
+      font-size: 13px;
+    }
+
+    textarea,
+    .tag-input-shell {
+      background: var(--control);
+      border-color: var(--control-border);
+      border-radius: 7px;
+    }
+
+    .connection-identity {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    /* 只排版有可见标签的表单项，保留无标签下拉框、密码按钮及独立开关。 */
+    @media (width >= 480px) {
+      div:where(
+        :has(
+          > label[for]:not(.sr-only) + :is(.field, textarea, .tag-input-shell)
+        )
+      ) {
+        display: grid;
+        grid-template-columns: 76px minmax(0, 1fr);
+        align-items: center;
+        gap: 12px;
+
+        > label {
+          margin: 0;
+          color: var(--label-2);
+          font-size: 13px;
+          line-height: 18px;
+          font-weight: 400;
+          text-align: right;
+          overflow-wrap: anywhere;
+        }
+      }
+
+      .connection-endpoint {
+        grid-template-columns: minmax(0, 1fr) max-content;
+        gap: 8px;
+
+        > div:last-child {
+          grid-template-columns: auto 74px;
+          gap: 8px;
+        }
+      }
+    }
+  }
+}

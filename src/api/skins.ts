@@ -28,10 +28,12 @@ export interface SkinManifest {
   caption?: string
   /** 卡片中的引言 */
   quote?: string
-  /** 亮色皮肤时终端配色与取色器默认值按浅色处理 */
-  colorScheme?: 'light' | 'dark'
+  /** 固定明暗的皮肤自行决定配色，auto 跟随用户的外观设置。 */
+  colorScheme?: 'light' | 'dark' | 'auto'
   /** 背景图文件名，默认 background.png */
   background?: string
+  /** 自适应皮肤可为浅色外观指定另一张壁纸。 */
+  lightBackground?: string
   /** 样式表文件名，默认 skin.css */
   stylesheet?: string
 }
@@ -40,7 +42,7 @@ export interface SkinManifest {
  * 随安装包发布的皮肤 id，目录名就是 id。
  * 目录扫描到的其他文件夹同样会作为皮肤展示；这份清单只用来在目录尚未读取时认得已保存的选择。
  */
-export const BUILTIN_SKIN_IDS = ['kuriyama-mirai'] as const
+export const BUILTIN_SKIN_IDS = ['kuriyama-mirai', 'twilight'] as const
 
 const PREVIEW_ROOT = '/skins'
 

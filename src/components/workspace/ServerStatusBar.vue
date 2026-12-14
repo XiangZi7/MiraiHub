@@ -8,8 +8,10 @@ import { copyText } from '@/utils/clipboard'
 import { toast } from '@/composables/useToast'
 import { requestAgentContext } from '@/composables/useAgentContextBus'
 import { serverAlerts, serverSnapshotText } from '@/utils/server-alerts'
+import { skinRuntime } from '@/utils/skin-state'
 
 const props = defineProps<{ sessionId: string; active: boolean }>()
+const twilight = computed(() => skinRuntime.layout === 'twilight')
 const { t } = useI18n()
 const detailsId = useId()
 const details = useTemplateRef<HTMLElement>('details')
@@ -23,13 +25,6 @@ function positionDetails(event: MouseEvent): void {
     left: `${Math.max(8, Math.min(rect.right - 340, window.innerWidth - 348))}px`,
     top: `${rect.bottom + 8}px`,
   }
-}
-function usage(used: number, total: number): string {
-  const usedSize = splitKb(used)
-  const totalSize = splitKb(total)
-  return usedSize.unit === totalSize.unit
-    ? `${usedSize.value}/${totalSize.value} ${totalSize.unit}`
-    : `${usedSize.value} ${usedSize.unit}/${totalSize.value} ${totalSize.unit}`
 }
 const { stats, loading, error, refresh } = useSystemStats(
   toRef(props, 'sessionId'),
@@ -47,27 +42,60 @@ const systemInfo = computed(() => {
     `${t('Online users')}: ${snapshot.onlineUsers}`,
   ].join('\n')
 })
+/** 给进度条限定填充范围并区分负载，详情和复制仍使用完整的指标值。 */
+function metricGauge(main: string, sub: string, percent: number) {
+  return {
+    main,
+    sub,
+    width: `${Math.min(100, Math.max(0, percent))}%`,
+    tone:
+      percent >= 85 ? 'bg-danger' : percent >= 65 ? 'bg-orange' : 'bg-success',
+  }
+}
+
+/** 内存与磁盘采用同一刻度，已用和总量单位一致时只保留末尾的单位。 */
+function usage(used: number, total: number) {
+  const current = splitKb(used)
+  const capacity = splitKb(total)
+  const main =
+    current.unit === capacity.unit
+      ? current.value
+      : `${current.value} ${current.unit}`
+  const sub = `${capacity.value} ${capacity.unit}`
+  return {
+    value: `${main}/${sub}`,
+    gauge: metricGauge(main, `/ ${sub}`, total > 0 ? (used / total) * 100 : 0),
+  }
+}
+/** 监控栏和详情弹窗复用同一份会话快照。 */
 const metrics = computed(() => {
   const snapshot = stats.value
   if (!snapshot) return []
   const { cpu, memory, disk, network } = snapshot
+  const diskUsage = usage(disk.usedKb, disk.totalKb)
   return [
     {
       id: 'cpu',
       icon: 'lucide:cpu',
+      gauge: metricGauge(
+        `${cpu.usage.toFixed(0)}%`,
+        `${cpu.cores}C`,
+        cpu.usage
+      ),
       value: `${cpu.usage.toFixed(0)}% (${cpu.cores}C)`,
       title: `CPU · ${t('{value0} 核 · 负载 {value1}', { value0: cpu.cores, value1: cpu.load[0].toFixed(2) })}`,
     },
     {
       id: 'memory',
       icon: 'lucide:memory-stick',
-      value: usage(memory.usedKb, memory.totalKb),
+      ...usage(memory.usedKb, memory.totalKb),
       title: `${t('Memory')} · ${percent(memory.usedKb, memory.totalKb)}`,
     },
     {
       id: 'disk',
       icon: 'lucide:hard-drive',
-      value: `${usage(disk.usedKb, disk.totalKb)} (${percent(disk.usedKb, disk.totalKb)})`,
+      gauge: diskUsage.gauge,
+      value: `${diskUsage.value} (${percent(disk.usedKb, disk.totalKb)})`,
       title: t('Disk'),
     },
     {
@@ -94,10 +122,10 @@ const metrics = computed(() => {
 })
 /** 超过阈值的指标描述，为空表示一切正常 */
 const alerts = computed(() => serverAlerts(stats.value))
-// 把当前指标快照交给本会话的 AI Agent 分析异常原因。
+/** 将实时快照放入当前会话的 AI 草稿，暮光主题在没有告警时也允许主动检查。 */
 function analyzeAlerts(): void {
   const snapshot = stats.value
-  if (!snapshot || !alerts.value.length) return
+  if (!snapshot) return
   const handled = requestAgentContext({
     sessionId: props.sessionId,
     intent: 'explain',
@@ -136,6 +164,7 @@ async function copyInfo(): Promise<void> {
         v-for="metric in metrics"
         :key="metric.id"
         class="server-metric"
+        :data-metric="metric.id"
         :title="metric.title"
         :aria-label="`${metric.title}: ${metric.value}`"
       >
@@ -144,7 +173,25 @@ async function copyInfo(): Promise<void> {
           :size="13"
           :class="metric.tone"
         />
-        <span>{{ metric.value }}</span>
+        <span
+          v-if="twilight && metric.gauge"
+          class="server-gauge"
+        >
+          <span
+            ><strong>{{ metric.gauge.main }}</strong>
+            {{ metric.gauge.sub }}</span
+          >
+          <span
+            class="server-gauge-track"
+            aria-hidden="true"
+          >
+            <span
+              :class="metric.gauge.tone"
+              :style="{ width: metric.gauge.width }"
+            />
+          </span>
+        </span>
+        <span v-else>{{ metric.value }}</span>
       </span>
     </div>
     <button
@@ -162,16 +209,17 @@ async function copyInfo(): Promise<void> {
       />
     </button>
     <button
-      v-if="stats && !error && alerts.length"
+      v-if="stats && !error && (twilight || alerts.length)"
       type="button"
-      class="text-danger hover:bg-hover ml-1 inline-flex shrink-0 cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-[11px] whitespace-nowrap"
+      class="server-analyze text-danger hover:bg-hover ml-1 inline-flex shrink-0 cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-[11px] whitespace-nowrap"
       :title="[...alerts, t('让 AI 分析')].join('\n')"
+      :aria-label="t('让 AI 分析')"
       @click="analyzeAlerts"
     >
       <AppIcon
         name="lucide:sparkles"
         :size="12"
-      />{{ t('让 AI 分析') }}
+      /><span>{{ t('让 AI 分析') }}</span>
     </button>
     <div
       ref="details"

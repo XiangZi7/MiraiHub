@@ -6,7 +6,7 @@ const load = sourceLoader({
   '@/utils/window': dataModule('export const IS_TAURI = false'),
   // 皮肤目录在安装包里；测试不读磁盘，直接手动登记一套内置皮肤。
   '@/api/skins': dataModule(`
-    export const BUILTIN_SKIN_IDS = ['kuriyama-mirai']
+    export const BUILTIN_SKIN_IDS = ['kuriyama-mirai', 'twilight']
     export const skinDirectory = async () => ({ root: '/skins', skins: [] })
     export const skinFileUrl = (folder, file) => folder.path + '/' + file
     export const openSkinDirectory = async () => {}
@@ -17,6 +17,13 @@ const { readSkinColors, skinColorsCss } = await load('src/utils/skin-colors.ts')
 const { registerBuiltinSkin, skinRegistry } = await load(
   'src/utils/skin-registry.ts'
 )
+registerBuiltinSkin({
+  id: 'twilight',
+  colorScheme: 'auto',
+  background: '/dark.jpg',
+  lightBackground: '/light.jpg',
+  css: ':root { --color-accent: #9a7bff; }',
+})
 registerBuiltinSkin({
   id: 'kuriyama-mirai',
   name: 'Kuriyama Mirai',
@@ -37,11 +44,42 @@ const {
   skinPreset,
 } = await load('src/utils/skin.ts')
 const api = await load('src/api/settings.ts')
-const { applySkin, skinRuntime, skinCss, skinBackground } = await load(
-  'src/utils/skin-runtime.ts'
-)
+const { applySkin, skinRuntime, skinCss, skinBackground, skinLayout } =
+  await load('src/utils/skin-runtime.ts')
 const image = 'data:image/webp;base64,UklGRg=='
 const mirai = { ...DEFAULT_SETTINGS, skinTheme: 'kuriyama-mirai' }
+
+test('暮光皮肤与自定义副本跟随外观切换壁纸，项目默认样式保留原布局', () => {
+  const twilight = {
+    ...DEFAULT_SETTINGS,
+    ...skinPreset('twilight'),
+    skinTheme: 'twilight',
+  }
+  assert.equal(twilight.skinBackgroundOpacity, '100')
+  assert.equal(skinLayout(twilight), 'twilight')
+  assert.equal(skinBackground(twilight), '/dark.jpg')
+  assert.equal(
+    skinBackground({ ...twilight, colorMode: 'light' }),
+    '/light.jpg'
+  )
+  assert.equal(skinBackground({ ...twilight, skinBackground: 'none' }), '')
+  assert.equal(skinLayout({ ...twilight, skinStyle: 'default' }), '')
+  assert.equal(skinLayout(mirai), '')
+  assert.equal(skinLayout(DEFAULT_SETTINGS), '')
+  const custom = createCustomSkin(twilight, {
+    skinStyle: 'custom',
+    skinCustomColors: '{"accent":"#336699"}',
+  })
+  const saved = {
+    ...DEFAULT_SETTINGS,
+    skinTheme: custom.id,
+    skinLibrary: JSON.stringify([custom]),
+    colorMode: 'light',
+  }
+  assert.equal(skinLayout(saved), 'twilight')
+  assert.equal(skinBackground(saved), '/light.jpg')
+  assert.match(skinCss(saved), /--color-accent: #336699/)
+})
 
 test('旧设置保留用户偏好，并补齐默认皮肤和背景参数', () => {
   globalThis.localStorage = {

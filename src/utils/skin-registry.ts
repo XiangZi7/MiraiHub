@@ -20,9 +20,10 @@ export interface BuiltinSkin {
   description: string
   caption: string
   quote: string
-  colorScheme: 'light' | 'dark'
+  colorScheme: 'light' | 'dark' | 'auto'
   /** 背景图 URL，没有背景图时为空串 */
   background: string
+  lightBackground?: string
   /** 样式表内容，缺失时为空串 */
   css: string
   /** 所在目录，浏览器预览时为 public 路径 */
@@ -90,6 +91,17 @@ async function readText(url: string): Promise<string | undefined> {
   }
 }
 
+/** 检查目录中的壁纸，原生协议不支持 HEAD 时让 CSS 尝试加载。 */
+async function wallpaperUrl(folder: SkinFolder, name: string): Promise<string> {
+  if (!name) return ''
+  const url = skinFileUrl(folder, name)
+  const available = await fetch(url, { method: 'HEAD' })
+    .then(response => response.ok)
+    .catch(() => true)
+  return available ? url : ''
+}
+
+/** 读取皮肤清单、样式及深浅色壁纸，缺失时回退到该目录的默认资源。 */
 async function readSkin(folder: SkinFolder): Promise<BuiltinSkin | undefined> {
   if (!SKIN_ID.test(folder.id)) return undefined
   const raw = await readText(skinFileUrl(folder, 'skin.json'))
@@ -109,13 +121,10 @@ async function readSkin(folder: SkinFolder): Promise<BuiltinSkin | undefined> {
     return /^[\w.-]+$/.test(name) ? name : fallback
   }
   const stylesheet = file(manifest.stylesheet, 'skin.css')
-  const background = file(manifest.background, 'background.png')
-  const [css, hasBackground] = await Promise.all([
+  const [css, background, lightBackground] = await Promise.all([
     readText(skinFileUrl(folder, stylesheet)),
-    // 明确的 404 才算没有背景图；协议不支持 HEAD 之类的异常按"有"处理，交给 CSS 兜底。
-    fetch(skinFileUrl(folder, background), { method: 'HEAD' })
-      .then(response => response.ok)
-      .catch(() => true),
+    wallpaperUrl(folder, file(manifest.background, 'background.png')),
+    wallpaperUrl(folder, file(manifest.lightBackground, '')),
   ])
   return {
     id: folder.id,
@@ -123,8 +132,12 @@ async function readSkin(folder: SkinFolder): Promise<BuiltinSkin | undefined> {
     description: text(manifest.description),
     caption: text(manifest.caption),
     quote: text(manifest.quote),
-    colorScheme: manifest.colorScheme === 'light' ? 'light' : 'dark',
-    background: hasBackground ? skinFileUrl(folder, background) : '',
+    colorScheme:
+      manifest.colorScheme === 'light' || manifest.colorScheme === 'auto'
+        ? manifest.colorScheme
+        : 'dark',
+    background,
+    lightBackground,
     css: css ?? '',
     folder,
   }

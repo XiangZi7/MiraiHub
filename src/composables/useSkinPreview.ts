@@ -5,15 +5,21 @@ import {
   skinPreviewSnapshot,
 } from '@/api/skin-preview'
 import { applySkin } from '@/utils/skin-runtime'
-import type { SkinSettings } from '@/utils/skin'
+import type { AppearanceSettings } from '@/utils/skin'
 
-/** The settings window owns a preview visit; save/cancel both release its override. */
-export function useSkinPreview(draft: SkinSettings, saved: SkinSettings) {
+/** 设置窗口按草稿预览明暗，主窗口只接收皮肤字段，保存或取消时释放预览。 */
+export function useSkinPreview(
+  draft: AppearanceSettings,
+  saved: AppearanceSettings
+) {
   const session = createSkinPreviewSession()
   const stop = watch(
-    () => skinPreviewSnapshot(draft),
-    (skin, previous) => {
-      applySkin(skin, { includeCustom: false, animate: Boolean(previous) })
+    () => [skinPreviewSnapshot(draft), draft.colorMode] as const,
+    ([skin, colorMode], previous) => {
+      applySkin(
+        { ...skin, colorMode },
+        { includeCustom: false, animate: Boolean(previous) }
+      )
       session.preview(skin)
     },
     { immediate: true }

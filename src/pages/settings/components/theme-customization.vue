@@ -7,10 +7,10 @@ import ThemeColorControls from '@/pages/settings/components/theme-color-controls
 import AppSlider from '@/components/ui/AppSlider.vue'
 import {
   readBackgroundImage,
+  skinPreset,
   type AppearanceSettings,
   type SkinSettings,
 } from '@/utils/skin'
-import { DEFAULT_SETTINGS } from '@/types/settings'
 import { translateLabel } from '@/i18n'
 
 const { t } = useI18n()
@@ -24,7 +24,11 @@ const { uploading, error } = toRefs(state)
 const styleOptions = computed(() => [
   { value: 'builtin', label: t('主题内置样式'), icon: 'lucide:palette' },
   { value: 'default', label: t('项目默认样式'), icon: 'lucide:monitor' },
-  { value: 'custom', label: t('自定义配色'), icon: 'lucide:sliders-horizontal' },
+  {
+    value: 'custom',
+    label: t('自定义配色'),
+    icon: 'lucide:sliders-horizontal',
+  },
 ])
 
 async function upload(event: Event): Promise<void> {
@@ -243,7 +247,8 @@ async function upload(event: Event): Promise<void> {
         class="reset-background"
         @click="
           emit('update', {
-            skinBackgroundOpacity: DEFAULT_SETTINGS.skinBackgroundOpacity,
+            skinBackgroundOpacity: skinPreset(values.skinBase)
+              .skinBackgroundOpacity,
             skinBackgroundBlur: '0',
             skinBackgroundFit: 'cover',
             skinBackgroundPosition: 'center',

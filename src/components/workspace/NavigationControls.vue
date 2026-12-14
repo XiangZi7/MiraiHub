@@ -5,6 +5,7 @@ import { useRoute, useRouter } from 'vue-router'
 import IconButton from '@/components/ui/IconButton.vue'
 
 const { t } = useI18n()
+defineProps<{ chevrons?: boolean }>()
 
 const route = useRoute()
 const router = useRouter()
@@ -20,13 +21,13 @@ const history = computed(() => {
     :aria-label="t('页面导航')"
   >
     <IconButton
-      icon="lucide:arrow-left"
+      :icon="chevrons ? 'lucide:chevron-left' : 'lucide:arrow-left'"
       :title="t('返回上一页')"
       :disabled="!history.back"
       @click="router.back()"
     />
     <IconButton
-      icon="lucide:arrow-right"
+      :icon="chevrons ? 'lucide:chevron-right' : 'lucide:arrow-right'"
       :title="t('前进到下一页')"
       :disabled="!history.forward"
       @click="router.forward()"

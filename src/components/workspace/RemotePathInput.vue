@@ -13,6 +13,7 @@ import {
 } from 'vue'
 import { useDebounceFn, useEventListener } from '@vueuse/core'
 import AppIcon from '@/components/ui/AppIcon.vue'
+import { skinRuntime } from '@/utils/skin-state'
 import type { SshDirectoryListing, SshRemoteFile } from '@/types/ssh'
 import {
   appendFilePathSeparator,
@@ -112,6 +113,33 @@ const suggestions = computed<PathSuggestion[]>(() => {
     }))
 })
 const menuOpen = computed(() => state.open && suggestions.value.length > 0)
+
+/** 只给已定位的绝对路径显示面包屑。保留盘符和网络共享根目录，直接复用原路径片段导航。 */
+const breadcrumbs = computed(() => {
+  const path = props.path
+  if (
+    skinRuntime.layout !== 'twilight' ||
+    !props.connected ||
+    state.draft !== path ||
+    state.open
+  )
+    return []
+  const rootPath = props.local
+    ? path.match(/^(?:[a-z]:[\\/]|[\\/]{2}[^\\/]+[\\/][^\\/]+[\\/]?|\/)/i)?.[0]
+    : path.startsWith('/')
+      ? '/'
+      : ''
+  if (!rootPath) return []
+  const segment = props.local && rootPath !== '/' ? /[^\\/]+/g : /[^/]+/g
+  const parts = [{ label: '', path: rootPath }]
+  for (const match of path.slice(rootPath.length).matchAll(segment)) {
+    parts.push({
+      label: match[0],
+      path: path.slice(0, rootPath.length + match.index + match[0].length),
+    })
+  }
+  return parts
+})
 
 /** 停稳后只查询实际父目录，同目录请求复用；切换会话、关闭或卸载后不应用迟到结果。 */
 const requestDirectory = useDebounceFn(
@@ -356,7 +384,43 @@ defineExpose({ focus })
     class="remote-path-root"
   >
     <div class="remote-path-field">
+      <!-- 面包屑可逐级返回；当前目录和旁边的空白仍可直接进入地址编辑。 -->
+      <div
+        v-if="breadcrumbs.length"
+        class="file-breadcrumbs scroll-none flex min-w-0 items-center overflow-x-auto font-mono text-[10.5px] whitespace-nowrap"
+      >
+        <template
+          v-for="(part, index) in breadcrumbs"
+          :key="part.path"
+        >
+          <AppIcon
+            v-if="index"
+            name="lucide:chevron-right"
+            :size="11"
+            class="text-txt-4"
+          />
+          <button
+            type="button"
+            class="text-txt-2 hover:bg-hover hover:text-txt last:text-txt shrink-0 cursor-pointer rounded-sm px-1.5 py-0.5 last:font-semibold"
+            :title="part.path"
+            :aria-label="part.path"
+            @click="
+              index === breadcrumbs.length - 1
+                ? focus()
+                : emit('navigate', part.path)
+            "
+          >
+            <AppIcon
+              v-if="!index"
+              name="lucide:hard-drive"
+              :size="12"
+            />
+            <template v-else>{{ part.label }}</template>
+          </button>
+        </template>
+      </div>
       <AppIcon
+        v-else
         name="lucide:folder"
         :size="13"
         class="text-txt-3 shrink-0"
@@ -396,7 +460,11 @@ defineExpose({ focus })
         :size="13"
         class="text-violet animate-spin"
       />
-      <kbd class="text-txt-4 shrink-0 text-[9px]">Enter</kbd>
+      <kbd
+        v-if="!breadcrumbs.length"
+        class="text-txt-4 shrink-0 text-[9px]"
+        >Enter</kbd
+      >
     </div>
 
     <Transition name="path-suggestions">

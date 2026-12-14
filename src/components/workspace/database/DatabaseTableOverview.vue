@@ -228,7 +228,7 @@ watch(
 
 <template>
   <div
-    class="scroll-thin border-line-soft flex min-h-10 min-w-0 shrink-0 items-center gap-1 overflow-x-auto border-b px-2.5 py-1 whitespace-nowrap"
+    class="database-overview-toolbar scroll-thin border-line-soft flex min-h-10 min-w-0 shrink-0 items-center gap-1 overflow-x-auto border-b px-2.5 py-1 whitespace-nowrap"
   >
     <template v-if="schema">
       <AppButton
@@ -347,6 +347,7 @@ watch(
     </div>
     <AppDataTable
       v-else-if="schema"
+      class="database-grid"
       :columns="columns"
       :width-scope="columnScope"
       :sort-by="state.sortBy"
@@ -356,6 +357,7 @@ watch(
       <tr
         v-for="table in visibleTables"
         :key="databaseObjectKey(table)"
+        :aria-selected="selectedKey === databaseObjectKey(table)"
         :class="
           selectedKey === databaseObjectKey(table)
             ? 'bg-hover/60'

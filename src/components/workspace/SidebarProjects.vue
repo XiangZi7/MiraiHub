@@ -16,10 +16,14 @@ import type {
 } from '@/types/connection'
 import type { ContextMenuItem } from '@/types/context-menu'
 import { endpointOf, isDatabaseConnection } from '@/types/connection'
-import { connectionTagColorCss, SERVER_CONNECTION_ICONS } from '@/constants/connection'
+import {
+  connectionTagColorCss,
+  SERVER_CONNECTION_ICONS,
+} from '@/constants/connection'
 import { useConnectionGroupDrag } from '@/composables/useConnectionGroupDrag'
 import { useConnectionGroupReorder } from '@/composables/useConnectionGroupReorder'
 import { cn } from '@/utils/cn'
+import { skinRuntime } from '@/utils/skin-state'
 import SidebarGroupEditor from './SidebarGroupEditor.vue'
 import ConnectionListTools from './ConnectionListTools.vue'
 import {
@@ -87,6 +91,7 @@ const sortPreferences = useStorage<Record<string, ConnectionSort>>(
   { ssh: 'name-asc', database: 'name-asc' }
 )
 const listKind = computed(() => props.kind ?? props.groups[0]?.kind ?? 'ssh')
+const twilight = computed(() => skinRuntime.layout === 'twilight')
 const sort = computed<ConnectionSort>({
   get: () => {
     const value = sortPreferences.value?.[listKind.value]
@@ -165,7 +170,13 @@ const contextItems = computed<ContextMenuItem[]>(() => {
           ]
         : []),
       ...(connection.kind === 'ssh'
-        ? [{ id: 'open-docker', label: t('打开 Docker'), icon: 'lucide:container' }]
+        ? [
+            {
+              id: 'open-docker',
+              label: t('打开 Docker'),
+              icon: 'lucide:container',
+            },
+          ]
         : []),
       ...(database
         ? [
@@ -235,8 +246,18 @@ const contextItems = computed<ContextMenuItem[]>(() => {
   const items: ContextMenuItem[] = [
     {
       id: 'add-connection',
-      label: t({ database: '新建数据库连接', ssh: '新建 SSH 连接', docker: '新建 Docker 连接' }[group.kind]),
-      icon: { database: 'lucide:database', ssh: 'lucide:server', docker: 'lucide:container' }[group.kind],
+      label: t(
+        {
+          database: '新建数据库连接',
+          ssh: '新建 SSH 连接',
+          docker: '新建 Docker 连接',
+        }[group.kind]
+      ),
+      icon: {
+        database: 'lucide:database',
+        ssh: 'lucide:server',
+        docker: 'lucide:container',
+      }[group.kind],
     },
     { id: 'create-group', label: t('新建分组'), icon: 'lucide:folder-plus' },
     {
@@ -386,7 +407,8 @@ function runContextAction(action: string): void {
   const connection = state.menuConnection
   if (connection) {
     if (action === 'open') emit('open', connection)
-    else if (action === 'open-docker' && connection.kind === 'ssh') emit('openDocker', connection.id)
+    else if (action === 'open-docker' && connection.kind === 'ssh')
+      emit('openDocker', connection.id)
     else if (action === 'new-database-query')
       emit('newDatabaseQuery', connection)
     else if (action === 'edit') emit('edit', connection)
@@ -453,6 +475,12 @@ function runContextAction(action: string): void {
         ]"
       >
         <!-- 未分组不画文件夹：里面的连接直接平铺在顶层 -->
+        <p
+          v-if="twilight && group.loose && listKind === 'ssh'"
+          class="group-label"
+        >
+          {{ t('未分组') }}
+        </p>
         <template v-if="!group.loose">
           <SidebarGroupEditor
             v-if="state.editingGroupId === group.id"
@@ -504,9 +532,11 @@ function runContextAction(action: string): void {
               :key="node.id"
               type="button"
               :aria-current="props.activeId === node.id ? 'true' : undefined"
+              :data-kind="node.kind"
               :class="
                 cn(
                   'connection-node w-full',
+                  group.loose && 'is-loose',
                   group.loose ? 'pl-2.5' : 'pl-7',
                   'connection-node-draggable',
                   groupDrag.draggedConnectionId.value === node.id &&
@@ -526,19 +556,45 @@ function runContextAction(action: string): void {
               @contextmenu.prevent.stop="openConnectionMenu($event, node)"
               @pointerdown="groupDrag.start($event, node, group)"
             >
+              <span
+                v-if="twilight && group.loose"
+                class="twilight-tile"
+              >
+                <AppIcon
+                  :name="
+                    isDatabaseConnection(node)
+                      ? 'lucide:database'
+                      : node.kind === 'local'
+                        ? 'lucide:hard-drive'
+                        : serverIcon(node)
+                  "
+                  :size="15"
+                />
+              </span>
+              <span
+                v-else-if="twilight"
+                class="twilight-status"
+                :class="{ 'is-connected': connectedIds.has(node.id) }"
+              />
               <DatabaseConnectionIcon
-                v-if="isDatabaseConnection(node)"
+                v-else-if="isDatabaseConnection(node)"
                 :kind="node.kind"
               />
               <AppIcon
                 v-else
                 :name="serverIcon(node)"
-                :style="node.kind === 'docker' ? { color: connectionTagColorCss(node.tagColor) } : undefined"
+                :style="
+                  node.kind === 'docker'
+                    ? { color: connectionTagColorCss(node.tagColor) }
+                    : undefined
+                "
                 :size="14"
                 class="shrink-0"
-                :class="props.activeId === node.id ? 'text-accent' : 'text-txt-3'"
+                :class="
+                  props.activeId === node.id ? 'text-accent' : 'text-txt-3'
+                "
               />
-              <span class="min-w-0 flex-1 text-left">
+              <span class="connection-info min-w-0 flex-1 text-left">
                 <span class="text-txt block truncate text-[11.5px]">{{
                   node.name
                 }}</span>
@@ -546,9 +602,18 @@ function runContextAction(action: string): void {
                   v-if="node.kind === 'local' || showAddress"
                   class="text-txt-4 mt-0.5 block truncate font-mono text-[9.5px]"
                 >
-                  {{ node.kind === 'local' || node.kind === 'docker' ? endpointOf(node) : node.host }}
+                  {{
+                    node.kind === 'local' || node.kind === 'docker'
+                      ? endpointOf(node)
+                      : node.host
+                  }}
                 </span>
               </span>
+              <span
+                v-if="twilight && group.loose && openIds.has(node.id)"
+                class="twilight-status"
+                :class="{ 'is-connected': connectedIds.has(node.id) }"
+              />
               <span
                 v-if="node.tags.length"
                 class="connection-tags-preview"

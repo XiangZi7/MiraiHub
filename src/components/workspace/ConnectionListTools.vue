@@ -127,7 +127,7 @@ function selectSort(id: string): void {
 <template>
   <div
     ref="root"
-    class="mt-5 mb-2"
+    class="connection-list-tools mt-5 mb-2"
   >
     <div class="mb-2 flex min-h-8 items-center gap-0.5">
       <form

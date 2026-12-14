@@ -2119,7 +2119,14 @@ registerDatabaseCommandSource(
           v-show="!agentOpen || agentSplit"
           :style="sidebarStyle"
           :database-name="databaseName"
+          :connection-name="connection?.name"
           :database-kind="databaseKind"
+          :server-version="session?.serverVersion"
+          :active-object-key="
+            activeTab?.kind === 'object'
+              ? databaseObjectKey(activeTab.object)
+              : ''
+          "
           :ready="connected && !databasesLoading"
           :active-database="overviewSchema"
           :current-database="session?.database"
@@ -2189,7 +2196,9 @@ registerDatabaseCommandSource(
           overlay
         />
 
-        <div class="bg-panel flex min-h-0 min-w-0 flex-1 flex-col">
+        <div
+          class="database-main bg-panel flex min-h-0 min-w-0 flex-1 flex-col"
+        >
           <div
             v-if="!connected"
             class="border-line-soft flex min-h-10 min-w-0 shrink-0 items-center justify-end border-b px-2.5 py-1"

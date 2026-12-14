@@ -64,7 +64,7 @@ defineExpose({ focusPath })
 </script>
 <template>
   <div
-    class="border-line-soft flex min-w-0 shrink-0 items-center gap-1 border-b px-2 py-1.5"
+    class="file-path-row border-line-soft flex min-w-0 shrink-0 items-center gap-1 border-b px-2 py-1.5"
   >
     <RemotePathInput
       ref="pathInput"
@@ -91,7 +91,7 @@ defineExpose({ focusPath })
     />
   </div>
   <div
-    class="border-line-soft flex min-h-[calc(1.75rem+1px)] shrink-0 items-center gap-2 border-b px-3"
+    class="file-filter-row border-line-soft flex min-h-[calc(1.75rem+1px)] shrink-0 items-center gap-2 border-b px-3"
   >
     <AppIcon
       name="lucide:search"

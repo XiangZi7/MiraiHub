@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { open as openDialog } from '@tauri-apps/plugin-dialog'
 import AppIcon from '@/components/ui/AppIcon.vue'
@@ -15,9 +16,12 @@ import type {
   SettingsValues,
 } from '@/types/settings'
 import { IS_TAURI } from '@/utils/window'
+import { builtinSkin } from '@/utils/skin-registry'
+import { skinRuntime } from '@/utils/skin-state'
 import ScaleControl from '@/pages/settings/components/scale-control.vue'
 import ShortcutRecorder from '@/pages/settings/components/shortcut-recorder.vue'
 import AppUpdateStatus from '@/pages/settings/components/app-update-status.vue'
+import ThemePreview from '@/pages/settings/components/theme-preview.vue'
 
 const { t } = useI18n()
 
@@ -39,6 +43,17 @@ const props = withDefaults(
 const emit = defineEmits<{
   update: [key: SettingKey, value: SettingValue]
 }>()
+
+/** 暮光外观选项复用皮肤目录中的明暗壁纸，重新加载皮肤后同步缩略图。 */
+const modePreview = computed(() => {
+  const skin = builtinSkin('twilight')
+  return {
+    '--mode-light':
+      skin?.lightBackground && `url(${JSON.stringify(skin.lightBackground)})`,
+    '--mode-dark':
+      skin?.background && `url(${JSON.stringify(skin.background)})`,
+  }
+})
 
 function stringValue(key: SettingKey): string {
   const value = props.values[key]
@@ -98,10 +113,20 @@ function displayValue(field: SettingField): string {
 
 <template>
   <section
-    class="flex min-h-0 flex-1 flex-col"
+    class="settings-page flex min-h-0 flex-1 flex-col"
     :aria-labelledby="`settings-${page.id}-title`"
   >
-    <header class="settings-page-header">
+    <header
+      class="settings-page-header"
+      :data-category="page.id"
+    >
+      <!-- 暮光分类标题图标：与侧栏图标和配色保持一致。 -->
+      <AppIcon
+        v-if="skinRuntime.layout === 'twilight'"
+        class="settings-tile"
+        :name="page.icon"
+        :size="42"
+      />
       <h2
         :id="`settings-${page.id}-title`"
         class="text-txt text-[12.5px] font-semibold"
@@ -116,7 +141,13 @@ function displayValue(field: SettingField): string {
       </p>
     </header>
 
-    <div class="scroll-thin min-h-0 flex-1 overflow-y-auto">
+    <div class="settings-groups scroll-thin min-h-0 flex-1 overflow-y-auto">
+      <!-- 暮光外观预览：使用实际草稿渲染工作区缩略图。 -->
+      <ThemePreview
+        v-if="skinRuntime.layout === 'twilight' && page.id === 'appearance'"
+        :values="values"
+      />
+      <!-- 关于页面：显示真实的版本与更新状态。 -->
       <AppUpdateStatus v-if="page.id === 'about'" />
       <section
         v-for="group in page.groups"
@@ -170,6 +201,48 @@ function displayValue(field: SettingField): string {
                 hide-label
                 @update:model-value="emit('update', field.key, $event)"
               />
+
+              <!-- 暮光模式缩略图和时间格式分段按钮：与下拉框共用选项和保存流程。 -->
+              <div
+                v-else-if="
+                  skinRuntime.layout === 'twilight' &&
+                  (field.key === 'colorMode' || field.key === 'timeFormat')
+                "
+                role="group"
+                :aria-label="field.label"
+                :class="
+                  field.key === 'colorMode'
+                    ? 'settings-modes flex w-full justify-center gap-6 py-2'
+                    : 'settings-segments'
+                "
+                :style="field.key === 'colorMode' ? modePreview : undefined"
+              >
+                <button
+                  v-for="option in field.options"
+                  :key="option.value"
+                  type="button"
+                  :aria-pressed="option.value === values[field.key]"
+                  :value="option.value"
+                  class="flex min-w-0 cursor-pointer flex-col items-center gap-2 text-xs"
+                  @click="emit('update', field.key, option.value)"
+                >
+                  <span
+                    v-if="field.key === 'colorMode'"
+                    class="settings-mode-window"
+                    aria-hidden="true"
+                  >
+                    <span
+                      v-if="option.value !== 'dark'"
+                      class="mode-light"
+                    />
+                    <span
+                      v-if="option.value !== 'light'"
+                      class="mode-dark"
+                    />
+                  </span>
+                  {{ option.label }}
+                </button>
+              </div>
 
               <!-- 设置选项选择：在当前值和候选项中显示图标。 -->
               <AppSelect

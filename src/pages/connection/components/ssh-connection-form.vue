@@ -487,7 +487,9 @@ async function saveConnection(): Promise<void> {
         v-if="activeSection === 'general'"
         class="grid gap-3.5"
       >
-        <div class="grid grid-cols-[minmax(0,1fr)_160px] gap-3">
+        <div
+          class="connection-identity grid grid-cols-[minmax(0,1fr)_160px] gap-3"
+        >
           <AppTextField
             v-model="form.name"
             :label="t('Connection Name')"
@@ -501,7 +503,9 @@ async function saveConnection(): Promise<void> {
           />
         </div>
 
-        <div class="grid grid-cols-[minmax(0,1fr)_112px] gap-3">
+        <div
+          class="connection-endpoint grid grid-cols-[minmax(0,1fr)_112px] gap-3"
+        >
           <AppTextField
             v-model="form.host"
             :label="t('Host')"
@@ -714,7 +718,9 @@ async function saveConnection(): Promise<void> {
           </p>
         </div>
         <template v-if="form.proxyType !== 'none'">
-          <div class="grid grid-cols-[minmax(0,1fr)_112px] gap-3">
+          <div
+            class="connection-endpoint grid grid-cols-[minmax(0,1fr)_112px] gap-3"
+          >
             <AppTextField
               v-model="form.proxyHost"
               :label="t('Proxy Host')"

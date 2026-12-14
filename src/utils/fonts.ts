@@ -41,4 +41,9 @@ export function applyUiFont(
   root: HTMLElement = document.documentElement
 ): void {
   root.style.setProperty('--font-sans', uiFontFamily(value))
+  // 自带界面字体的皮肤仅替换默认字体，用户选择的其他字体优先。
+  root.style.setProperty(
+    '--preferred-ui-font',
+    normalizeUiFont(value) === DEFAULT_UI_FONT ? '' : 'var(--font-sans)'
+  )
 }

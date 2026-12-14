@@ -13,6 +13,7 @@ import {
 import { useEventListener } from '@vueuse/core'
 import { storeToRefs } from 'pinia'
 import { RouterView } from 'vue-router'
+import AppIcon from '@/components/ui/AppIcon.vue'
 import BrandLogo from '@/components/ui/BrandLogo.vue'
 import BrandWordmark from '@/components/ui/BrandWordmark.vue'
 import IconButton from '@/components/ui/IconButton.vue'
@@ -58,10 +59,11 @@ import { COMMAND_TARGETS, NAV_GROUP_KIND } from '@/constants/workspace'
 import type { CommandItem } from '@/types'
 import { isDatabaseConnection, type SavedConnection } from '@/types/connection'
 import { formatShortcut, matchesShortcut } from '@/utils/shortcut'
-import { SKIN_CHANGE_EVENT } from '@/utils/skin-runtime'
+import { SKIN_CHANGE_EVENT, skinRuntime } from '@/utils/skin-runtime'
 import {
   appReady,
   documentPrefersLight,
+  isMaximized,
   launchAtStartupEnabled,
   openConnectionWindow,
   openSettingsWindow,
@@ -82,6 +84,7 @@ const openTabs = workspace.tabs
 const { activeId, active: activeTab } = storeToRefs(workspace)
 const layout = useWorkspaceLayoutStore()
 const { sidebarWidth, sidebarCollapsed } = storeToRefs(layout)
+const twilight = computed(() => skinRuntime.layout === 'twilight')
 const {
   activeNav,
   hasOpenSectionTabs,
@@ -141,6 +144,11 @@ useEventListener(window, SKIN_CHANGE_EVENT, syncWindowMaterial)
  * 图标得反映此刻真正生效的那一面。同一个事件里刷新，和原生材质走同一条路径。
  */
 const lightScheme = ref(documentPrefersLight())
+// 暮光的按钮图标表示切换目标，其他皮肤保持原有的当前状态图标。
+const colorModeIcon = computed(() => {
+  const showSun = twilight.value ? !lightScheme.value : lightScheme.value
+  return showSun ? 'lucide:sun' : 'lucide:moon'
+})
 useEventListener(window, SKIN_CHANGE_EVENT, () => {
   lightScheme.value = documentPrefersLight()
 })
@@ -289,6 +297,7 @@ async function runWorkspaceAction(action: string): Promise<void> {
   }
   await tabAction(tab.id, action)
 }
+/** 执行命令面板的操作，连接和终端命令沿用工作区当前选项。 */
 async function runCommand(item: CommandItem): Promise<void> {
   if (item.id === 'split-terminal') {
     await runWorkspaceAction('split')
@@ -314,7 +323,12 @@ async function runCommand(item: CommandItem): Promise<void> {
     if (tab) layout.openMachinePane(tab.id, target.machineView)
     else toast.info(t('请先打开一个 SSH 连接'))
   }
-  if (target.focusSearch) await nextTick(() => searchRef.value?.focus())
+  if (target.focusSearch) focusSearch()
+}
+/** 暮光工具栏的搜索入口直接唤起可搜索连接和命令的面板。 */
+function focusSearch(): void {
+  if (twilight.value) paletteOpen.value = true
+  else void nextTick(() => searchRef.value?.focus())
 }
 function resetLayout(): void {
   layout.reset()
@@ -329,7 +343,7 @@ useEventListener(window, 'keydown', (event: KeyboardEvent) => {
     openConnectionWindow('local')
   } else if (matchesShortcut(event, settings.shortcutSearch)) {
     event.preventDefault()
-    void nextTick(() => searchRef.value?.focus())
+    focusSearch()
   } else if (matchesShortcut(event, settings.shortcutFiles)) {
     event.preventDefault()
     void runWorkspaceAction('files')
@@ -340,131 +354,197 @@ useEventListener(window, 'keydown', (event: KeyboardEvent) => {
 <template>
   <WindowFrame
     ambient
-    class="h-screen w-screen"
+    class="workspace-window h-screen w-screen"
   >
-    <!-- 标题栏：Windows 形态 —— 品牌在左，窗口按钮贴右上角。
-         带 data-tauri-drag-region 的区域可拖拽，按钮本身不带故不受影响 -->
-    <header
-      class="win-bar relative z-10"
-      data-tauri-drag-region
-      @dblclick="handleTitleBarDblClick"
+    <div
+      class="workspace-shell contents"
+      :class="{ 'is-maximized': isMaximized }"
     >
-      <div
-        class="flex shrink-0 items-center gap-2"
+      <!-- 标题栏：Windows 形态 —— 品牌在左，窗口按钮贴右上角。
+         带 data-tauri-drag-region 的区域可拖拽，按钮本身不带故不受影响 -->
+      <header
+        class="win-bar relative z-10"
         data-tauri-drag-region
+        @dblclick="handleTitleBarDblClick"
       >
-        <BrandLogo />
-        <h1
-          class="pointer-events-none"
+        <div
+          v-if="!twilight"
+          class="flex shrink-0 items-center gap-2"
           data-tauri-drag-region
         >
-          <span class="sr-only">MiraiHub</span>
-          <BrandWordmark />
-        </h1>
-      </div>
+          <BrandLogo />
+          <h1
+            class="pointer-events-none"
+            data-tauri-drag-region
+          >
+            <span class="sr-only">MiraiHub</span>
+            <BrandWordmark />
+          </h1>
+        </div>
 
-      <NavigationControls />
-      <div
-        class="flex-1"
-        data-tauri-drag-region
-      />
-
-      <SearchField
-        ref="search"
-        v-model="keyword"
-        icon="lucide:search"
-        :placeholder="t('搜索服务器、文件、命令…')"
-        :shortcut="formatShortcut(settings.shortcutPalette)"
-        class="w-75"
-      />
-
-      <div class="flex items-center gap-1.5">
-        <AppUpdateControl />
-        <IconButton
-          :icon="lightScheme ? 'lucide:sun' : 'lucide:moon'"
-          :title="lightScheme ? t('切换到深色外观') : t('切换到浅色外观')"
-          @click="toggleColorMode"
-        />
-        <IconButton
-          icon="lucide:command"
-          :title="
-            t('workspace.paletteShortcut', {
-              shortcut: formatShortcut(settings.shortcutPalette),
-            })
-          "
-          @click="paletteOpen = true"
-        />
-        <IconButton
-          icon="lucide:plus"
-          :title="t('新建连接')"
-          @click="addConnection"
-        />
-        <TransferCenter />
-        <NotificationCenter />
-        <WorkspaceHelp />
+        <template v-if="twilight && sidebarCollapsed">
+          <IconButton
+            icon="lucide:panel-left"
+            :title="t('展开侧栏')"
+            @click="sidebarCollapsed = false"
+          />
+        </template>
+        <NavigationControls :chevrons="twilight" />
+        <!-- 单组标签与搜索共用标题栏，分屏时各组仍保留各自的可拖动标签。 -->
+        <div
+          id="workspace-title-tabs"
+          class="flex min-w-0 flex-1 items-center"
+          data-tauri-drag-region
+        >
+          <template v-if="twilight && !hasOpenSectionTabs">
+            <span
+              v-if="activeNav === 'docker'"
+              class="flex items-center gap-2 pl-2 text-[15px] font-semibold"
+            >
+              <AppIcon
+                name="lucide:container"
+                class="bg-blue rounded-md p-1 text-white"
+                :size="22"
+              />
+              Docker
+            </span>
+            <IconButton
+              v-else
+              icon="lucide:plus"
+              :title="t('新建连接')"
+              @click="addConnection"
+            />
+          </template>
+        </div>
 
         <button
+          v-if="twilight"
           type="button"
-          class="border-line-strong ml-1 size-7 shrink-0 rounded-full border"
-          style="
-            background: linear-gradient(
-              140deg,
-              var(--color-orange),
-              var(--color-pink)
-            );
-          "
-          :title="t('设置')"
-          :aria-label="t('打开设置')"
-          @click="openSettingsWindow"
-        />
-      </div>
-
-      <WindowControls />
-    </header>
-
-    <!-- 主体 -->
-    <div class="relative z-10 flex min-h-0 flex-1">
-      <div class="flex min-h-0 shrink-0">
-        <AppSidebar
-          :active="activeNav"
-          v-model:width="sidebarWidth"
-          v-model:collapsed="sidebarCollapsed"
-          @open="openConnection"
-          @open-docker="openDockerForSsh"
-          @new-database-query="newDatabaseQuery"
-          @database-imported="refreshImportedDatabase"
-          @reset-layout="resetLayout"
-        />
-      </div>
-      <AppResizeHandle
-        v-if="!sidebarCollapsed"
-        v-model="sidebarWidth"
-        pane-side="left"
-        :min="SIDEBAR_MIN_WIDTH"
-        :max="SIDEBAR_MAX_WIDTH"
-        :label="t('调整主侧栏宽度')"
-        overlay
-      />
-
-      <div class="flex min-w-0 flex-1 flex-col">
-        <!-- 主视图：跟随侧栏切换。各视图自带 .pane，浮在窗口底色上 -->
-        <div class="flex min-h-0 flex-1">
-          <WorkspaceConnectionViews
-            :close-warning="closeWarning"
-            @add="addConnection"
-            @close-many="closeTabs"
-            @close-overview="closeDatabaseOverview"
-            @action="tabAction"
+          class="twilight-search"
+          :title="t('搜索服务器、文件、命令…')"
+          :aria-label="t('命令面板')"
+          @click="focusSearch"
+        >
+          <AppIcon
+            name="lucide:search"
+            :size="13"
           />
-          <RouterView v-slot="{ Component, route }">
-            <KeepAlive>
-              <component
-                :is="Component"
-                :key="route.name"
-                v-if="route.name !== 'servers' && route.name !== 'databases'"
-              />
-            </KeepAlive>
-          </RouterView>
+          <span class="min-w-0 flex-1 truncate text-left">{{
+            t('搜索服务器、文件、命令…')
+          }}</span>
+          <kbd class="kbd">{{ formatShortcut(settings.shortcutPalette) }}</kbd>
+        </button>
+        <SearchField
+          v-else
+          ref="search"
+          v-model="keyword"
+          icon="lucide:search"
+          :placeholder="t('搜索服务器、文件、命令…')"
+          :shortcut="formatShortcut(settings.shortcutPalette)"
+          class="w-75"
+        />
+
+        <div class="workspace-actions flex items-center gap-1.5">
+          <AppUpdateControl />
+          <IconButton
+            :icon="colorModeIcon"
+            :title="lightScheme ? t('切换到深色外观') : t('切换到浅色外观')"
+            @click="toggleColorMode"
+          />
+          <IconButton
+            v-if="!twilight"
+            icon="lucide:command"
+            :title="
+              t('workspace.paletteShortcut', {
+                shortcut: formatShortcut(settings.shortcutPalette),
+              })
+            "
+            @click="paletteOpen = true"
+          />
+          <IconButton
+            v-if="!twilight"
+            icon="lucide:plus"
+            :title="t('新建连接')"
+            @click="addConnection"
+          />
+          <TransferCenter />
+          <NotificationCenter />
+          <IconButton
+            v-if="twilight"
+            icon="lucide:settings"
+            :title="t('设置')"
+            @click="openSettingsWindow"
+          />
+          <WorkspaceHelp :avatar="twilight" />
+
+          <button
+            v-if="!twilight"
+            type="button"
+            class="border-line-strong ml-1 size-7 shrink-0 rounded-full border"
+            style="
+              background: linear-gradient(
+                140deg,
+                var(--color-orange),
+                var(--color-pink)
+              );
+            "
+            :title="t('设置')"
+            :aria-label="t('打开设置')"
+            @click="openSettingsWindow"
+          />
+        </div>
+
+        <WindowControls class="workspace-window-controls" />
+      </header>
+
+      <!-- 主体 -->
+      <div class="workspace-body relative z-10 flex min-h-0 flex-1">
+        <div class="workspace-sidebar flex min-h-0 shrink-0">
+          <AppSidebar
+            :active="activeNav"
+            v-model:width="sidebarWidth"
+            v-model:collapsed="sidebarCollapsed"
+            @open="openConnection"
+            @open-docker="openDockerForSsh"
+            @new-database-query="newDatabaseQuery"
+            @database-imported="refreshImportedDatabase"
+            @reset-layout="resetLayout"
+          />
+        </div>
+        <AppResizeHandle
+          v-if="!sidebarCollapsed"
+          v-model="sidebarWidth"
+          pane-side="left"
+          :min="SIDEBAR_MIN_WIDTH"
+          :max="SIDEBAR_MAX_WIDTH"
+          :label="t('调整主侧栏宽度')"
+          overlay
+        />
+
+        <div
+          class="workspace-main flex min-w-0 flex-1 flex-col"
+          :class="{ 'is-docker': activeNav === 'docker' }"
+        >
+          <!-- 主视图：跟随侧栏切换。各视图自带 .pane，浮在窗口底色上 -->
+          <div class="flex min-h-0 flex-1">
+            <WorkspaceConnectionViews
+              :close-warning="closeWarning"
+              @add="addConnection"
+              @search="focusSearch"
+              @close-many="closeTabs"
+              @close-overview="closeDatabaseOverview"
+              @action="tabAction"
+            />
+            <RouterView v-slot="{ Component, route }">
+              <KeepAlive>
+                <component
+                  :is="Component"
+                  :key="route.name"
+                  v-if="route.name !== 'servers' && route.name !== 'databases'"
+                />
+              </KeepAlive>
+            </RouterView>
+          </div>
         </div>
       </div>
     </div>

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { agentProviderIcon } from '@/utils/agent-provider-icon'
+import { skinRuntime } from '@/utils/skin-state'
 import { toast } from '@/composables/useToast'
 import { useI18n } from 'vue-i18n'
 import { useResizeObserver } from '@vueuse/core'
@@ -17,14 +18,14 @@ import type { AgentContextRequest, AgentTarget } from '@/types/agent'
 import { useAiAgent } from '@/composables/useAiAgent'
 import { useAgentProfiles } from '@/composables/useAgentProfiles'
 import { useAgentDraft } from '@/composables/useAgentDraft'
-import AgentComposer from './AgentComposer.vue'
+import AgentComposer from '@/components/agent/AgentComposer.vue'
 import { copyText } from '@/utils/clipboard'
 import AppIcon from '@/components/ui/AppIcon.vue'
 import IconButton from '@/components/ui/IconButton.vue'
-import AgentApprovalCard from './AgentApprovalCard.vue'
-import AgentTranscript from './AgentTranscript.vue'
-import AgentConversationMenu from './AgentConversationMenu.vue'
-import AgentRetryStatus from './AgentRetryStatus.vue'
+import AgentApprovalCard from '@/components/agent/AgentApprovalCard.vue'
+import AgentTranscript from '@/components/agent/AgentTranscript.vue'
+import AgentConversationMenu from '@/components/agent/AgentConversationMenu.vue'
+import AgentRetryStatus from '@/components/agent/AgentRetryStatus.vue'
 import {
   useAgentErrorToasts,
   notifyAgentError,
@@ -50,6 +51,7 @@ const props = withDefaults(
   { active: true, split: false }
 )
 const isLocal = computed(() => props.target.kind === 'local')
+const twilight = computed(() => skinRuntime.layout === 'twilight')
 // 代码块只能插入创建本面板的终端，未连接或切换目标后不保留旧会话。
 provideAgentTerminalTarget(
   computed(() => {
@@ -459,13 +461,13 @@ watch(
           </p>
           <div
             v-if="!run"
-            class="[&_p]:text-txt-3 mt-5 mb-[22px] flex items-center gap-3 [&_h2]:text-[13px] [&_h2]:font-semibold [&_p]:mt-1.5 [&_p]:text-[11px] [&_p]:leading-[1.6]"
+            class="agent-welcome [&_p]:text-txt-3 mt-5 mb-[22px] flex items-center gap-3 [&_h2]:text-[13px] [&_h2]:font-semibold [&_p]:mt-1.5 [&_p]:text-[11px] [&_p]:leading-[1.6]"
           >
             <div
               class="border-line bg-agent-mint/7 text-agent-mint grid size-10.5 shrink-0 place-items-center rounded-xl border"
             >
               <AppIcon
-                name="lucide:bot"
+                :name="twilight ? 'lucide:sparkles' : 'lucide:bot'"
                 :size="25"
               />
             </div>
@@ -490,6 +492,7 @@ watch(
           </div>
           <template v-if="!run">
             <div
+              v-if="!twilight"
               class="text-txt-2 [&>p]:text-txt-3 [&_svg]:text-agent-mint max-w-[520px] py-3 leading-[1.7] [&_li]:flex [&_li]:items-center [&_li]:gap-2.5 [&_ul]:my-5 [&_ul]:flex [&_ul]:flex-col [&_ul]:gap-3"
             >
               <p>{{ t('告诉我你想完成什么，我可以帮你：') }}</p>
@@ -525,7 +528,7 @@ watch(
               </ul>
             </div>
             <div
-              class="mt-4.5 grid grid-cols-1 gap-2 @min-[25rem]/agent:grid-cols-2"
+              class="agent-suggestions mt-4.5 grid grid-cols-1 gap-2 @min-[25rem]/agent:grid-cols-2"
             >
               <button
                 class="border-line bg-txt/3 text-txt-2 hover:bg-hover hover:text-txt focus-visible:outline-accent flex cursor-pointer items-center justify-between gap-[7px] rounded-[9px] border p-3 text-left text-xs transition-colors duration-150 focus-visible:outline focus-visible:outline-1 motion-reduce:transition-none"
@@ -534,6 +537,12 @@ watch(
                 type="button"
                 @click="suggest(item)"
               >
+                <AppIcon
+                  v-if="twilight"
+                  :name="isDatabase ? 'lucide:database' : 'lucide:activity'"
+                  :size="14"
+                  class="text-accent"
+                />
                 {{ item }} <span class="text-txt-3">↗</span>
               </button>
             </div>

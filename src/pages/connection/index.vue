@@ -3,9 +3,11 @@ import { useI18n } from 'vue-i18n'
 
 import { computed, shallowRef } from 'vue'
 import { useEventListener } from '@vueuse/core'
+import AppIcon from '@/components/ui/AppIcon.vue'
 import BrandLogo from '@/components/ui/BrandLogo.vue'
 import IconButton from '@/components/ui/IconButton.vue'
 import WindowFrame from '@/components/ui/WindowFrame.vue'
+import { skinRuntime } from '@/utils/skin-state'
 import { closeWindow, IS_TAURI } from '@/utils/window'
 import DatabaseConnectionForm from '@/pages/connection/components/database-connection-form.vue'
 import DockerConnectionForm from '@/pages/connection/components/docker-connection-form.vue'
@@ -25,6 +27,20 @@ const isRdp = computed(() => props.kind === 'rdp')
 const databaseKind = shallowRef<'mysql' | 'postgresql' | 'sqlite' | 'redis'>(
   'mysql'
 )
+
+/** 暮光连接窗口按实际表单类型显示图标和副标题，编辑已有连接时保留同一类型。 */
+const connectionType = computed(() => {
+  if (isDatabase.value)
+    return { icon: 'lucide:database', label: t('Database Connection') }
+  if (props.kind === 'docker')
+    return { icon: 'lucide:container', label: t('Docker 连接') }
+  if (isLocal.value)
+    return { icon: 'lucide:square-terminal', label: t('本地终端') }
+  if (isRdp.value)
+    return { icon: 'lucide:monitor', label: t('Windows 远程桌面（RDP）') }
+  return { icon: 'lucide:server', label: t('SSH 服务器') }
+})
+
 /** 根据连接类型与编辑状态显示对应的配置窗口标题。 */
 const title = computed(() => {
   if (props.kind === 'docker')
@@ -61,25 +77,51 @@ useEventListener(window, 'keydown', (event: KeyboardEvent) => {
 </script>
 
 <template>
-  <WindowFrame class="dialog-window h-screen w-screen">
+  <!-- 连接窗口：沿用原生子窗口和表单校验流程。 -->
+  <WindowFrame class="dialog-window connection-window h-screen w-screen">
     <header
       class="connection-titlebar relative z-10"
       data-tauri-drag-region
     >
-      <BrandLogo />
-      <h1
-        id="connection-window-title"
-        class="text-txt text-[13px] font-semibold tracking-tight"
-      >
-        {{ title }}
-      </h1>
+      <!-- 暮光连接标题：图标和副标题标识当前配置类型。 -->
+      <template v-if="skinRuntime.layout === 'twilight'">
+        <AppIcon
+          class="connection-tile pointer-events-none"
+          :data-kind="kind"
+          :name="connectionType.icon"
+          :size="40"
+        />
+        <div class="pointer-events-none">
+          <h1
+            id="connection-window-title"
+            class="text-[15px] leading-5 font-semibold tracking-[-0.01em]"
+          >
+            {{ connectionId ? t('编辑连接') : t('新建连接') }}
+          </h1>
+          <p class="text-txt-2 text-xs">{{ connectionType.label }}</p>
+        </div>
+      </template>
+      <!-- 其他主题保留原来的品牌与连接窗口标题。 -->
+      <template v-else>
+        <BrandLogo />
+        <h1
+          id="connection-window-title"
+          class="text-txt text-[13px] font-semibold tracking-tight"
+        >
+          {{ title }}
+        </h1>
+      </template>
       <div
         class="flex-1"
         data-tauri-drag-region
       />
+      <!-- 连接窗口关闭按钮：退出当前配置窗口。 -->
       <IconButton
-        icon="lucide:x"
-        :size="16"
+        class="dialog-close"
+        :icon="
+          skinRuntime.layout === 'twilight' ? 'mirai:win-close' : 'lucide:x'
+        "
+        :size="skinRuntime.layout === 'twilight' ? 22 : 16"
         :title="t('关闭')"
         @click="closeDialog"
       />

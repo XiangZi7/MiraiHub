@@ -2,6 +2,8 @@
 import { useI18n } from 'vue-i18n'
 import { computed, nextTick, useTemplateRef, watch } from 'vue'
 import { useScroll } from '@vueuse/core'
+import { translateLabel } from '@/i18n'
+import { resolveColorScheme } from '@/utils/color-mode'
 import AppIcon from '@/components/ui/AppIcon.vue'
 import AppInput from '@/components/ui/AppInput.vue'
 import AppSelect from '@/components/ui/AppSelect.vue'
@@ -41,13 +43,27 @@ const selected = computed(() =>
 )
 const effective = computed(() => resolveSkinSettings(props.values))
 // 目录重新读取后 version 递增，卡片跟着刷新。
-const builtin = computed(() => (skinRegistry.version, builtinSkins()))
+const builtin = computed(() => {
+  void skinRegistry.version
+  const light = resolveColorScheme(props.values.colorMode) === 'light'
+  return builtinSkins().map(skin => {
+    const useLight =
+      skin.colorScheme === 'auto' ? light : skin.colorScheme === 'light'
+    return {
+      ...skin,
+      name: translateLabel(skin.name),
+      useLight,
+      background: (useLight && skin.lightBackground) || skin.background,
+    }
+  })
+})
 const cards = useTemplateRef<HTMLElement>('cards')
 const { arrivedState, measure } = useScroll(cards)
 const themeName = computed(() =>
   selected.value
     ? selected.value.name || t('未命名皮肤')
-    : (builtinSkin(props.values.skinTheme)?.name ?? t('Default Theme'))
+    : (builtin.value.find(skin => skin.id === props.values.skinTheme)?.name ??
+      t('Default Theme'))
 )
 const baseOptions = computed(() => [
   { value: 'default', label: t('Default Theme') },
@@ -110,10 +126,12 @@ function removeTheme(): void {
     ),
   })
 }
+/** 自定义副本的缩略图跟随当前草稿的明暗与上传壁纸。 */
 function cardBackground(item: CustomSkin): string {
   return skinBackground({
     ...DEFAULT_SETTINGS,
     ...item.values,
+    colorMode: props.values.colorMode,
     skinTheme: item.values.skinBase,
   })
 }
@@ -276,9 +294,7 @@ watch(
           type="button"
           :class="[
             'theme-card builtin-card',
-            skin.colorScheme === 'light'
-              ? 'builtin-card-light'
-              : 'builtin-card-dark',
+            skin.useLight ? 'builtin-card-light' : 'builtin-card-dark',
           ]"
           :data-skin="skin.id"
           :aria-pressed="values.skinTheme === skin.id"
@@ -449,6 +465,7 @@ h2 span {
   padding: 5px 5px 12px;
   overflow-x: auto;
   overscroll-behavior-x: contain;
+  scroll-padding-inline: 5px;
   scroll-snap-type: x proximity;
 }
 .theme-card {
@@ -478,6 +495,13 @@ h2 span {
   box-shadow:
     0 0 0 1px #f6a9d02e,
     0 4px 16px #d578a42b;
+}
+.theme-card[data-skin='twilight'][aria-pressed='true'] {
+  border-color: var(--color-accent);
+  box-shadow: 0 0 0 1px var(--color-accent);
+}
+.theme-card[data-skin='twilight'] .selected-mark {
+  background: var(--color-accent);
 }
 .theme-card:focus-visible {
   outline: 2px solid var(--color-accent);
@@ -523,6 +547,13 @@ h2 span {
 }
 .builtin-card-light::after {
   background: linear-gradient(90deg, #fff5f9a6, transparent 75%);
+}
+.builtin-card-light[data-skin='twilight'] {
+  color: #38225c;
+  background-color: #eeebf6;
+}
+.builtin-card-light[data-skin='twilight']::after {
+  background: linear-gradient(90deg, #f2effcbd, transparent 75%);
 }
 .builtin-card-dark {
   color: #fff;

@@ -543,7 +543,9 @@ async function saveConnection(): Promise<void> {
           </div>
         </fieldset>
 
-        <div class="grid grid-cols-[minmax(0,1fr)_160px] gap-3">
+        <div
+          class="connection-identity grid grid-cols-[minmax(0,1fr)_160px] gap-3"
+        >
           <AppTextField
             v-model="form.name"
             :label="t('Connection Name')"
@@ -572,7 +574,7 @@ async function saveConnection(): Promise<void> {
 
         <div
           v-if="!isSqlite"
-          class="grid grid-cols-[minmax(0,1fr)_112px] gap-3"
+          class="connection-endpoint grid grid-cols-[minmax(0,1fr)_112px] gap-3"
         >
           <AppTextField
             v-model="form.host"
@@ -689,7 +691,9 @@ async function saveConnection(): Promise<void> {
             :options="savedSshOptions"
           />
           <template v-else>
-            <div class="grid grid-cols-[minmax(0,1fr)_112px] gap-3">
+            <div
+              class="connection-endpoint grid grid-cols-[minmax(0,1fr)_112px] gap-3"
+            >
               <AppTextField
                 v-model="tunnel.host"
                 :label="t('SSH 主机')"

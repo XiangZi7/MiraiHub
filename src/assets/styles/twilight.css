@@ -1,0 +1,608 @@
+/* 颜色与材质来自 skins/twilight/skin.css，退出该布局时不影响其他皮肤。 */
+:root[data-skin-layout='twilight'] {
+  background: var(--color-canvas);
+
+  body {
+    font-family: var(--preferred-ui-font, var(--ui-font));
+    line-height: 18px;
+    font-synthesis: weight;
+  }
+
+  .workspace-window {
+    background: var(--color-canvas);
+    box-shadow: none;
+
+    &::before {
+      content: none;
+    }
+  }
+
+  .workspace-shell {
+    position: relative;
+    display: grid;
+    grid-template-columns: auto auto minmax(0, 1fr);
+    grid-template-rows: 44px minmax(0, 1fr);
+    flex: 1;
+    min-height: 0;
+    margin: min(1.6vw, 24px);
+    padding: 8px;
+    overflow: hidden;
+    border-radius: 22px;
+    background: color-mix(
+      in oklch,
+      color-mix(
+        in oklch,
+        var(--mat-window),
+        transparent var(--window-background-fade, 0%)
+      ),
+      var(--color-canvas) var(--window-background-fill, 0%)
+    );
+    box-shadow: var(--shadow-window);
+  }
+
+  /* Windows 无边框窗口贴边，保证右上角关闭按钮的热区延伸到屏幕边缘。 */
+  &.is-tauri .workspace-shell,
+  .workspace-shell.is-maximized {
+    margin: 0;
+    border-radius: 0;
+  }
+
+  .workspace-body {
+    display: contents;
+  }
+
+  .workspace-sidebar {
+    grid-area: 1 / 1 / 3 / 2;
+  }
+
+  .workspace-body > .app-resize-handle {
+    grid-area: 1 / 2 / 3 / 3;
+    margin: 0;
+  }
+
+  .workspace-main {
+    grid-area: 2 / 3;
+    min-height: 0;
+  }
+
+  .workspace-empty,
+  .workspace-main.is-docker,
+  [data-workspace-split-pane] {
+    position: relative;
+    isolation: isolate;
+    overflow: hidden;
+    border-radius: 12px;
+    padding: 0;
+    background: var(--mat-content);
+    box-shadow: 0 1px 3px rgb(0 0 0 / 14%);
+  }
+
+  :is(
+    .workspace-shell,
+    .app-sidebar,
+    .workspace-empty,
+    .workspace-main.is-docker,
+    [data-workspace-split-pane]
+  )::after {
+    content: '';
+    position: absolute;
+    z-index: 3;
+    inset: 0;
+    pointer-events: none;
+    padding: 1px;
+    border-radius: inherit;
+    background: linear-gradient(
+      180deg,
+      var(--rim-top),
+      var(--rim-mid) 28% 72%,
+      var(--rim-end)
+    );
+    mask:
+      linear-gradient(#000 0 0) content-box exclude,
+      linear-gradient(#000 0 0);
+  }
+
+  /* 标题栏与单组标签共用一行，保留 Windows 原有的最小化、最大化和关闭行为。 */
+  .workspace-shell > .win-bar {
+    grid-area: 1 / 3;
+    gap: 4px;
+    min-width: 0;
+    height: 44px;
+    border: 0;
+    padding: 0;
+    background: transparent;
+  }
+
+  .workspace-window-controls {
+    align-self: start;
+    height: 52px;
+    margin: -8px -8px 0 4px;
+
+    button {
+      padding-top: 8px;
+    }
+
+    button:hover {
+      background: var(--fill-2);
+    }
+
+    button:last-child:hover {
+      background: #c42b1c;
+      color: white;
+    }
+  }
+
+  .workspace-actions {
+    gap: 2px;
+  }
+
+  .twilight-avatar {
+    width: 24px;
+    height: 24px;
+    margin-inline: 6px 2px;
+    border-radius: 50%;
+    background: radial-gradient(
+      circle at 30% 25%,
+      #ffd2a6,
+      #ff8a7a 40%,
+      #ff4f8b 75%,
+      #c43dff
+    );
+    box-shadow:
+      inset 0 0 0 0.5px #ffffff59,
+      0 1px 3px #0004;
+    color: white;
+    font-size: 10px;
+    font-weight: 600;
+  }
+
+  .twilight-search {
+    display: flex;
+    width: clamp(150px, 18vw, 250px);
+    height: 28px;
+    align-items: center;
+    gap: 6px;
+    border-radius: 8px;
+    background: var(--fill-1);
+    box-shadow: inset 0 0 0 0.5px var(--sep);
+    padding-inline: 8px;
+    color: var(--label-3);
+    font-size: 12px;
+
+    &:hover {
+      background: var(--fill-2);
+    }
+  }
+
+  .kbd {
+    padding: 1px 4px;
+    border-radius: 4px;
+    color: var(--label-3);
+    background: var(--fill-2);
+    font-family: inherit;
+  }
+
+  #workspace-title-tabs {
+    height: 100%;
+  }
+
+  [data-workspace-tab-bar] {
+    width: 100%;
+    align-items: center;
+    border: none;
+    padding-inline: 4px;
+    min-width: 0;
+
+    > .scroll-none {
+      gap: 4px;
+    }
+
+    > .shrink-0 {
+      padding: 0;
+    }
+
+    .tab-item {
+      flex: 0 1 216px;
+      min-width: 118px;
+      height: 30px;
+      border: none;
+      border-radius: 9px;
+      padding-inline: 10px 4px;
+      color: var(--label-2);
+      font-weight: 500;
+
+      > span {
+        min-width: 0;
+        flex: 1;
+        text-overflow: ellipsis;
+        overflow: hidden;
+      }
+
+      &:hover {
+        background: var(--fill-1);
+        color: var(--label);
+      }
+
+      &[aria-selected='true'] {
+        background: var(--control-selected);
+        color: var(--label);
+        box-shadow:
+          0 1px 2px #0003,
+          inset 0 0 0 0.5px var(--control-border);
+
+        button {
+          opacity: 1;
+        }
+      }
+
+      button {
+        margin: 0;
+        width: 18px;
+        height: 18px;
+        color: var(--label-3);
+      }
+    }
+  }
+
+  /* 主侧栏 */
+  .app-sidebar {
+    position: relative;
+    border: none;
+    border-radius: 13px;
+    background: var(--mat-sidebar);
+    box-shadow: 0 1px 2px rgb(0 0 0 / 10%);
+    isolation: isolate;
+
+    &.is-collapsed {
+      max-width: 0;
+    }
+
+    > .scroll-thin {
+      padding: 0 10px 12px;
+    }
+
+    nav {
+      margin: 0 0 14px;
+      position: relative;
+
+      &::after {
+        position: absolute;
+        content: '';
+        inset: auto 6px -11px;
+        height: 1px;
+        background: var(--sep);
+      }
+
+      .nav-item > svg {
+        width: 16px;
+        height: 16px;
+        color: var(--accent);
+      }
+    }
+
+    .group-label {
+      margin: 0;
+      display: flex;
+      align-items: center;
+      height: 28px;
+      padding: 6px 4px 0 8px;
+      text-transform: none;
+      letter-spacing: 0;
+      color: var(--label-3);
+      font-size: 11px;
+      line-height: 14px;
+    }
+
+    .nav-item {
+      height: 28px;
+      padding: 0 8px;
+      margin: 0;
+      gap: 8px;
+      color: var(--label);
+      border-radius: 7px;
+    }
+
+    .nav-item-active {
+      background: var(--fill-2);
+      box-shadow: inset 0 0 0 0.5px var(--sep);
+    }
+
+    .sidebar-group-draggable {
+      gap: 6px;
+      padding-left: 4px;
+      svg:first-child {
+        color: var(--label-3);
+        width: 12px;
+      }
+      svg:nth-child(2) {
+        color: var(--accent);
+        width: 15px;
+        height: 15px;
+      }
+      > span:last-child {
+        color: var(--label-3);
+        font-size: 12px;
+      }
+    }
+
+    .sidebar-group {
+      margin: 0;
+    }
+
+    .sidebar-group-list > button {
+      color: var(--label-2);
+    }
+
+    .connection-node {
+      padding-block: 0;
+      min-height: 26px;
+      height: 26px;
+      border-radius: 7px;
+      padding-left: 29px;
+
+      &:hover {
+        background: var(--fill-1);
+      }
+
+      &[aria-current='true'],
+      &.nav-item-active {
+        background: var(--fill-2);
+      }
+
+      .connection-info > :first-child {
+        font-size: 12px;
+        line-height: 18px;
+        color: var(--label-2);
+      }
+
+      .connection-info > :nth-child(2) {
+        color: var(--label-3);
+        margin: 0;
+        font-size: 10.5px;
+        line-height: 14px;
+      }
+
+      &:not(.is-loose) {
+        margin: 0;
+        .connection-info {
+          display: flex;
+          align-items: center;
+          gap: 6px;
+          > :nth-child(2) {
+            display: none;
+          }
+        }
+
+        &:hover .connection-info > :nth-child(2) {
+          display: block;
+          max-width: 54%;
+          margin-left: auto;
+        }
+      }
+
+      &.is-loose {
+        border-radius: 8px;
+        height: 42px;
+        padding-left: 8px;
+        gap: 10px;
+
+        .connection-info > :first-child {
+          color: var(--label);
+          font-weight: 500;
+          font-size: 13px;
+        }
+      }
+    }
+  }
+
+  .twilight-sidebar-heading {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 0 8px 0 15px;
+    height: 44px;
+    flex-shrink: 0;
+
+    .twilight-app-icon {
+      width: 22px;
+      height: 22px;
+      border-radius: 5px;
+    }
+  }
+
+  .twilight-app-icon,
+  .twilight-tile {
+    flex-shrink: 0;
+    display: grid;
+    place-items: center;
+    color: #fff;
+    width: 72px;
+    height: 72px;
+    border-radius: 16px;
+    background: linear-gradient(150deg, #c7adff, #9064ff 42%, #5527de);
+    box-shadow:
+      inset 0 1px #ffffff73,
+      inset 0 -2px 5px #280a7859,
+      0 3px 10px -2px #3c14a08c;
+  }
+
+  .twilight-tile {
+    width: 26px;
+    height: 26px;
+    border-radius: 6px;
+    background: linear-gradient(
+      color-mix(in srgb, var(--accent) 72%, white),
+      var(--accent)
+    );
+    box-shadow:
+      inset 0 1px #ffffff52,
+      0 1px 2px #0002;
+  }
+  [data-kind='local'] .twilight-tile {
+    background: linear-gradient(#a3abb9, #636c7c);
+  }
+  [data-kind='docker'] .twilight-tile {
+    background: linear-gradient(#45a8ff, #1d63ed);
+  }
+  [data-kind='mysql'] .twilight-tile {
+    background: linear-gradient(#4fb3dc, #1b7aa6);
+  }
+  [data-kind='postgresql'] .twilight-tile {
+    background: linear-gradient(#78a6e0, #33669d);
+  }
+  [data-kind='redis'] .twilight-tile {
+    background: linear-gradient(#ff7468, #d4332a);
+  }
+
+  .twilight-status {
+    flex: none;
+    width: 6px;
+    height: 6px;
+    background: var(--sys-gray);
+    border-radius: 50%;
+
+    &.is-connected {
+      background: var(--sys-green);
+    }
+  }
+
+  .connection-list-tools {
+    margin: 0;
+    > div {
+      min-height: 28px;
+      margin: 0;
+    }
+    .icon-btn {
+      width: 21px;
+      height: 22px;
+      opacity: 0;
+    }
+    &:is(:hover, :focus-within) .icon-btn {
+      opacity: 1;
+    }
+  }
+
+  /* 通用控件与弹出层 */
+  .icon-btn {
+    border-radius: 7px;
+    color: var(--label-2);
+
+    &:hover {
+      background: var(--fill-2);
+      color: var(--label);
+    }
+  }
+
+  .btn,
+  .btn-primary {
+    border-radius: 7px;
+    padding-block: 5px;
+    box-shadow: 0 1px 2px rgb(0 0 0 / 12%);
+    font-family: inherit;
+  }
+
+  .btn {
+    border-color: var(--control-border);
+    color: var(--label);
+    background: var(--control);
+
+    &:hover:not(:disabled) {
+      background: var(--control-hover);
+    }
+  }
+
+  .btn-primary {
+    color: var(--on-accent);
+    background: var(--accent);
+  }
+
+  .field {
+    border-radius: 8px;
+    border-color: var(--sep);
+    background: var(--fill-1);
+    color: var(--label-2);
+  }
+
+  .overlay-surface {
+    border: 1px solid var(--sep-strong);
+    border-radius: 13px;
+    background: var(--mat-elevated);
+    box-shadow: var(--shadow-pop);
+  }
+
+  .palette-backdrop {
+    background: rgb(0 0 0 / 20%);
+
+    .overlay-surface {
+      width: min(640px, 100%);
+      border-radius: 18px;
+      background: var(--spotlight);
+      box-shadow: var(--shadow-window);
+    }
+
+    [role='option'][aria-selected='true'] {
+      border-radius: 8px;
+      background: var(--accent);
+      color: white;
+      > * {
+        color: inherit;
+      }
+    }
+  }
+
+  .dialog-window {
+    background: var(--color-canvas);
+
+    &::before {
+      content: '';
+      position: absolute;
+      z-index: -1;
+      inset: 0;
+      background: var(--sheet);
+      pointer-events: none;
+    }
+
+    .skin-wallpaper {
+      z-index: -2;
+    }
+  }
+
+  @media (max-width: 1260px) {
+    .twilight-search {
+      width: 28px;
+      justify-content: center;
+
+      span,
+      kbd {
+        display: none;
+      }
+    }
+  }
+  @media (max-width: 900px) {
+    .workspace-shell {
+      margin: 0;
+      border-radius: 0;
+    }
+  }
+}
+
+/* 明确写出模糊层的完整选择器，保持两轮生产压缩前后的规则一致。 */
+/* prettier-ignore */
+:root[data-skin-layout=twilight] .workspace-window {
+  backdrop-filter: none;
+}
+/* prettier-ignore */
+:root[data-skin-layout=twilight] .workspace-shell,
+:root[data-skin-layout=twilight] .dialog-window:before {
+  backdrop-filter: blur(var(--blur)) saturate(190%);
+}
+/* prettier-ignore */
+:root[data-skin-layout=twilight] .overlay-surface {
+  backdrop-filter: blur(28px) saturate(190%);
+}
+/* prettier-ignore */
+:root[data-skin-layout=twilight].material-solid .workspace-shell,
+:root[data-skin-layout=twilight].material-solid .dialog-window:before,
+:root[data-skin-layout=twilight].material-solid .overlay-surface {
+  backdrop-filter: none;
+}

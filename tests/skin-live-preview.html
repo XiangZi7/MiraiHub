@@ -71,8 +71,8 @@
         }
       }
       let frame
-      // 内置皮肤卡片按目录 id 标记，不再依赖固定的 class 名。
-      const miraiCard = doc => doc.querySelector('[data-skin="kuriyama-mirai"]')
+      // 文档根节点也有 data-skin，必须等到设置卡片实际挂载后再操作。
+      const miraiCard = doc => doc.querySelector('button[data-skin="kuriyama-mirai"]')
       async function closeFrame() {
         if (!frame) return
         frame.contentWindow.dispatchEvent(new Event('miraihub:settings-hidden'))
@@ -94,11 +94,22 @@
         )
         return frame.contentDocument
       }
+      // 图标按钮的原生 title 可能已由全局气泡接管，按可访问名称同样可定位。
       function button(doc, label) {
         return [...doc.querySelectorAll('button')].find(
-          el => el.textContent.trim() === label || el.title === label
+          el => el.textContent.trim() === label || el.title === label || el.getAttribute('aria-label') === label
         )
       }
+      await check('暮光布局与壁纸同步预览，取消后恢复默认布局', async () => {
+        const doc = await openSettings()
+        doc.querySelector('button[data-skin="twilight"]').click()
+        await until(() => skinRuntime.layout === 'twilight', '主窗口未切换布局')
+        assert(skinRuntime.background.endsWith('/wallpaper-dark.jpg'), '未加载深色壁纸')
+        assert(skinRuntime.opacity === 1, '默认壁纸应使用完整不透明度')
+        assert(loadSettings().skinTheme === 'default', '预览被提前保存')
+        button(doc, '关闭 (Esc)').click()
+        await until(() => !skinRuntime.layout && !skinRuntime.background, '暮光布局未撤销')
+      })
       await check(
         '切换和调节参数同步主窗口，预览期间已保存值不变',
         async () => {

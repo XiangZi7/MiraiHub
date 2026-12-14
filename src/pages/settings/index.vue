@@ -14,6 +14,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { useEventListener } from '@vueuse/core'
 import { getTauriVersion, getVersion } from '@tauri-apps/api/app'
 import AppButton from '@/components/ui/AppButton.vue'
+import AppIcon from '@/components/ui/AppIcon.vue'
 import IconButton from '@/components/ui/IconButton.vue'
 import WindowFrame from '@/components/ui/WindowFrame.vue'
 import WindowResizeHandles from '@/components/ui/WindowResizeHandles.vue'
@@ -30,6 +31,7 @@ import type {
 } from '@/types/settings'
 import { closeWindow, IS_TAURI, toggleMaximizeWindow } from '@/utils/window'
 import { applyZoom } from '@/utils/settings-runtime'
+import { skinRuntime } from '@/utils/skin-state'
 import { applyWindowBackgroundOpacity } from '@/utils/window-appearance'
 import { applyUiFont } from '@/utils/fonts'
 import SettingsPanel from '@/pages/settings/components/settings-panel.vue'
@@ -282,6 +284,7 @@ useEventListener(window, 'keydown', (event: KeyboardEvent) => {
       data-tauri-drag-region
       @dblclick.self="toggleMaximizeWindow"
     >
+      <!-- 设置窗口标题：同时作为对话框的可访问名称。 -->
       <h1
         id="settings-title"
         class="text-txt text-[13px] font-semibold tracking-tight"
@@ -289,23 +292,39 @@ useEventListener(window, 'keydown', (event: KeyboardEvent) => {
       >
         {{ t('设置') }}
       </h1>
-      <NavigationControls class="ml-3" />
+      <!-- 设置历史导航：后退或前进到先前浏览的分类。 -->
+      <NavigationControls class="settings-history ml-3" />
+      <!-- 暮光标题栏：在历史导航旁标明当前分类。 -->
+      <span
+        v-if="skinRuntime.layout === 'twilight'"
+        class="relative truncate text-[15px] font-semibold tracking-[-0.01em]"
+        data-tauri-drag-region
+      >
+        {{ activePage.label }}
+      </span>
       <div
         class="flex-1"
         data-tauri-drag-region
       />
+      <!-- 设置关闭按钮：取消当前草稿和皮肤预览。 -->
       <IconButton
-        icon="lucide:x"
-        :size="15"
+        class="dialog-close"
+        :icon="
+          skinRuntime.layout === 'twilight' ? 'mirai:win-close' : 'lucide:x'
+        "
+        :size="skinRuntime.layout === 'twilight' ? 22 : 15"
         :title="t('关闭 (Esc)')"
         @click="closeDialog"
       />
     </header>
 
     <div class="relative z-10 flex min-h-0 flex-1">
+      <!-- 设置侧栏：分类导航和主题内搜索。 -->
       <SettingsSidebar :active="activePageId" />
 
-      <div class="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+      <div
+        class="settings-content flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+      >
         <AiSettingsPanel
           v-if="activePageId === 'ai'"
           ref="aiPanel"
@@ -330,10 +349,17 @@ useEventListener(window, 'keydown', (event: KeyboardEvent) => {
           v-if="activePageId !== 'ai' && activePageId !== 'backup'"
           class="settings-footer"
         >
+          <!-- 设置底栏：恢复所有常规选项的初始值。 -->
           <AppButton
             size="sm"
             @click="resetToDefaults"
           >
+            <!-- 暮光主题操作图标：指示还原设置。 -->
+            <AppIcon
+              v-if="skinRuntime.layout === 'twilight'"
+              name="lucide:rotate-ccw"
+              :size="13"
+            />
             {{ t('重置为默认') }}
           </AppButton>
           <span

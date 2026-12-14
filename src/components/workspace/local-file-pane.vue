@@ -287,7 +287,7 @@ onBeforeUnmount(() => {
     @drop.prevent.stop
   >
     <header
-      class="scroll-none border-line-soft flex h-9 shrink-0 items-center gap-0.5 overflow-x-auto border-b px-2"
+      class="file-toolbar scroll-none border-line-soft flex h-9 shrink-0 items-center gap-0.5 overflow-x-auto border-b px-2"
     >
       <IconButton
         icon="lucide:house"
@@ -399,7 +399,7 @@ onBeforeUnmount(() => {
     />
     <div
       v-if="state.selection.length"
-      class="border-line-soft text-txt-3 shrink-0 border-t px-3 py-1 text-[11px]"
+      class="file-summary border-line-soft text-txt-3 shrink-0 border-t px-3 py-1 text-[11px]"
     >
       {{ t('已选择 {count} 项', { count: state.selection.length }) }}
     </div>

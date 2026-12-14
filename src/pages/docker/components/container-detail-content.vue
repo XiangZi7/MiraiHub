@@ -142,7 +142,7 @@ const tables = computed(() => {
 <template>
   <!-- 概览与三个只读清单随窗口宽度排版，保留原有表头、列宽调整和主题。 -->
   <div
-    class="scroll-thin flex-1 space-y-4 overflow-auto p-4 text-xs select-text"
+    class="docker-details scroll-thin flex-1 space-y-4 overflow-auto p-4 text-xs select-text"
   >
     <!-- 状态与资源使用同一块指标面板；小窗口自动改为两列。 -->
     <dl

@@ -1,0 +1,179 @@
+:root {
+  --ui-font:
+    -apple-system, BlinkMacSystemFont, 'Inter', 'PingFang SC', 'Noto Sans SC',
+    'Microsoft YaHei UI', system-ui, sans-serif;
+  --g: 0.62;
+  --blur: 51px;
+  --color-violet: #9a7bff;
+  --on-accent: #ffffff;
+  --row-h: 30px;
+  --skin-wallpaper-wash: transparent;
+  --color-canvas: #0b0a18;
+
+  /* 皮肤和业务组件共用同一组颜色，取色器仍然可以覆盖这些值。 */
+  --label: var(--color-txt);
+  --label-2: var(--color-txt-2);
+  --label-3: var(--color-txt-3);
+  --label-4: var(--color-txt-4);
+  --mat-window: var(--color-window);
+  --mat-sidebar: var(--color-panel);
+  --mat-content: var(--color-pane);
+  --group-bg: var(--color-card);
+  --term-bg: var(--color-terminal);
+  --accent: var(--color-accent);
+  --sep: var(--color-line-soft);
+  --sep-strong: var(--color-line-strong);
+  --color-accent: var(--color-violet);
+  --color-accent-deep: var(--color-violet);
+  --color-line: var(--color-line-soft);
+  --color-raised: var(--fill-2);
+  --color-hover: var(--fill-1);
+  --color-success: var(--sys-green);
+  --color-danger: var(--sys-red);
+  --color-cyan: var(--sys-cyan);
+  --color-blue: var(--sys-blue);
+  --color-indigo: var(--sys-indigo);
+  --color-amber: var(--sys-yellow);
+  --color-orange: var(--sys-orange);
+  --color-pink: var(--sys-pink);
+  --color-term-dim: var(--label-3);
+  --color-term-fg: #e2e2eb;
+  --color-term-green: #67dc88;
+  --color-term-blue: #82aeff;
+  --color-term-cyan: #69d9df;
+  --shadow-pane: none;
+  --shadow-card: inset 0 0 0 0.5px var(--control-border);
+  --shadow-win: var(--shadow-window);
+
+  color-scheme: dark;
+  --color-txt: rgb(255 255 255 / 0.92);
+  --color-txt-2: rgb(235 235 245 / 0.64);
+  --color-txt-3: rgb(235 235 245 / 0.42);
+  --color-txt-4: rgb(235 235 245 / 0.24);
+  --fill-1: rgb(255 255 255 / 0.055);
+  --fill-2: rgb(255 255 255 / 0.09);
+  --fill-3: rgb(255 255 255 / 0.14);
+  --color-line-soft: rgb(255 255 255 / 0.075);
+  --color-line-strong: rgb(255 255 255 / 0.12);
+  --control: rgb(255 255 255 / 0.085);
+  --control-hover: rgb(255 255 255 / 0.13);
+  --control-border: rgb(255 255 255 / 0.07);
+  --control-selected: rgb(255 255 255 / 0.16);
+  --track: rgb(255 255 255 / 0.06);
+  --switch-off: rgb(255 255 255 / 0.17);
+  --rim-top: rgb(255 255 255 / 0.2);
+  --rim-mid: rgb(255 255 255 / 0.045);
+  --rim-end: rgb(255 255 255 / 0.08);
+  --color-window: rgb(18 18 25 / calc(0.86 - var(--g) * 0.5));
+  --color-panel: rgb(255 255 255 / calc(0.015 + var(--g) * 0.05));
+  --color-pane: rgb(12 12 18 / calc(0.9 - var(--g) * 0.36));
+  --mat-elevated: rgb(38 38 46 / calc(0.94 - var(--g) * 0.28));
+  --mat-header: rgb(26 26 33 / 0.74);
+  --sheet: rgb(30 30 37 / calc(0.95 - var(--g) * 0.28));
+  --sheet-content: rgb(0 0 0 / 0.2);
+  --spotlight: rgb(40 40 48 / calc(0.9 - var(--g) * 0.26));
+  --color-card: rgb(255 255 255 / 0.045);
+  --row-alt: rgb(255 255 255 / 0.022);
+  --grid-line: rgb(255 255 255 / 0.035);
+  --color-terminal: rgb(0 0 0 / 0.2);
+  --scrollbar: rgb(255 255 255 / 0.2);
+  --shadow-window:
+    0 40px 100px -24px rgb(0 0 0 / 0.75), 0 12px 32px -12px rgb(0 0 0 / 0.5),
+    0 0 0 0.5px rgb(0 0 0 / 0.85);
+  --shadow-pop:
+    0 24px 60px -18px rgb(0 0 0 / 0.7), 0 8px 20px -10px rgb(0 0 0 / 0.45),
+    0 0 0 0.5px rgb(0 0 0 / 0.6);
+
+  --sys-red: #ff453a;
+  --sys-orange: #ff9f0a;
+  --sys-yellow: #ffd60a;
+  --sys-green: #30d158;
+  --sys-mint: #63e6e2;
+  --sys-teal: #40c8e0;
+  --sys-cyan: #64d2ff;
+  --sys-blue: #0a84ff;
+  --sys-indigo: #5e5ce6;
+  --sys-purple: #bf5af2;
+  --sys-pink: #ff375f;
+  --sys-gray: #8e8e93;
+  --sys-brown: #ac8e68;
+}
+
+:root:where([data-skin-scheme='light']) {
+  color-scheme: light;
+  --color-canvas: #eeebf6;
+  --color-violet: #7652f0;
+  --color-term-fg: #24242c;
+  --color-term-green: #18703a;
+  --color-term-blue: #1a5fb4;
+  --color-term-cyan: #0b7268;
+  --color-txt: rgb(0 0 0 / 0.86);
+  --color-txt-2: rgb(60 60 67 / 0.7);
+  --color-txt-3: rgb(60 60 67 / 0.48);
+  --color-txt-4: rgb(60 60 67 / 0.28);
+  --fill-1: rgb(0 0 0 / 0.04);
+  --fill-2: rgb(0 0 0 / 0.065);
+  --fill-3: rgb(0 0 0 / 0.1);
+  --color-line-soft: rgb(0 0 0 / 0.07);
+  --color-line-strong: rgb(0 0 0 / 0.11);
+  --control: rgb(255 255 255 / 0.8);
+  --control-hover: rgb(255 255 255 / 0.97);
+  --control-border: rgb(0 0 0 / 0.1);
+  --control-selected: rgb(255 255 255 / 1);
+  --track: rgb(0 0 0 / 0.055);
+  --switch-off: rgb(0 0 0 / 0.13);
+  --rim-top: rgb(255 255 255 / 0.95);
+  --rim-mid: rgb(255 255 255 / 0.4);
+  --rim-end: rgb(255 255 255 / 0.6);
+  --color-window: rgb(238 238 245 / calc(0.86 - var(--g) * 0.42));
+  --color-panel: rgb(255 255 255 / calc(0.2 + var(--g) * 0.16));
+  --color-pane: rgb(255 255 255 / calc(0.94 - var(--g) * 0.28));
+  --mat-elevated: rgb(250 250 253 / calc(0.96 - var(--g) * 0.2));
+  --mat-header: rgb(250 250 252 / 0.8);
+  --sheet: rgb(242 242 247 / calc(0.96 - var(--g) * 0.2));
+  --sheet-content: rgb(255 255 255 / 0.5);
+  --spotlight: rgb(250 250 252 / calc(0.92 - var(--g) * 0.2));
+  --color-card: rgb(255 255 255 / 0.75);
+  --row-alt: rgb(0 0 0 / 0.022);
+  --grid-line: rgb(0 0 0 / 0.04);
+  --color-terminal: rgb(255 255 255 / 0.38);
+  --scrollbar: rgb(0 0 0 / 0.22);
+  --shadow-window:
+    0 40px 100px -28px rgb(40 30 80 / 0.38),
+    0 10px 30px -12px rgb(40 30 80 / 0.2), 0 0 0 0.5px rgb(0 0 0 / 0.16);
+  --shadow-pop:
+    0 24px 60px -18px rgb(40 30 80 / 0.32), 0 6px 16px -8px rgb(0 0 0 / 0.14),
+    0 0 0 0.5px rgb(0 0 0 / 0.12);
+
+  --sys-red: #e5352b;
+  --sys-orange: #e27300;
+  --sys-yellow: #c48a00;
+  --sys-green: #1f9d48;
+  --sys-mint: #00a39b;
+  --sys-teal: #1a9bb3;
+  --sys-cyan: #1d9bd8;
+  --sys-blue: #0a6cff;
+  --sys-indigo: #5150d0;
+  --sys-purple: #9b45cc;
+  --sys-pink: #e52b58;
+  --sys-gray: #8e8e93;
+  --sys-brown: #946f46;
+}
+
+/* 纯色窗口保留分层和描边，去掉透出的壁纸。 */
+:root.material-solid {
+  --color-window: #1c1c21;
+  --color-panel: rgb(255 255 255 / 0.035);
+  --color-pane: #131318;
+  --mat-elevated: #2c2c34;
+  --sheet: #222228;
+  --spotlight: #2c2c34;
+}
+:root.material-solid[data-skin-scheme='light'] {
+  --color-window: #eaeaf0;
+  --color-panel: rgb(255 255 255 / 0.5);
+  --color-pane: #fff;
+  --mat-elevated: #fcfcfe;
+  --sheet: #f4f4f8;
+  --spotlight: #fcfcfe;
+}

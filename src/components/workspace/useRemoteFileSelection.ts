@@ -3,7 +3,9 @@ import {
   onBeforeUnmount,
   reactive,
   toRefs,
+  unref,
   watch,
+  type MaybeRef,
   type Ref,
 } from 'vue'
 import type { SshRemoteFile } from '@/types/ssh'
@@ -15,7 +17,7 @@ export function useRemoteFileSelection(
   focused: Ref<string>,
   container: Ref<HTMLElement | null | undefined>,
   update: (paths: string[], focus: string) => void,
-  rowHeight: number
+  rowHeight: MaybeRef<number>
 ) {
   // 响应式状态
   const state = reactive({
@@ -133,10 +135,11 @@ export function useRemoteFileSelection(
       width: Math.abs(x - drag.startX),
       height: Math.abs(y - drag.startY),
     }
-    const first = Math.max(0, Math.floor(top / rowHeight))
+    const height = unref(rowHeight)
+    const first = Math.max(0, Math.floor(top / height))
     const last = Math.min(
       files.value.length - 1,
-      Math.ceil((top + state.box.height) / rowHeight) - 1
+      Math.ceil((top + state.box.height) / height) - 1
     )
     const paths = files.value.slice(first, last + 1).map(file => file.path)
     const selection = drag.additive

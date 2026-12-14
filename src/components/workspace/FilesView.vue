@@ -1399,7 +1399,7 @@ defineExpose({ pickUploadFiles, pickUploadFolder })
         class="file-pane relative flex min-h-0 min-w-0 flex-1 flex-col"
       >
         <div
-          class="scroll-none border-line-soft flex h-9 shrink-0 items-center gap-0.5 overflow-x-auto border-b px-2"
+          class="file-toolbar scroll-none border-line-soft flex h-9 shrink-0 items-center gap-0.5 overflow-x-auto border-b px-2"
         >
           <IconButton
             icon="lucide:house"
@@ -1601,7 +1601,7 @@ defineExpose({ pickUploadFiles, pickUploadFolder })
       </div>
     </div>
     <footer
-      class="border-line-soft text-txt-3 flex h-7 shrink-0 items-center gap-3 border-t px-3 text-[11px] leading-none"
+      class="file-summary border-line-soft text-txt-3 flex h-7 shrink-0 items-center gap-3 border-t px-3 text-[11px] leading-none"
     >
       <span class="truncate">{{ connected ? summary : t('未连接') }}</span>
       <span

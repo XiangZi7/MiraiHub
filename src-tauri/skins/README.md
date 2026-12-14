@@ -4,10 +4,15 @@
 
 ```
 skins/
-└── kuriyama-mirai/
-    ├── skin.json        清单：名称、说明、图片与样式表文件名
-    ├── background.png   背景图（PNG / JPG / WebP 均可，在 skin.json 里指定文件名）
-    └── skin.css         样式表：覆盖 :root 上的颜色变量
+├── kuriyama-mirai/
+│   ├── skin.json        清单，包含名称、说明、图片与样式表文件名
+│   ├── background.png   背景图（支持 PNG / JPG / WebP）
+│   └── skin.css         覆盖 :root 上的颜色变量
+└── twilight/
+    ├── skin.json
+    ├── wallpaper-dark.jpg
+    ├── wallpaper-light.jpg
+    └── skin.css
 ```
 
 `skin.json` 的字段都是可选的：
@@ -18,8 +23,9 @@ skins/
 | `description` | 卡片副标题 |
 | `caption` | 卡片右下角小字 |
 | `quote` | 卡片里的引言 |
-| `colorScheme` | `light` 或 `dark`，决定终端配色和取色器默认值 |
+| `colorScheme` | `light` 或 `dark` 固定明暗，`auto` 跟随用户的外观设置 |
 | `background` | 背景图文件名，默认 `background.png` |
+| `lightBackground` | 浅色外观的背景图文件名，未指定时沿用 `background` |
 | `stylesheet` | 样式表文件名，默认 `skin.css` |
 
 样式表里可以覆盖的颜色变量见 `src/assets/styles/main.css` 的 `@theme` 段。

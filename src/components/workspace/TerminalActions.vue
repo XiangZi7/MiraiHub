@@ -503,7 +503,7 @@ function insertCommand(command: string): void {
     /></Teleport>
     <IconButton
       icon="lucide:copy"
-      class="terminal-secondary-action"
+      class="terminal-secondary-action terminal-copy-action"
       :size="14"
       :title="t('复制选中内容 (Ctrl+Shift+C)')"
       :disabled="!state.hasSelection"

@@ -3,7 +3,7 @@
  *
  * 模式只是"想要哪种明暗"的用户偏好；真正生效的明暗由 skin-runtime 写进
  * `document.documentElement.dataset.skinScheme`，CSS 令牌与终端配色都读那一处。
- * 皮肤自带配色时它的明暗优先，模式开关只作用于项目默认样式 —— 见 `usesLightScheme`。
+ * 固定明暗的皮肤按自己的配色显示，项目默认样式和 auto 皮肤跟随模式开关。
  */
 
 export type ColorMode = 'system' | 'light' | 'dark'

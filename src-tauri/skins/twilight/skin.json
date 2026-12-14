@@ -1,0 +1,8 @@
+{
+  "name": "暮光玻璃",
+  "description": "Twilight Glass",
+  "colorScheme": "auto",
+  "background": "wallpaper-dark.jpg",
+  "lightBackground": "wallpaper-light.jpg",
+  "stylesheet": "skin.css"
+}

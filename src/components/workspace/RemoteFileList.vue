@@ -7,15 +7,17 @@ import {
   shallowRef,
   toRef,
   useId,
+  useTemplateRef,
   watch,
   type VNode,
 } from 'vue'
-import { useVirtualList } from '@vueuse/core'
+import { useElementSize } from '@vueuse/core'
 import AppIcon from '@/components/ui/AppIcon.vue'
 import AppInput from '@/components/ui/AppInput.vue'
 import { fileIcon } from '@/constants/files'
 import { formatBytes } from '@/utils/format'
 import { formatDateTime } from '@/utils/time'
+import { skinRuntime } from '@/utils/skin-state'
 import type { SshRemoteFile } from '@/types/ssh'
 import { useRemoteFileSelection } from '@/components/workspace/useRemoteFileSelection'
 import { useFilePaneDrag } from '@/components/workspace/useFilePaneDrag'
@@ -48,19 +50,58 @@ const emit = defineEmits<{
   directoryShortcut: [action: 'back' | 'forward' | 'parent' | 'refresh']
   deleteSelection: []
 }>()
-const rowHeight = 32
+const twilight = computed(() => skinRuntime.layout === 'twilight')
+// 行内编辑期间延后行高变化，避免输入框滚出虚拟窗口后失焦提交。
+const rowHeight = computed<number>(previous =>
+  props.renaming && previous ? previous : twilight.value ? 26 : 32
+)
 const id = useId()
 const renameDraft = shallowRef('')
-const { list, containerProps, wrapperProps, scrollTo } = useVirtualList(
-  toRef(props, 'files'),
-  { itemHeight: rowHeight, overscan: 6 }
+const viewport = useTemplateRef<HTMLElement>('viewport')
+const { height } = useElementSize(viewport)
+// 以行数记录滚动位置，保留首行被裁去的比例。固定行高可直接定位，不用遍历整个目录。
+const offset = shallowRef(0)
+const overscan = 6
+const capacity = computed(() => Math.ceil(height.value / rowHeight.value) + 1)
+const start = computed(() =>
+  Math.max(
+    0,
+    Math.min(Math.floor(offset.value), props.files.length - capacity.value) -
+      overscan
+  )
 )
+const wrapperStyle = computed(() => ({
+  marginTop: `${start.value * rowHeight.value}px`,
+  height: `${(props.files.length - start.value) * rowHeight.value}px`,
+}))
+/** 用户滚动或键盘定位时，按当前行高记录视口位置。 */
+function rememberOffset(): void {
+  if (viewport.value?.clientHeight)
+    offset.value = viewport.value.scrollTop / rowHeight.value
+}
+/** 跳转后读取实际滚动位置，目录末尾由浏览器限制最大偏移。 */
+function scrollTo(index: number): void {
+  offset.value = index
+  if (!viewport.value) return
+  viewport.value.scrollTop = index * rowHeight.value
+  rememberOffset()
+}
+// 布局更新或隐藏的文件页签恢复显示后，按新行高重新定位，保留原有 DOM 和草稿。
+watch(
+  [rowHeight, () => height.value > 0],
+  () => {
+    cancelGestures()
+    if (height.value) scrollTo(offset.value)
+  },
+  { flush: 'post' }
+)
+
 const { box, selectedSet, select, pointerDown, pointerMove, stopDrag } =
   useRemoteFileSelection(
     toRef(props, 'files'),
     toRef(props, 'selection'),
     toRef(props, 'selected'),
-    containerProps.ref,
+    viewport,
     (paths, focus) => emit('select', paths, focus),
     rowHeight
   )
@@ -69,7 +110,7 @@ const transferDrag = useFilePaneDrag({
   sessionId: () => props.dragSessionId,
   files: () => props.files,
   selection: () => props.selection,
-  container: containerProps.ref,
+  container: viewport,
   select,
 })
 // 名称区域用于拖动文件，大小、日期和空白区域支持拖动框选。
@@ -90,21 +131,23 @@ function openBackgroundMenu(event: MouseEvent): void {
   event.preventDefault()
   emit('backgroundMenu', event)
 }
-const activeDescendant = computed(() =>
-  list.value.some(row => row.index === selectedIndex.value)
-    ? `${id}-${selectedIndex.value}`
-    : undefined
-)
 const cutSet = computed(() => new Set(props.cutPaths))
+/** 只格式化视口及前后缓冲区内的文件，保留其在完整目录中的索引。 */
 const rows = computed(() =>
-  list.value.map(({ data: file, index }) => ({
-    file,
-    index,
-    meta: fileIcon(file.name, file.kind),
-    size: file.kind === 'directory' ? '–' : formatBytes(file.size),
-    modified: file.modifiedAt ? formatDateTime(file.modifiedAt) : '—',
-  }))
+  props.files
+    .slice(start.value, start.value + capacity.value + overscan * 2)
+    .map((file, index) => ({
+      file,
+      index: start.value + index,
+      meta: fileIcon(file.name, file.kind),
+      size: file.kind === 'directory' ? '–' : formatBytes(file.size),
+      modified: file.modifiedAt ? formatDateTime(file.modifiedAt) : '—',
+    }))
 )
+const activeDescendant = computed(() => {
+  const row = rows.value.find(row => row.file.path === props.selected)
+  return row ? `${id}-${row.index}` : undefined
+})
 watch(() => props.files, cancelGestures, { flush: 'post' })
 watch(
   () => props.directoryKey,
@@ -116,7 +159,7 @@ watch(
 watch(
   () => props.renaming,
   file => {
-    const container = containerProps.ref.value
+    const container = viewport.value
     if (!file) {
       const active = container?.ownerDocument.activeElement
       if (
@@ -131,8 +174,9 @@ watch(
     if (
       container &&
       index >= 0 &&
-      (index * rowHeight < container.scrollTop ||
-        (index + 1) * rowHeight > container.scrollTop + container.clientHeight)
+      (index * rowHeight.value < container.scrollTop ||
+        (index + 1) * rowHeight.value >
+          container.scrollTop + container.clientHeight)
     )
       scrollTo(index)
   }
@@ -165,7 +209,7 @@ function handleRenameKey(event: KeyboardEvent): void {
 
 // 在当前键盘焦点旁打开右键菜单，菜单关闭后由面板恢复焦点。
 function openKeyboardMenu(): void {
-  const container = containerProps.ref.value
+  const container = viewport.value
   if (!container || props.local) return
   const file = props.files[selectedIndex.value]
   const row = file
@@ -273,9 +317,7 @@ async function navigate(event: KeyboardEvent): Promise<void> {
   }
   const page = Math.max(
     1,
-    Math.floor(
-      (containerProps.ref.value?.clientHeight || rowHeight) / rowHeight
-    )
+    Math.floor((viewport.value?.clientHeight || 0) / rowHeight.value)
   )
   const current = selectedIndex.value
   const targets: Record<string, number> = {
@@ -295,11 +337,12 @@ async function navigate(event: KeyboardEvent): Promise<void> {
   if (modifier && !event.shiftKey)
     emit('select', props.selection, props.files[index]!.path)
   else select(index, event.shiftKey, modifier)
-  const container = containerProps.ref.value
+  const container = viewport.value
   if (
     container &&
-    (index * rowHeight < container.scrollTop ||
-      (index + 1) * rowHeight > container.scrollTop + container.clientHeight)
+    (index * rowHeight.value < container.scrollTop ||
+      (index + 1) * rowHeight.value >
+        container.scrollTop + container.clientHeight)
   ) {
     scrollTo(index < current ? index : Math.max(0, index - page + 1))
   }
@@ -307,7 +350,7 @@ async function navigate(event: KeyboardEvent): Promise<void> {
 }
 /** 将键盘焦点交还给文件列表，保留当前滚动位置。 */
 function focus(): void {
-  containerProps.ref.value?.focus({ preventScroll: true })
+  viewport.value?.focus({ preventScroll: true })
 }
 
 /** 将搜索命中的路径滚动到可见区域，并把键盘焦点交给列表。 */
@@ -321,15 +364,16 @@ defineExpose({ focus, reveal })
 
 <template>
   <div
-    v-bind="containerProps"
+    ref="viewport"
     data-file-drop-scroll
-    class="scroll-thin relative min-h-0 flex-1 outline-none select-none"
+    class="scroll-thin relative min-h-0 flex-1 overflow-y-auto outline-none select-none [overflow-anchor:none]"
     role="listbox"
     aria-multiselectable="true"
     :aria-busy="busy || undefined"
     :aria-label="local ? t('本地文件') : t('远端文件')"
     :aria-activedescendant="activeDescendant"
     tabindex="0"
+    @scroll.passive="rememberOffset"
     @keydown="navigate"
     @contextmenu="openBackgroundMenu"
     @pointerdown="handlePointerDown"
@@ -340,7 +384,7 @@ defineExpose({ focus, reveal })
     @click.capture="transferDrag.consumeClick"
     @dragstart.prevent
   >
-    <div v-bind="wrapperProps">
+    <div :style="wrapperStyle">
       <div
         v-for="row in rows"
         :id="`${id}-${row.index}`"
@@ -378,9 +422,38 @@ defineExpose({ focus, reveal })
           data-file-drag-handle
           class="flex min-w-0 items-center gap-2"
         >
+          <svg
+            v-if="twilight && row.file.kind === 'directory'"
+            class="size-4 shrink-0"
+            viewBox="0 0 16 16"
+            aria-hidden="true"
+          >
+            <path
+              d="M1.5 3.7c0-.8.6-1.4 1.4-1.4h3.1c.4 0 .7.1 1 .4l.9.9h5.3c.8 0 1.4.6 1.4 1.4v.6H1.5z"
+              fill="#3d95e3"
+            />
+            <rect
+              x="1.5"
+              y="4.7"
+              width="13"
+              height="9"
+              rx="1.5"
+              fill="#62b6fa"
+            />
+            <rect
+              x="1.5"
+              y="4.7"
+              width="13"
+              height="1.1"
+              rx=".55"
+              fill="#9ad2ff"
+              opacity=".9"
+            />
+          </svg>
           <AppIcon
+            v-else
             :name="row.meta.icon"
-            :size="17"
+            :size="twilight ? 15 : 17"
             :class="row.meta.tone"
           />
           <AppInput
@@ -413,9 +486,11 @@ defineExpose({ focus, reveal })
           >
         </span>
         <span class="text-txt-3 text-right">{{ row.size }}</span>
-        <span class="remote-file-modified text-txt-3 truncate">{{
-          row.modified
-        }}</span>
+        <span
+          class="remote-file-modified text-txt-3 truncate"
+          :title="twilight ? row.modified : undefined"
+          >{{ row.modified }}</span
+        >
       </div>
     </div>
     <slot />

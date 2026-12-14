@@ -59,6 +59,7 @@ import type {
 import { copyText as copyClipboardText } from '@/utils/clipboard'
 import { cn } from '@/utils/cn'
 import { isJsonType, validateDatabaseJson } from '@/utils/database-value'
+import { skinRuntime } from '@/utils/skin-state'
 import { IS_TAURI } from '@/utils/window'
 import DatabaseColumnTagDialog from '@/components/workspace/database/DatabaseColumnTagDialog.vue'
 import DatabaseDataRow from '@/components/workspace/database/DatabaseDataRow.vue'
@@ -89,6 +90,7 @@ import type {
 } from '@/types/database-export'
 
 const { t } = useI18n()
+const twilight = computed(() => skinRuntime.layout === 'twilight')
 
 type DetailPanel =
   'definition' | 'data' | 'columns' | 'indexes' | 'relations' | 'ddl'
@@ -1062,8 +1064,9 @@ const visibleRows = computed(() => {
   }))
 })
 
+// 主题或密度变化会改变行高，重测虚拟滚动的占位高度以保持远处的行可达。
 watch(
-  [visibleRows, density],
+  [visibleRows, density, twilight],
   () => {
     const row = scroller.value?.querySelector<HTMLElement>('tr[data-row-index]')
     const height = row?.getBoundingClientRect().height
@@ -1748,17 +1751,35 @@ watch(
 
 <template>
   <section
-    class="bg-terminal relative flex min-h-0 min-w-0 flex-1 flex-col"
+    class="database-table-view bg-terminal relative flex min-h-0 min-w-0 flex-1 flex-col"
     :aria-busy="state.loading || state.pageLoading"
   >
     <header
       class="border-line-soft flex min-h-10 min-w-0 shrink-0 flex-wrap items-center gap-1 border-b px-2.5 py-1"
     >
-      <div class="scroll-none flex min-w-0 items-center gap-1 overflow-x-auto">
+      <div
+        v-if="twilight"
+        class="database-table-title min-w-0 items-baseline gap-2"
+      >
+        <span class="text-txt truncate text-[13px] font-semibold">{{
+          object.name
+        }}</span>
+        <span class="text-txt-3 truncate text-[11px]">
+          {{ object.schema }}
+          <template v-if="object.mysqlStats?.engine">
+            · {{ object.mysqlStats.engine }}
+          </template>
+          <template v-if="object.comment"> · {{ object.comment }}</template>
+        </span>
+      </div>
+      <div
+        class="database-panels scroll-none flex min-w-0 items-center gap-1 overflow-x-auto"
+      >
         <AppButton
           v-for="panel in panels"
           :key="panel.id"
           variant="bare"
+          :aria-pressed="state.activePanel === panel.id"
           :class="
             cn(
               'flex h-7 items-center gap-1.5 rounded-md px-2.5 text-[11px] transition-colors',
@@ -1779,6 +1800,14 @@ watch(
             class="text-txt-4 text-[9px]"
             >{{ state.detail.columns.length }}</span
           >
+          <span v-if="twilight && panel.id === 'indexes' && state.detail">{{
+            state.detail.indexes.length
+          }}</span>
+          <span
+            v-if="
+              twilight && panel.id === 'relations' && state.detail?.foreignKeys.length
+            "
+          >{{ state.detail.foreignKeys.length }}</span>
         </AppButton>
       </div>
       <div class="flex-1" />
@@ -1855,9 +1884,9 @@ watch(
       <div class="flex min-w-0 flex-1 flex-col">
         <template v-if="state.activePanel === 'data'">
           <div
-            class="border-line-soft flex min-h-9 shrink-0 flex-wrap items-center gap-1.5 border-b px-2 py-1"
+            class="database-filter-bar border-line-soft flex min-h-9 shrink-0 flex-wrap items-center gap-1.5 border-b px-2 py-1"
           >
-            <div class="w-32">
+            <div class="database-filter-column w-32">
               <AppSelect
                 icon="lucide:columns-3"
                 v-model="filterDraft.column"
@@ -1868,7 +1897,7 @@ watch(
                 searchable
               />
             </div>
-            <div class="w-28">
+            <div class="database-filter-operator w-28">
               <AppSelect
                 icon="lucide:list-filter"
                 v-model="filterDraft.operator"
@@ -1896,6 +1925,7 @@ watch(
             />
             <AppButton
               size="sm"
+              class="database-filter-add"
               @click="applyFilter"
             >
               <AppIcon
@@ -2017,7 +2047,7 @@ watch(
             <span
               v-for="(filter, index) in visibleFilter.filters"
               :key="`${filter.column}:${filter.operator}:${index}`"
-              class="border-line-soft bg-raised text-txt-2 flex max-w-72 items-center gap-1 rounded border py-0.5 pr-0.5 pl-1.5 font-mono text-[10.5px]"
+              class="database-filter-tag border-line-soft bg-raised text-txt-2 flex max-w-72 items-center gap-1 rounded border py-0.5 pr-0.5 pl-1.5 font-mono text-[10.5px]"
             >
               <span class="truncate">{{ filter.column }}</span>
               <span class="text-violet shrink-0">{{
@@ -2115,9 +2145,10 @@ watch(
             </div>
             <table
               v-if="page"
+              :data-density="density"
               :class="
                 cn(
-                  'w-full border-collapse text-left font-mono text-[11px]',
+                  'database-grid w-full border-collapse text-left font-mono text-[11px]',
                   resized && 'table-fixed',
                   (state.pageLoading || state.error) && 'stale-dim'
                 )
@@ -2169,6 +2200,13 @@ watch(
                     @contextmenu.prevent="openColumnMenu($event, column.name)"
                   >
                     <span class="block truncate">
+                      <AppIcon
+                        v-if="twilight && state.detail.primaryKey.includes(column.name)"
+                        name="lucide:key-round"
+                        :size="11"
+                        class="text-amber mr-1.5 inline"
+                        :aria-label="t('主键')"
+                      />
                       <span>{{ column.name }}</span>
                       <AppIcon
                         v-if="displayedQuery?.sort?.column === column.name"
@@ -2362,7 +2400,7 @@ watch(
           </div>
 
           <footer
-            class="border-line-soft text-txt-3 flex min-h-8 shrink-0 flex-wrap items-center gap-x-1.5 gap-y-1 border-t px-2.5 py-1 text-[10.5px]"
+            class="database-grid-footer border-line-soft text-txt-3 flex min-h-8 shrink-0 flex-wrap items-center gap-x-1.5 gap-y-1 border-t px-2.5 py-1 text-[10.5px]"
           >
             <IconButton
               icon="lucide:chevron-left"

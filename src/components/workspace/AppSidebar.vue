@@ -21,7 +21,13 @@ import type {
 import type { ContextMenuItem } from '@/types/context-menu'
 import type { NavId } from '@/types'
 import { cn } from '@/utils/cn'
-import { openConnectionWindow, openSettingsWindow } from '@/utils/window'
+import { skinRuntime } from '@/utils/skin-state'
+import { groupKindOf } from '@/types/connection'
+import {
+  openConnectionWindow,
+  openSettingsWindow,
+  toggleMaximizeWindow,
+} from '@/utils/window'
 import { translateLabel } from '@/i18n'
 import { isConnectionFormKind } from '@/router/window-entry'
 import DatabaseTransferDialog from './database/DatabaseTransferDialog.vue'
@@ -82,8 +88,16 @@ const state = reactive({
 
 const addMenuItems = computed<ContextMenuItem[]>(() => [
   { id: 'ssh', label: t('SSH Connection'), icon: SERVER_CONNECTION_ICONS.ssh },
-  { id: 'local', label: t('Local Terminal'), icon: SERVER_CONNECTION_ICONS.local },
-  { id: 'rdp', label: t('Windows 远程桌面（RDP）'), icon: SERVER_CONNECTION_ICONS.rdp },
+  {
+    id: 'local',
+    label: t('Local Terminal'),
+    icon: SERVER_CONNECTION_ICONS.local,
+  },
+  {
+    id: 'rdp',
+    label: t('Windows 远程桌面（RDP）'),
+    icon: SERVER_CONNECTION_ICONS.rdp,
+  },
   {
     id: 'database',
     label: t('Database Connection'),
@@ -105,12 +119,27 @@ const addMenuItems = computed<ContextMenuItem[]>(() => [
 
 const currentGroupKind = computed(() => NAV_GROUP_KIND[active.value])
 const projectGroups = computed(() => groupsFor(currentGroupKind.value))
+const twilight = computed(() => skinRuntime.layout === 'twilight')
+// 按工作区的实际连接类型计数，包含本地终端与远程桌面。
+const connectionCounts = computed(() => {
+  const counts = { ssh: 0, database: 0, docker: 0 }
+  for (const item of connections) counts[groupKindOf(item.kind)]++
+  return counts
+})
 
 const groupsLabel = computed(() =>
-  t({ servers: 'Projects', databases: 'Databases', docker: 'Docker 连接' }[active.value])
+  t(
+    {
+      servers: twilight.value ? '分组' : 'Projects',
+      databases: 'Databases',
+      docker: 'Docker 连接',
+    }[active.value]
+  )
 )
 const selectedConnectionId = computed(() =>
-  active.value === 'docker' ? String(route.params.connectionId ?? '') : activeId.value
+  active.value === 'docker'
+    ? String(route.params.connectionId ?? '')
+    : activeId.value
 )
 
 /** 已打开且连上的连接 id，用来给节点点亮绿点 */
@@ -131,11 +160,7 @@ const transferSessionId = computed(() => {
 
 /** 新建连接时带上当前视图对应的类型，省一次手动切换；从分组菜单进来还预选该分组 */
 function addConnection(group?: string): void {
-  openConnectionWindow(
-    currentGroupKind.value,
-    undefined,
-    group
-  )
+  openConnectionWindow(currentGroupKind.value, undefined, group)
 }
 
 /** 从底部按钮向上展开新建连接菜单。 */
@@ -329,12 +354,39 @@ async function confirmRemoval(): Promise<void> {
 <template>
   <aside
     class="app-sidebar"
+    :inert="twilight && collapsed"
     :class="{ 'is-collapsed': collapsed }"
     :style="{ width: collapsed ? '3.25rem' : `${width}px` }"
     :aria-label="t('主侧边栏')"
   >
     <!-- 顶部工具条 -->
     <div
+      v-if="twilight"
+      class="twilight-sidebar-heading"
+      data-tauri-drag-region
+      @dblclick.self="toggleMaximizeWindow()"
+    >
+      <span class="twilight-app-icon pointer-events-none"
+        ><AppIcon
+          name="lucide:infinity"
+          :size="15"
+      /></span>
+      <strong class="pointer-events-none flex-1 text-[13px] font-semibold"
+        >MiraiHub</strong
+      >
+      <IconButton
+        icon="lucide:layout-grid"
+        :title="t('恢复默认布局')"
+        @click="emit('resetLayout')"
+      />
+      <IconButton
+        icon="lucide:panel-left"
+        :title="t('折叠侧栏')"
+        @click="collapsed = true"
+      />
+    </div>
+    <div
+      v-else
       :class="[
         'border-line-soft flex h-11 shrink-0 items-center gap-1 border-b',
         collapsed ? 'justify-center px-1.5' : 'px-2.5',
@@ -396,6 +448,12 @@ async function confirmRemoval(): Promise<void> {
             :aria-hidden="collapsed"
             >{{ translateLabel(item.label) }}</span
           >
+          <span
+            v-if="twilight"
+            class="text-txt-3 ml-auto text-xs tabular-nums"
+          >
+            {{ connectionCounts[NAV_GROUP_KIND[item.id]] }}
+          </span>
         </RouterLink>
       </nav>
 

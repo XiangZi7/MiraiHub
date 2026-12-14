@@ -18,12 +18,22 @@ const { t } = useI18n()
 const props = defineProps<{ values: AppearanceSettings }>()
 const emit = defineEmits<{ update: [patch: Partial<SkinSettings>] }>()
 const colors = computed(() => readSkinColors(props.values.skinCustomColors))
+// 取色器仅支持不透明色，暮光的半透明表面以叠加在中性底色上的近似值展示。
+const twilightSwatches = {
+  accent: { dark: '#9a7bff', light: '#7652f0' },
+  window: { dark: '#121219', light: '#eeeef5' },
+  panel: { dark: '#1d1d24', light: '#f3f3f8' },
+  card: { dark: '#191920', light: '#fefeff' },
+  text: { dark: '#ececed', light: '#232324' },
+  terminal: { dark: '#0c0c12', light: '#fcfcfe' },
+}
 const fields = computed(() => {
-  const light = usesLightScheme(props.values)
-  return SKIN_COLOR_FIELDS.map(field => ({
-    ...field,
-    value: colors.value[field.key] ?? (light ? field.light : field.dark),
-  }))
+  const scheme = usesLightScheme(props.values) ? 'light' : 'dark'
+  return SKIN_COLOR_FIELDS.map(field => {
+    const swatch =
+      props.values.skinBase === 'twilight' ? twilightSwatches[field.key] : field
+    return { ...field, value: colors.value[field.key] ?? swatch[scheme] }
+  })
 })
 
 function updateColor(key: SkinColorKey, event: Event): void {

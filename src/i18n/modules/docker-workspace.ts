@@ -1,4 +1,8 @@
 export const en = {
+  需关注: 'Needs attention',
+  '筛选名称、镜像或 ID': 'Filter by name, image or ID',
+  没有符合条件的容器: 'No matching containers',
+  '按 Compose 分组': 'Group by Compose',
   '按 Compose 项目分组': 'Group by Compose project',
   '仅看异常或已退出': 'Only unhealthy or exited containers',
   '独立容器': 'Standalone containers',

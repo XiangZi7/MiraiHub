@@ -862,7 +862,8 @@ async function copyResult(): Promise<void> {
             width: `${40 + result.columns.reduce((width, column) => width + (resized ? widthOf(column.name) : 160), 0)}px`,
             minWidth: '100%',
           }"
-          class="table-fixed border-collapse text-left font-mono text-[11.5px]"
+          class="database-grid table-fixed border-collapse text-left font-mono text-[11.5px]"
+          :data-density="density"
           role="grid"
           aria-readonly="true"
           :aria-label="t('查询结果')"
@@ -1000,7 +1001,7 @@ async function copyResult(): Promise<void> {
     />
 
     <footer
-      class="border-line-soft text-txt-3 flex min-h-8 shrink-0 flex-wrap items-center gap-y-1 border-t px-3 py-1 text-[10.5px]"
+      class="database-grid-footer border-line-soft text-txt-3 flex min-h-8 shrink-0 flex-wrap items-center gap-y-1 border-t px-3 py-1 text-[10.5px]"
     >
       <span>{{ rowCountLabel }}</span>
       <span

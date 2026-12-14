@@ -22,14 +22,24 @@ import type {
 import type { AgentContextRequest, AgentTarget } from '@/types/agent'
 import type { AgentTerminalTarget } from '@/composables/useAgentContextBus'
 import { cn } from '@/utils/cn'
-import FilesView from './FilesView.vue'
-import LocalFilePane from './local-file-pane.vue'
+import { skinRuntime } from '@/utils/skin-state'
+import FilesView from '@/components/workspace/FilesView.vue'
+import LocalFilePane from '@/components/workspace/local-file-pane.vue'
 
 const AiAgentPanel = defineAsyncComponent(
   () => import('@/components/agent/AiAgentPanel.vue')
 )
 
 const { t } = useI18n()
+// 只替换图标，皮肤变化时保留当前文件目录、草稿和已访问的视图。
+const views = computed(() =>
+  skinRuntime.layout === 'twilight'
+    ? MACHINE_VIEWS.map(item => ({
+        ...item,
+        icon: item.id === 'files' ? 'lucide:folder' : 'lucide:sparkles',
+      }))
+    : MACHINE_VIEWS
+)
 
 /**
  * 机器详情面板。
@@ -133,29 +143,31 @@ watch(
     <header
       class="border-line-soft flex h-10 shrink-0 items-center gap-1 border-b px-2"
     >
-      <button
-        v-for="item in MACHINE_VIEWS"
-        :key="item.id"
-        type="button"
-        :class="cn('seg', view === item.id && 'seg-active')"
-        :title="t(item.label)"
-        :aria-label="t(item.label)"
-        :aria-pressed="view === item.id"
-        @click="view = item.id"
-      >
-        <AppIcon
-          :name="item.icon"
-          :size="13"
-        />
-        <span v-if="width >= 300">{{ t(item.label) }}</span>
-        <span
-          v-if="item.id === 'agent' && width >= 300"
-          class="text-blue bg-blue/10 rounded px-1 text-[8px]"
-          >BETA</span
+      <div class="machine-views contents">
+        <button
+          v-for="item in views"
+          :key="item.id"
+          type="button"
+          :class="cn('seg', view === item.id && 'seg-active')"
+          :title="t(item.label)"
+          :aria-label="t(item.label)"
+          :aria-pressed="view === item.id"
+          @click="view = item.id"
         >
-      </button>
+          <AppIcon
+            :name="item.icon"
+            :size="13"
+          />
+          <span v-if="width >= 300">{{ t(item.label) }}</span>
+          <span
+            v-if="item.id === 'agent' && width >= 300"
+            class="machine-beta text-blue bg-blue/10 rounded px-1 text-[8px]"
+            >BETA</span
+          >
+        </button>
+      </div>
 
-      <div class="flex-1" />
+      <div class="machine-spacer flex-1" />
 
       <IconButton
         v-if="view === 'files' && !localSettings"

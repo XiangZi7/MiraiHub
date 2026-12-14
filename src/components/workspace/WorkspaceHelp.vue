@@ -9,6 +9,7 @@ import { formatShortcut } from '@/utils/shortcut'
 import { openSettingsWindow } from '@/utils/window'
 
 const { t } = useI18n()
+defineProps<{ avatar?: boolean }>()
 
 const { settings } = useSettings()
 const open = shallowRef(false)
@@ -27,7 +28,18 @@ const shortcuts = computed(() => [
 ])
 </script>
 <template>
+  <button
+    v-if="avatar"
+    type="button"
+    class="twilight-avatar"
+    :aria-label="t('帮助与快捷键')"
+    :title="t('帮助与快捷键')"
+    @click="open = true"
+  >
+    M
+  </button>
   <IconButton
+    v-else
     icon="lucide:life-buoy"
     :title="t('帮助与快捷键')"
     @click="open = true"

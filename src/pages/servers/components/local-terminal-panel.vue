@@ -248,11 +248,14 @@ defineExpose({
       <!-- 本地终端顶栏：展示连接状态、名称和 Shell 信息。 -->
       <div class="terminal-header">
         <span
+          role="status"
+          :aria-label="statusMeta.text"
           :class="[
             'flex shrink-0 items-center gap-1.5 text-[11px]',
             statusMeta.tone,
           ]"
         >
+          <!-- 本地终端连接状态指示灯，连接成功时点亮。 -->
           <StatusDot
             :tone="statusMeta.dot"
             :size="6"
@@ -265,7 +268,9 @@ defineExpose({
         >
           LOCAL
         </span>
-        <span class="text-txt-2 truncate text-[11px]">{{ title }}</span>
+        <span class="terminal-endpoint text-txt-2 truncate text-[11px]">{{
+          title
+        }}</span>
         <span class="text-txt-4 truncate font-mono text-[10px]">{{
           shellLabel
         }}</span>

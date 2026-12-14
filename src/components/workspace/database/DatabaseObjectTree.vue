@@ -18,6 +18,7 @@ import AppIcon from '@/components/ui/AppIcon.vue'
 import IconButton from '@/components/ui/IconButton.vue'
 import SearchField from '@/components/ui/SearchField.vue'
 import { databaseObjectKey } from '@/composables/useDatabaseSession'
+import { DATABASE_CONNECTION_ICONS } from '@/constants/connection'
 import type { ContextMenuItem } from '@/types/context-menu'
 import type {
   DatabaseColumn,
@@ -27,16 +28,20 @@ import type {
 } from '@/types/database'
 import type { SavedDatabaseQuery } from '@/types/database-query'
 import { cn } from '@/utils/cn'
-import DatabaseObjectCategory from './DatabaseObjectCategory.vue'
-import DatabaseObjectContextMenu from './DatabaseObjectContextMenu.vue'
-import DatabaseSavedQueryCategory from './DatabaseSavedQueryCategory.vue'
-import DatabaseTreeCollapse from './DatabaseTreeCollapse.vue'
+import { skinRuntime } from '@/utils/skin-state'
+import DatabaseObjectCategory from '@/components/workspace/database/DatabaseObjectCategory.vue'
+import DatabaseObjectContextMenu from '@/components/workspace/database/DatabaseObjectContextMenu.vue'
+import DatabaseSavedQueryCategory from '@/components/workspace/database/DatabaseSavedQueryCategory.vue'
+import DatabaseTreeCollapse from '@/components/workspace/database/DatabaseTreeCollapse.vue'
 
 const { t } = useI18n()
 
 const props = defineProps<{
   databaseName: string
+  connectionName?: string
   databaseKind: DatabaseKind
+  serverVersion?: string
+  activeObjectKey?: string
   activeDatabase: string
   currentDatabase?: string
   databaseNames: readonly string[]
@@ -110,7 +115,15 @@ const state = reactive({
   search: '',
 })
 const { pendingSchemas, searchOpen, search } = toRefs(state)
-const selectedKey = shallowRef('')
+// 暮光主题将同一个筛选框固定在标题下方，保留快捷键和切换主题时的筛选条件。
+const twilight = computed(() => skinRuntime.layout === 'twilight')
+const inspectedKey = shallowRef('')
+// 进入表或视图后高亮当前标签；不影响其他主题和原有的字段展开选择。
+const selectedKey = computed(() =>
+  twilight.value && props.activeObjectKey
+    ? props.activeObjectKey
+    : inspectedKey.value
+)
 const context = reactive({
   open: false,
   x: 0,
@@ -501,11 +514,13 @@ watchEffect(() => {
   }
 })
 
+/** 选中对象时记录预览目标，表与视图继续按需加载字段。 */
 function selectObject(object: DatabaseObject): void {
-  selectedKey.value = databaseObjectKey(object)
+  inspectedKey.value = databaseObjectKey(object)
   if (object.kind === 'table' || object.kind === 'view') emit('inspect', object)
 }
 
+/** 打开对象树菜单并保留其所对应的对象。 */
 function showContext(
   event: MouseEvent,
   target: ContextTarget,
@@ -523,7 +538,7 @@ function showContext(
   context.category = options.category ?? 'table'
   context.object = options.object ?? null
   context.savedQuery = options.savedQuery ?? null
-  if (options.object) selectedKey.value = databaseObjectKey(options.object)
+  if (options.object) inspectedKey.value = databaseObjectKey(options.object)
   context.open = true
 }
 
@@ -717,37 +732,48 @@ function handleContextAction(id: string): void {
 
 <template>
   <nav
-    class="border-line-soft bg-panel flex min-h-0 min-w-0 shrink-0 flex-col overflow-hidden border-r"
+    class="database-tree border-line-soft bg-panel flex min-h-0 min-w-0 shrink-0 flex-col overflow-hidden border-r"
     :aria-label="t('数据库对象')"
     @contextmenu.prevent="showContext($event, 'root')"
   >
     <div
-      class="border-line-soft flex h-10 shrink-0 items-center gap-1 border-b px-2"
+      class="database-tree-toolbar border-line-soft flex h-10 shrink-0 items-center gap-1 border-b px-2"
     >
       <SearchField
-        v-if="searchOpen"
+        v-if="searchOpen || twilight"
         :id="searchId"
         ref="searchField"
         v-model="search"
         class="field-inline min-w-0 flex-1"
         icon="lucide:search"
-        :placeholder="t('搜索查询、表、视图或存储过程')"
+        :placeholder="
+          twilight ? t('筛选表…') : t('搜索查询、表、视图或存储过程')
+        "
+        @update:model-value="searchOpen = !twilight || Boolean($event)"
         @keydown.esc.stop.prevent="closeFilter"
       />
-      <template v-else>
+      <template v-if="!searchOpen || twilight">
         <AppIcon
           name="lucide:database"
           :size="14"
-          class="text-pink ml-1"
+          class="database-tree-icon text-pink ml-1"
         />
         <span
-          class="text-txt-2 min-w-0 flex-1 truncate px-1 text-xs"
+          class="database-tree-title text-txt-2 min-w-0 flex-1 truncate px-1 text-xs"
           :title="databaseName"
         >
-          {{ databaseName }}
+          {{ twilight && connectionName ? connectionName : databaseName }}
+          <span
+            v-if="twilight"
+            class="text-txt-3 block truncate text-[10.5px] font-normal"
+          >
+            {{ DATABASE_CONNECTION_ICONS[databaseKind].label }}
+            {{ serverVersion }}
+          </span>
         </span>
       </template>
       <IconButton
+        v-if="!twilight"
         ref="searchButton"
         :icon="searchOpen ? 'lucide:x' : 'lucide:search'"
         :size="13"
@@ -756,7 +782,7 @@ function handleContextAction(id: string): void {
         :aria-controls="searchOpen ? searchId : undefined"
         @click.stop="searchOpen ? closeFilter() : focusFilter()"
       />
-      <template v-if="!searchOpen">
+      <template v-if="!searchOpen || twilight">
         <IconButton
           icon="lucide:square-terminal"
           :size="13"
@@ -859,7 +885,7 @@ function handleContextAction(id: string): void {
             "
           />
           <AppIcon
-            name="lucide:layers-3"
+            :name="twilight ? 'lucide:database' : 'lucide:layers-3'"
             :size="13"
             class="text-txt-3"
           />

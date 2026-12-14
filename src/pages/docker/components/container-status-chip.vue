@@ -5,6 +5,7 @@ import StatusDot from '@/components/ui/StatusDot.vue'
 const props = defineProps<{
   state: string
   label: string
+  dotOnly?: boolean
   health?: string
   exitCode?: number | null
 }>()
@@ -33,9 +34,17 @@ const backgrounds = {
 </script>
 
 <template>
+  <!-- 项目分组标题仅展示每个容器的状态点。 -->
+  <StatusDot
+    v-if="dotOnly"
+    :tone="tone"
+    :size="6"
+    :glow="false"
+  />
   <!-- 紧凑状态标签由原有状态点、文字和主题语义底色组成。 -->
   <span
-    class="text-txt-2 inline-flex max-w-full items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] leading-4"
+    v-else
+    class="docker-status text-txt-2 inline-flex max-w-full items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] leading-4"
     :class="backgrounds[tone]"
     :title="label"
   >

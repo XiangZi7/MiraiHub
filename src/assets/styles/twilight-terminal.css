@@ -1,0 +1,553 @@
+/* 终端与机器面板共用工作区玻璃底，边界保留拖动热区。 */
+:root[data-skin-layout='twilight'] {
+  .terminal-pane.pane,
+  .machine-pane.pane {
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+  }
+
+  .terminal-header,
+  .machine-pane > header {
+    height: 48px;
+    gap: 8px;
+    padding-inline: 12px 6px;
+    border-color: var(--sep);
+  }
+
+  .terminal-header > [role='status'] {
+    height: 22px;
+    padding-inline: 8px 10px;
+    border-radius: 99px;
+    background: color-mix(in srgb, currentColor 14%, transparent);
+    font-weight: 600;
+    white-space: nowrap;
+  }
+
+  .terminal-kind {
+    border: 0;
+    border-radius: 5px;
+    padding: 1px 6px;
+    background: var(--fill-2);
+    font: 600 10.5px/14px var(--font-mono);
+  }
+
+  .terminal-endpoint {
+    max-width: 160px;
+    color: var(--label);
+    font-size: 13px;
+    font-weight: 600;
+  }
+
+  .terminal-actions {
+    gap: 1px;
+  }
+
+  .terminal-actions > .icon-btn,
+  .terminal-actions .command-trigger {
+    width: 26px;
+    height: 28px;
+    padding: 0;
+    justify-content: center;
+    border-radius: 7px;
+  }
+
+  .terminal-actions [aria-pressed='true'] {
+    background: var(--fill-2);
+    color: var(--accent);
+  }
+
+  /* 更多菜单保留复制，省下的位置给监控指标。 */
+  .terminal-copy-action {
+    display: none;
+  }
+
+  .terminal-output {
+    background-color: var(--term-bg);
+  }
+
+  /* FitAddon 按挂载点尺寸计算真实列数，留白应收缩挂载点而非挤压网格。 */
+  .terminal-mount {
+    inset: 16px 8px 12px 20px;
+    padding: 0;
+    align-content: start;
+  }
+
+  .mirai-terminal-cursor {
+    --mirai-cursor-color: var(--label);
+  }
+
+  .server-metrics {
+    flex: 1;
+    gap: 0;
+    padding: 0;
+    padding-left: 8px;
+    border-left: 1px solid var(--sep);
+  }
+
+  .server-metric {
+    gap: 8px;
+    height: 36px;
+    padding-inline: 8px;
+    border-radius: 8px;
+    font-size: 10.5px;
+    color: var(--label-3);
+  }
+
+  .server-metric:hover {
+    background: var(--fill-1);
+  }
+
+  .metrics-details,
+  .path-suggestions {
+    background: var(--mat-elevated);
+  }
+
+  .server-gauge {
+    display: grid;
+    gap: 5px;
+    line-height: 16px;
+  }
+
+  .server-gauge strong {
+    color: var(--label);
+    font-size: 12px;
+    font-weight: 600;
+  }
+
+  .server-gauge-track {
+    width: 64px;
+    height: 3px;
+    border-radius: 99px;
+    background: var(--fill-2);
+  }
+
+  .server-gauge-track > span {
+    display: block;
+    height: 100%;
+    border-radius: inherit;
+    transition: width 700ms cubic-bezier(0.32, 0.72, 0, 1);
+  }
+
+  .server-analyze {
+    height: 28px;
+    gap: 6px;
+    padding: 0 11px;
+    white-space: nowrap;
+    border-radius: 99px;
+    color: #ff5c9a;
+    font-size: 12px;
+    font-weight: 600;
+  }
+
+  .server-analyze span {
+    background: linear-gradient(
+      90deg,
+      #ff8a3d,
+      #ff3d9a 35%,
+      #a64dff 65%,
+      #3d8bff
+    );
+    background-clip: text;
+    color: transparent;
+  }
+
+  @container terminal (min-width: 1024px) {
+    .terminal-address {
+      display: inline-block;
+      max-width: 17%;
+      color: var(--label-3);
+      font-size: 10.5px;
+    }
+  }
+
+  /* 详情弹层始终提供所有指标，随终端宽度逐级收起次要数据。 */
+  @container terminal (width < 1152px) {
+    .server-metric[data-metric='uptime'] {
+      display: none;
+    }
+  }
+
+  @container terminal (width < 1000px) {
+    .server-metric:is([data-metric='download'], [data-metric='upload']) {
+      display: none;
+    }
+  }
+
+  @container terminal (width < 890px) {
+    .server-metric[data-metric='disk'] {
+      display: none;
+    }
+  }
+
+  @container terminal (width < 672px) {
+    .server-metric[data-metric='memory'] {
+      display: none;
+    }
+    .server-analyze {
+      width: 28px;
+      justify-content: center;
+      padding: 0;
+    }
+    .server-analyze span {
+      display: none;
+    }
+  }
+
+  @container terminal (500px <= width <= 640px) {
+    .terminal-metrics {
+      display: flex;
+    }
+    .server-metrics {
+      padding-left: 0;
+    }
+  }
+
+  @container terminal (width < 480px) {
+    .terminal-header {
+      gap: 4px;
+      padding-inline: 6px;
+    }
+    .terminal-actions .icon-btn,
+    .terminal-actions .command-trigger {
+      width: 22px;
+    }
+    .terminal-mount {
+      inset: 8px;
+    }
+  }
+
+  @container terminal (width < 320px) {
+    .terminal-header {
+      flex-wrap: wrap;
+      height: auto;
+      min-height: 48px;
+      padding-block: 4px;
+    }
+    .terminal-actions {
+      max-width: 100%;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+    }
+  }
+
+  .app-resize-handle:has(+ .machine-pane) {
+    margin-right: -10px;
+  }
+
+  .machine-pane.pane {
+    flex-grow: 1;
+    background: var(--fill-1);
+    border-left: 1px solid var(--sep);
+  }
+
+  .machine-pane > header {
+    gap: 4px;
+    padding-inline: 10px 6px;
+  }
+
+  .machine-spacer {
+    display: none;
+  }
+
+  .machine-views {
+    display: flex;
+    flex: 1;
+    min-width: 0;
+    padding: 2px;
+    border-radius: 8px;
+    background: var(--track);
+    box-shadow: inset 0 0 0 0.5px var(--sep);
+  }
+
+  .machine-views .seg {
+    flex: 1;
+    min-width: 0;
+    height: 24px;
+    justify-content: center;
+    padding: 0;
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--label-2);
+    white-space: nowrap;
+  }
+
+  .machine-views .seg-active {
+    color: var(--label);
+    background: var(--control-selected);
+    box-shadow:
+      0 1px 2px #0003,
+      0 0 0 0.5px var(--control-border);
+  }
+
+  .machine-beta {
+    color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 16%, transparent);
+    font-size: 9px;
+    font-weight: 700;
+    letter-spacing: 0.025em;
+    padding: 1px 4px;
+  }
+
+  .machine-pane > header > .icon-btn,
+  .file-pane .icon-btn {
+    width: 24px;
+    height: 24px;
+    border-radius: 6px;
+  }
+
+  .file-toolbar {
+    height: 40px;
+    border: 0;
+  }
+
+  .file-path-row {
+    padding-block: 0 8px;
+    border: 0;
+  }
+
+  .file-filter-row,
+  .remote-path-field {
+    padding-inline: 8px;
+    gap: 6px;
+    background: var(--fill-1);
+    border-radius: 7px;
+    border: none;
+    box-shadow: inset 0 0 0 0.5px var(--sep);
+  }
+
+  .file-filter-row {
+    margin: 0 8px 8px;
+    min-height: 24px;
+  }
+
+  .remote-path-field:has(input:focus) .file-breadcrumbs {
+    display: none;
+  }
+
+  .file-breadcrumbs + input:not(:focus) {
+    min-width: 20px;
+    color: transparent;
+  }
+
+  .file-filter-row:focus-within,
+  .remote-path-field:focus-within {
+    background: var(--control);
+    box-shadow:
+      0 0 0 3px color-mix(in srgb, var(--accent) 28%, transparent),
+      inset 0 0 0 0.5px var(--accent);
+  }
+
+  .file-pane .remote-file-columns {
+    grid-template-columns: minmax(0, 1fr) 60px 108px;
+    gap: 8px;
+    font-size: 10.5px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .file-pane > .remote-file-columns {
+    height: 28px;
+    padding-block: 0;
+    border-block: 1px solid var(--sep);
+    align-items: center;
+    font-weight: 600;
+  }
+
+  .file-pane [data-file-drop-scroll] {
+    margin: 4px;
+  }
+
+  .file-pane [data-file-index] {
+    border-radius: 6px;
+    padding-inline: 8px;
+  }
+
+  .file-pane [data-file-drag-handle] {
+    font-size: 12px;
+  }
+
+  .file-pane [data-file-index][aria-selected='true'] {
+    background: var(--accent);
+    box-shadow: none;
+    color: white;
+  }
+
+  .file-pane [aria-selected='true'] [data-file-drag-handle] :is(span, svg) {
+    color: inherit;
+  }
+
+  .file-pane [aria-selected='true'] > .text-txt-3 {
+    color: rgb(255 255 255 / 80%);
+  }
+
+  .file-summary {
+    height: 32px;
+    font-size: 10.5px;
+  }
+
+  @container file-pane (min-width: 320px) {
+    .file-pane .remote-file-modified {
+      display: flex;
+    }
+  }
+
+  @container file-pane (width < 320px) {
+    .file-pane .remote-file-columns {
+      grid-template-columns: minmax(0, 1fr) 60px;
+    }
+  }
+
+  @container machine-pane (width < 420px) {
+    .file-summary > .text-txt-4 {
+      display: none;
+    }
+  }
+
+  /* 监控入口、欢迎图标和输入区沿用同一圈渐变描边。 */
+  .server-analyze,
+  .agent-welcome > :first-child,
+  [data-agent-composer] > form {
+    position: relative;
+    isolation: isolate;
+    border: none;
+    background: var(--control);
+
+    &::before,
+    &::after {
+      content: '';
+      position: absolute;
+      border-radius: inherit;
+      pointer-events: none;
+      background: conic-gradient(
+        from var(--twilight-ai-angle),
+        #ff8a3d,
+        #ff3d9a,
+        #a64dff,
+        #3d8bff,
+        #3ddcff,
+        #ff8a3d
+      );
+    }
+
+    &::before {
+      inset: 0;
+      padding: 1px;
+      mask:
+        linear-gradient(#000 0 0) content-box exclude,
+        linear-gradient(#000 0 0);
+    }
+
+    &::after {
+      inset: 1px;
+      z-index: -1;
+      filter: blur(10px);
+      opacity: 0.28;
+    }
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    &:not(.reduce-motion)
+      :is(
+        .server-analyze,
+        .agent-welcome > :first-child,
+        [data-agent-composer] > form
+      )::before {
+      animation: twilight-ai-rotate 5s linear infinite;
+    }
+  }
+
+  [data-agent-panel] {
+    background: var(--fill-1);
+    --color-agent-user: var(--accent);
+    --color-agent-user-text: white;
+  }
+
+  .machine-pane [data-agent-panel] {
+    background: transparent;
+  }
+
+  [data-agent-content]:has(> .agent-welcome) {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    min-height: 100%;
+    max-width: 460px;
+    padding-inline: 8px;
+    margin-inline: auto;
+  }
+
+  .agent-welcome {
+    flex-direction: column;
+    gap: 16px;
+    margin: 0;
+    text-align: center;
+  }
+
+  .agent-welcome p {
+    color: var(--label-2);
+    font-size: 12px;
+  }
+
+  .agent-welcome > :first-child {
+    width: 58px;
+    height: 58px;
+    border-radius: 18px;
+    color: #c46bff;
+  }
+
+  .agent-suggestions {
+    gap: 6px;
+    margin-top: 20px;
+  }
+
+  .agent-suggestions > button {
+    justify-content: flex-start;
+    gap: 10px;
+    border: none;
+    border-radius: 10px;
+    padding: 10px 12px;
+    background: var(--fill-1);
+    color: var(--label);
+    box-shadow: inset 0 0 0 0.5px var(--sep);
+  }
+
+  .agent-suggestions > button:hover {
+    background: var(--fill-2);
+  }
+
+  .agent-suggestions > button > span {
+    margin-left: auto;
+  }
+
+  [data-agent-transcript] .bg-agent-user {
+    border-radius: 16px 16px 5px;
+    --color-txt-3: rgb(255 255 255 / 80%);
+  }
+
+  [data-agent-assistant] {
+    border-radius: 5px 14px 14px;
+    padding: 10px 12px;
+    background: var(--fill-2);
+  }
+
+  [data-agent-composer] > form {
+    border-radius: 14px;
+  }
+
+  [data-agent-composer] > form:focus-within {
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 25%, transparent);
+  }
+}
+
+@property --twilight-ai-angle {
+  syntax: '<angle>';
+  initial-value: 0deg;
+  inherits: false;
+}
+
+@keyframes twilight-ai-rotate {
+  to {
+    --twilight-ai-angle: 360deg;
+  }
+}

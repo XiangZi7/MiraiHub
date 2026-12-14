@@ -1,8 +1,8 @@
 import { i18n } from '@/i18n'
 import { DEFAULT_SETTINGS, type SettingsValues } from '@/types/settings'
-import { resolveColorScheme } from './color-mode'
-import { readSkinColors } from './skin-colors'
-import { builtinSkin, isBuiltinSkinId } from './skin-registry'
+import { resolveColorScheme } from '@/utils/color-mode'
+import { readSkinColors } from '@/utils/skin-colors'
+import { builtinSkin, isBuiltinSkinId } from '@/utils/skin-registry'
 
 export type SkinSettings = Pick<
   SettingsValues,
@@ -47,6 +47,7 @@ function normalizeBase(base: string): string {
   return isBuiltinSkinId(base) ? base : 'default'
 }
 
+/** 选择或重置皮肤时恢复相应默认值，暮光的壁纸由上层玻璃调节透光度。 */
 export function skinPreset(base = 'default'): SkinAppearance {
   return {
     skinBase: normalizeBase(base),
@@ -56,7 +57,8 @@ export function skinPreset(base = 'default'): SkinAppearance {
     skinBackground: 'theme',
     skinBackgroundImage: '',
     skinBackgroundName: '',
-    skinBackgroundOpacity: DEFAULT_SETTINGS.skinBackgroundOpacity,
+    skinBackgroundOpacity:
+      base === 'twilight' ? '100' : DEFAULT_SETTINGS.skinBackgroundOpacity,
     skinBackgroundBlur: '0',
     skinBackgroundFit: 'cover',
     skinBackgroundPosition: 'center',
@@ -200,14 +202,15 @@ export function usesBuiltinStyle(settings: SkinSettings): boolean {
  *
  * 皮肤 CSS 本身就是一整套完整配色（skin.json 自报 colorScheme），强行翻转它
  * 只会让深色表面配上浅色文字；所以皮肤自带样式时听皮肤的，
- * 只有项目默认样式才由用户的外观模式决定。
+ * 声明 auto 的皮肤和项目默认样式由用户的外观模式决定。
  */
 export function usesLightScheme(settings: AppearanceSettings): boolean {
-  if (usesBuiltinStyle(settings))
-    return (
-      builtinSkin(resolveSkinSettings(settings).skinBase)?.colorScheme ===
-      'light'
-    )
+  if (usesBuiltinStyle(settings)) {
+    const scheme = builtinSkin(
+      resolveSkinSettings(settings).skinBase
+    )?.colorScheme
+    if (scheme !== 'auto') return scheme === 'light'
+  }
   if (settings.colorMode)
     return resolveColorScheme(settings.colorMode) === 'light'
   // 编辑皮肤草稿时不带模式：沿用文档当前的明暗，取色器默认值才跟眼前看到的一致。

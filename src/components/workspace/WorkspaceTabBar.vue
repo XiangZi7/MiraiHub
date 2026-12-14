@@ -9,7 +9,11 @@ import { openConnectionWindow } from '@/utils/window'
 import { isConnectionFormKind } from '@/router/window-entry'
 import { toast } from '@/composables/useToast'
 import { isDatabaseConnection } from '@/types/connection'
-import { DATABASE_CONNECTION_ICONS, SERVER_CONNECTION_ICONS } from '@/constants/connection'
+import { skinRuntime } from '@/utils/skin-state'
+import {
+  DATABASE_CONNECTION_ICONS,
+  SERVER_CONNECTION_ICONS,
+} from '@/constants/connection'
 import type { TabDragEvent } from '@/composables/useTabReorder'
 import {
   type WorkspaceViewTab,
@@ -41,18 +45,30 @@ const items = computed<TabItem[]>(() =>
   props.tabs.map(tab => ({
     id: tab.id,
     label: tab.label ?? tab.connection.name,
-    ...(isDatabaseConnection(tab.connection)
+    ...(skinRuntime.layout === 'twilight'
       ? {
-          icon: tab.icon ?? DATABASE_CONNECTION_ICONS[tab.connection.kind].name,
-          iconSize: tab.contentId ? 13 : 18,
-        }
-      : {
-          icon: tab.connection.kind === 'rdp' || tab.connection.kind === 'local'
-            ? SERVER_CONNECTION_ICONS[tab.connection.kind]
-            : SERVER_CONNECTION_ICONS.ssh,
+          icon: isDatabaseConnection(tab.connection)
+            ? (tab.icon ?? 'lucide:table-2')
+            : 'lucide:square-terminal',
           iconSize: 14,
-          iconClass: props.active === tab.id ? 'text-accent' : 'text-txt-3',
-        }),
+          iconClass: isDatabaseConnection(tab.connection)
+            ? 'text-accent'
+            : 'text-success',
+        }
+      : isDatabaseConnection(tab.connection)
+        ? {
+            icon:
+              tab.icon ?? DATABASE_CONNECTION_ICONS[tab.connection.kind].name,
+            iconSize: tab.contentId ? 13 : 18,
+          }
+        : {
+            icon:
+              tab.connection.kind === 'rdp' || tab.connection.kind === 'local'
+                ? SERVER_CONNECTION_ICONS[tab.connection.kind]
+                : SERVER_CONNECTION_ICONS.ssh,
+            iconSize: 14,
+            iconClass: props.active === tab.id ? 'text-accent' : 'text-txt-3',
+          }),
     tooltip: tab.tooltip ?? [
       { label: t('连接'), value: tab.connection.name },
       { label: 'Host', value: `${tab.connection.host}:${tab.connection.port}` },

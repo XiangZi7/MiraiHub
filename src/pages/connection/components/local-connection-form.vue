@@ -180,7 +180,9 @@ async function save(): Promise<void> {
 
     <div class="scroll-thin min-h-0 flex-1 overflow-y-auto px-5 py-4">
       <div class="grid gap-3.5">
-        <div class="grid grid-cols-[minmax(0,1fr)_160px] gap-3">
+        <div
+          class="connection-identity grid grid-cols-[minmax(0,1fr)_160px] gap-3"
+        >
           <AppTextField
             v-model="form.name"
             :label="t('Name')"

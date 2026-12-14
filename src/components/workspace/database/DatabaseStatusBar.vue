@@ -53,7 +53,7 @@ function formatNumber(value: number): string {
 
     <span
       v-if="database || session?.database"
-      class="flex min-w-0 items-center gap-1"
+      class="database-status-name flex min-w-0 items-center gap-1"
       :title="t('当前数据库')"
     >
       <AppIcon
@@ -66,7 +66,7 @@ function formatNumber(value: number): string {
 
     <span
       v-if="session?.serverVersion"
-      class="text-txt-4 hidden max-w-48 truncate font-mono md:inline @min-[640px]:inline"
+      class="database-server-version text-txt-4 hidden max-w-48 truncate font-mono md:inline @min-[640px]:inline"
       :title="t('服务器版本')"
     >
       {{ session.serverVersion }}

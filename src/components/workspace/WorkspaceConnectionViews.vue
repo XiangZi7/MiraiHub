@@ -1,5 +1,9 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, reactive, watch } from 'vue'
+import { translateLabel as t } from '@/i18n'
+import AppIcon from '@/components/ui/AppIcon.vue'
+import { skinRuntime } from '@/utils/skin-state'
+import { openConnectionWindow } from '@/utils/window'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { useWorkspaceNavigation } from '@/composables/useWorkspaceNavigation'
 import { injectWorkspaceTabSplit } from '@/composables/useWorkspaceTabSplit'
@@ -27,11 +31,13 @@ const DatabasesPage = defineAsyncComponent(
 defineProps<{ closeWarning: (ids: string[]) => string }>()
 const emit = defineEmits<{
   add: []
+  search: []
   closeMany: [ids: string[]]
   closeOverview: [id: string]
   action: [id: string, action: string]
 }>()
 const workspace = useWorkspaceStore()
+const twilight = computed(() => skinRuntime.layout === 'twilight')
 const databaseTabs = useDatabaseWorkspaceTabs()
 const viewTabs = computed(() => workspaceViewTabs(workspace.tabs, databaseTabs))
 const { activeNav, hasOpenSectionTabs, selectTab } = useWorkspaceNavigation()
@@ -75,6 +81,7 @@ function activate(id: string): void {
     <WorkspaceSplitNode
       v-show="hasOpenSectionTabs"
       :node="layout.tree.value"
+      :in-titlebar="twilight && hasOpenSectionTabs"
       :tabs="viewTabs"
       :close-warning="closeWarning"
       @activate="activate"
@@ -86,9 +93,51 @@ function activate(id: string): void {
     <!-- 分类没有打开的连接时，空状态独占内容区；原分屏只隐藏，保留会话。 -->
     <div
       v-if="connectionPage && !hasOpenSectionTabs"
-      class="flex min-h-0 min-w-0 flex-1 p-2"
+      class="workspace-empty flex min-h-0 min-w-0 flex-1 p-2"
     >
-      <TerminalPanel v-if="activeNav === 'servers'" />
+      <div
+        v-if="twilight"
+        class="m-auto flex max-w-md flex-col items-center p-6 text-center"
+      >
+        <span class="twilight-app-icon">
+          <AppIcon
+            name="lucide:infinity"
+            :size="45"
+          />
+        </span>
+        <h2
+          class="mt-5 text-[17px] leading-[22px] font-semibold tracking-tight"
+        >
+          {{ t('没有打开的标签') }}
+        </h2>
+        <p class="text-txt-2 mt-1.5 text-[13px] leading-[18px]">
+          {{ t('从侧边栏选择连接，或用命令面板快速打开。') }}
+        </p>
+        <div class="mt-6 flex flex-wrap justify-center gap-2">
+          <button
+            type="button"
+            class="btn"
+            @click="openConnectionWindow('local')"
+          >
+            <AppIcon name="lucide:square-terminal" />{{ t('Local Terminal') }}
+          </button>
+          <button
+            type="button"
+            class="btn"
+            @click="openConnectionWindow('database')"
+          >
+            <AppIcon name="lucide:table-2" />{{ t('Database Connection') }}
+          </button>
+          <button
+            type="button"
+            class="btn-primary"
+            @click="emit('search')"
+          >
+            <AppIcon name="lucide:search" />{{ t('搜索') }}
+          </button>
+        </div>
+      </div>
+      <TerminalPanel v-else-if="activeNav === 'servers'" />
       <DatabaseView v-else />
     </div>
   </div>

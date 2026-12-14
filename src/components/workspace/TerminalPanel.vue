@@ -20,6 +20,7 @@ import { useSshTerminal } from '@/composables/useSshTerminal'
 import { useSshShellCompletion } from '@/composables/useSshShellCompletion'
 import { useSettings } from '@/composables/useSettings'
 import { useTerminalColors } from '@/composables/useTerminalColors'
+import { skinRuntime } from '@/utils/skin-state'
 import { listDirectory } from '@/api/ssh'
 import { pasteTerminalPaths } from '@/composables/useTerminalInsert'
 import type { FilePaneDrop } from '@/components/workspace/useFilePaneDrag'
@@ -638,6 +639,11 @@ defineExpose({
       >
         {{ endpoint }}
       </span>
+      <span
+        v-if="skinRuntime.layout === 'twilight' && config && title"
+        class="terminal-address hidden truncate font-mono"
+        >{{ config.username }}@{{ config.host }}</span
+      >
 
       <div class="terminal-metrics min-w-0 flex-1">
         <slot name="metrics"><div class="flex-1" /></slot>

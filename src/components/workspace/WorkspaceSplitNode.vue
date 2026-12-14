@@ -16,6 +16,7 @@ import IconButton from '@/components/ui/IconButton.vue'
 const { t } = useI18n()
 const props = defineProps<{
   node: WorkspaceSplitNode
+  inTitlebar?: boolean
   tabs: readonly WorkspaceViewTab[]
   closeWarning: (ids: string[]) => string
 }>()
@@ -107,48 +108,56 @@ function closeSplit(): void {
     @pointerdown.capture="focusGroup"
     @focusin="focusGroup"
   >
-    <div
-      data-workspace-tab-bar
-      :class="[
-        'border-line-soft flex h-11 min-w-0 shrink-0 items-end gap-1 border-b px-2',
-        layout.dropTarget.value?.groupId === node.id &&
-          layout.dropTarget.value.position === 'center' &&
-          'bg-violet/10',
-      ]"
+    <Teleport
+      defer
+      to="#workspace-title-tabs"
+      :disabled="!inTitlebar"
     >
-      <WorkspaceTabBar
-        :tabs="groupTabs"
-        :active="node.activeId"
-        :close-warning="closeWarning"
-        class="flex-1"
-        @update:active="activate"
-        @add="emit('add')"
-        @close-many="emit('closeMany', $event)"
-        @close-overview="emit('closeOverview', $event)"
-        @action="(id, action) => emit('action', id, action)"
-        @reorder="(from, to) => layout.reorder(node.id, from, to)"
-        @tab-drag-move="layout.preview"
-        @tab-drop="dropTab"
-        @tab-drag-end="layout.clearPreview"
-      />
-      <div class="flex shrink-0 items-center gap-0.5 pb-1.5">
-        <ServerOperations
-          :session-id="
-            activeTab?.connection.kind === 'ssh'
-              ? activeTab.sessionId
-              : undefined
-          "
+      <div
+        data-workspace-tab-bar
+        :data-tauri-drag-region="inTitlebar ? '' : undefined"
+        :class="[
+          'border-line-soft flex h-11 min-w-0 shrink-0 items-end gap-1 border-b px-2',
+          layout.dropTarget.value?.groupId === node.id &&
+            layout.dropTarget.value.position === 'center' &&
+            'bg-violet/10',
+        ]"
+      >
+        <WorkspaceTabBar
+          :data-tauri-drag-region="inTitlebar ? '' : undefined"
+          :tabs="groupTabs"
+          :active="node.activeId"
+          :close-warning="closeWarning"
+          class="flex-1"
+          @update:active="activate"
+          @add="emit('add')"
+          @close-many="emit('closeMany', $event)"
+          @close-overview="emit('closeOverview', $event)"
+          @action="(id, action) => emit('action', id, action)"
+          @reorder="(from, to) => layout.reorder(node.id, from, to)"
+          @tab-drag-move="layout.preview"
+          @tab-drop="dropTab"
+          @tab-drag-end="layout.clearPreview"
         />
-        <IconButton
-          v-if="layout.split.value"
-          icon="lucide:x"
-          :size="14"
-          :aria-label="t('关闭分屏')"
-          :title="t('关闭此分屏，标签移至相邻分屏，连接保持运行')"
-          @click="closeSplit"
-        />
+        <div class="flex shrink-0 items-center gap-0.5 pb-1.5">
+          <ServerOperations
+            :session-id="
+              activeTab?.connection.kind === 'ssh'
+                ? activeTab.sessionId
+                : undefined
+            "
+          />
+          <IconButton
+            v-if="layout.split.value"
+            icon="lucide:x"
+            :size="14"
+            :aria-label="t('关闭分屏')"
+            :title="t('关闭此分屏，标签移至相邻分屏，连接保持运行')"
+            @click="closeSplit"
+          />
+        </div>
       </div>
-    </div>
+    </Teleport>
     <div
       :ref="el => layout.setTarget(node.id, el)"
       :data-workspace-split-pane="node.activeId"

@@ -236,7 +236,9 @@ async function save(): Promise<void> {
       class="scroll-thin grid min-h-0 flex-1 content-start gap-3.5 overflow-y-auto px-5 py-4"
       :disabled="!ready || saving"
     >
-      <div class="grid grid-cols-[minmax(0,1fr)_160px] gap-3">
+      <div
+        class="connection-identity grid grid-cols-[minmax(0,1fr)_160px] gap-3"
+      >
         <!-- 连接名称输入框：用于在服务器侧栏辨认这台 Windows 主机。 -->
         <AppTextField
           v-model="form.name"
@@ -250,7 +252,9 @@ async function save(): Promise<void> {
           kind="ssh"
         />
       </div>
-      <div class="grid grid-cols-[minmax(0,1fr)_112px] gap-3">
+      <div
+        class="connection-endpoint grid grid-cols-[minmax(0,1fr)_112px] gap-3"
+      >
         <!-- 主机输入框：填写 Windows 主机名或 IP 地址。 -->
         <AppTextField
           v-model="form.host"

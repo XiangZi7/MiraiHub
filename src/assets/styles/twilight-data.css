@@ -1,0 +1,590 @@
+/* 表格、对象树和容器列表共用工作区的玻璃底色，避免每级面板叠加后遮住壁纸。 */
+:root[data-skin-layout='twilight'] {
+  [data-database-pane],
+  .docker-workspace > .pane {
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+    background: transparent;
+  }
+
+  .database-main,
+  [data-database-content],
+  .database-table-view {
+    background: transparent;
+  }
+
+  /* 对象浏览器 */
+  .database-tree {
+    background: var(--fill-1);
+    border-color: var(--sep);
+  }
+
+  .database-tree-toolbar {
+    position: relative;
+    height: auto;
+    flex-wrap: wrap;
+    row-gap: 16px;
+    padding-block: 8px;
+    border: 0;
+
+    &::after {
+      content: '';
+      position: absolute;
+      inset: 45px 0 auto;
+      height: 1px;
+      background: var(--sep);
+    }
+
+    .field {
+      order: 1;
+      flex-basis: 100%;
+      height: 24px;
+      padding-inline: 8px;
+      background: var(--fill-1);
+      animation: none;
+    }
+
+    .icon-btn {
+      width: 24px;
+      height: 24px;
+    }
+  }
+
+  .database-tree-icon {
+    width: 24px;
+    height: 24px;
+    padding: 5px;
+    color: white;
+    background: linear-gradient(#4fb3dc, #1b7aa6);
+    border-radius: 6px;
+    box-shadow:
+      inset 0 1px 0 #ffffff38,
+      0 1px 2px #0002;
+  }
+
+  .database-tree-title {
+    color: var(--label);
+    font-weight: 600;
+    line-height: 15px;
+  }
+
+  .database-tree [role='tree'] {
+    padding-top: 0;
+
+    [role='treeitem'] {
+      height: 26px;
+      padding-right: 8px;
+      color: var(--label);
+      border-radius: 6px;
+
+      &:hover {
+        background: var(--fill-1);
+      }
+
+      > svg:nth-child(2) {
+        width: 14px;
+        height: 14px;
+      }
+
+      > span.text-txt-4 {
+        font-size: 10.5px;
+        color: var(--label-3);
+        font-variant-numeric: tabular-nums;
+      }
+    }
+
+    [aria-level='1'] {
+      padding-left: 4px;
+      &[aria-selected='true'] {
+        font-weight: 600;
+        > svg:nth-child(2) {
+          color: var(--color-accent);
+        }
+      }
+    }
+
+    [aria-level='2'] {
+      padding-left: 18px;
+      .text-accent {
+        color: var(--sys-purple);
+      }
+      .text-violet {
+        color: var(--sys-pink);
+      }
+      .text-amber {
+        color: var(--sys-yellow);
+      }
+      .text-cyan {
+        color: var(--sys-teal);
+      }
+    }
+
+    [aria-level='3'] {
+      padding-left: 32px;
+      > svg {
+        color: var(--label-3);
+      }
+
+      &[aria-selected='true'] {
+        background: var(--color-accent);
+        color: white;
+        > svg,
+        > span.text-txt-4 {
+          color: inherit;
+        }
+        > span.text-txt-4 {
+          opacity: 0.75;
+        }
+      }
+    }
+  }
+
+  /* 对象标签、过滤器、状态栏 */
+  .database-table-view {
+    container: database-table / inline-size;
+  }
+
+  .database-table-view > header,
+  .database-overview-toolbar,
+  .database-main > .border-b {
+    min-height: 46px;
+    border-color: var(--sep);
+  }
+
+  .database-table-view > header {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: thin;
+
+    > :is(.btn, [role='group']) {
+      flex-shrink: 0;
+    }
+  }
+
+  .database-table-title {
+    display: none;
+    margin-right: 8px;
+    @container database-table (min-width: 790px) {
+      display: flex;
+      max-width: 25%;
+      > :first-child {
+        flex-shrink: 0;
+        max-width: 100%;
+      }
+    }
+  }
+
+  .database-panels,
+  .docker-filters {
+    flex: none;
+    gap: 0;
+    padding: 2px;
+    border-radius: 8px;
+    background: var(--track);
+    box-shadow: inset 0 0 0 0.5px var(--sep);
+
+    button {
+      gap: 6px;
+      height: 24px;
+      padding-inline: 10px;
+      border-radius: 6px;
+      color: var(--label-2);
+      font-size: 12px;
+      font-weight: 500;
+      white-space: nowrap;
+      &:hover {
+        color: var(--label);
+      }
+      &:focus-visible {
+        outline-offset: -2px;
+      }
+      &[aria-pressed='true'] {
+        color: var(--label);
+        background: var(--control-selected);
+        box-shadow:
+          0 1px 2px #0003,
+          0 0 0 0.5px var(--control-border);
+      }
+      > svg {
+        display: none;
+      }
+      > span {
+        color: var(--label-3);
+        font-size: 10.5px;
+        font-weight: 600;
+        font-variant-numeric: tabular-nums;
+      }
+    }
+  }
+
+  .database-filter-bar {
+    min-height: 45px;
+    padding-inline: 12px;
+    border-color: var(--sep);
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: thin;
+    > :not(input) {
+      flex-shrink: 0;
+      white-space: nowrap;
+    }
+    .field,
+    .app-input {
+      height: 28px;
+      background: var(--fill-1);
+    }
+    .btn,
+    .icon-btn {
+      height: 24px;
+    }
+    .icon-btn {
+      width: 24px;
+    }
+    .database-filter-column {
+      width: 104px;
+    }
+    .database-filter-operator {
+      width: 88px;
+    }
+    .app-input {
+      min-width: 110px;
+      max-width: 210px;
+      font-size: 12px;
+    }
+    .database-filter-add {
+      margin-right: auto;
+      background: none;
+      border-color: transparent;
+      box-shadow: none;
+      &:hover {
+        background: var(--fill-1);
+      }
+    }
+  }
+
+  .database-filter-tag {
+    height: 24px;
+    border: 0;
+    border-radius: 99px;
+    padding-left: 10px;
+    color: var(--color-accent);
+    background: color-mix(in srgb, currentColor 14%, transparent);
+  }
+
+  /* 窄窗口或多分屏时让工具栏换行，提交、导出和切换数据库仍可直接操作。 */
+  @container database-table (max-width: 760px) {
+    .database-table-view > header,
+    .database-filter-bar {
+      flex-wrap: wrap;
+      height: auto;
+      gap: 4px;
+      padding: 6px 8px;
+    }
+
+    .database-panels button {
+      gap: 3px;
+      padding-inline: 6px;
+    }
+
+    .database-filter-bar {
+      gap: 3px;
+      .database-filter-column {
+        width: 82px;
+      }
+      .database-filter-operator {
+        width: 76px;
+      }
+      .app-input {
+        min-width: 80px;
+      }
+      .btn {
+        padding-inline: 5px;
+      }
+    }
+
+    .database-grid-footer {
+      gap: 2px;
+      padding-inline: 6px;
+      > [role='status'] {
+        gap: 4px;
+      }
+      .database-status-name {
+        padding-inline: 6px;
+      }
+      .database-server-version {
+        display: none;
+      }
+    }
+  }
+
+  .database-grid-footer {
+    min-height: 38px;
+    border-color: var(--sep);
+    font-size: 11px;
+    color: var(--label-2);
+    font-variant-numeric: tabular-nums;
+    .icon-btn,
+    .field {
+      height: 24px;
+    }
+    .icon-btn {
+      width: 24px;
+    }
+  }
+
+  .database-status-name {
+    height: 24px;
+    padding-inline: 10px;
+    gap: 6px;
+    background: var(--fill-1);
+    border-radius: 99px;
+    box-shadow: inset 0 0 0 0.5px var(--sep);
+    color: var(--label-2);
+    > svg {
+      display: none;
+    }
+    &::before {
+      content: '';
+      flex: 0 0 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--color-success);
+    }
+  }
+
+  /* 表头吸附在滚动区内，选区与行状态沿用现有交互。 */
+  .database-grid,
+  .docker-container-list {
+    border-collapse: separate;
+    border-spacing: 0;
+    font-family: var(--preferred-ui-font, var(--ui-font));
+    font-size: 12px;
+    line-height: 16px;
+
+    thead th {
+      height: 32px;
+      padding-block: 0;
+      border: 0;
+      box-shadow: inset 0 -1px 0 var(--sep-strong);
+      background-color: var(--mat-header);
+      font-weight: 600;
+    }
+  }
+
+  .database-grid {
+    thead th[data-column] {
+      color: var(--label);
+      background-image: linear-gradient(var(--sep-strong), var(--sep-strong));
+      background-size: 1px 14px;
+      background-position: left center;
+      background-repeat: no-repeat;
+      .text-txt-4 {
+        color: var(--label-3);
+        font-family: var(--font-mono);
+        font-size: 10.5px;
+      }
+    }
+    [data-row-header],
+    thead th:not([data-column]) {
+      color: var(--label-3);
+      font-size: 10.5px;
+      font-variant-numeric: tabular-nums;
+    }
+    tbody tr:is([data-row-index], [aria-selected]) {
+      &:not(.line-through, [aria-selected='true']) {
+        color: var(--label);
+        &:nth-child(even) {
+          background: var(--row-alt);
+        }
+        &:hover {
+          background: var(--fill-1);
+        }
+      }
+      > td {
+        border-color: var(--grid-line);
+        border-bottom-color: transparent;
+      }
+      &[aria-selected='true'],
+      > td[aria-selected='true'] {
+        background: color-mix(in srgb, var(--color-accent) 22%, transparent);
+      }
+    }
+    &[data-density='standard'] tr[data-row-index] > td {
+      height: 30px;
+    }
+    [data-col] .italic {
+      color: var(--label-4);
+      font-size: 10.5px;
+      font-style: normal;
+      letter-spacing: 0.04em;
+    }
+  }
+
+  /* Docker 沿用已有的可调整列宽和原生详情、日志窗口。 */
+  .docker-workspace {
+    padding: 0;
+    > .pane > header {
+      gap: 8px;
+      min-height: 48px;
+      border-color: var(--sep);
+
+      .field {
+        height: 28px;
+      }
+      .docker-selector {
+        width: clamp(110px, 15cqw, 180px);
+      }
+    }
+  }
+
+  .docker-options {
+    padding: 0;
+    border: 0;
+    background: none;
+    button {
+      height: 28px;
+      border-radius: 8px;
+      font-size: 12px;
+      &[aria-pressed='true'] {
+        color: var(--color-accent);
+        background: color-mix(in srgb, currentColor 14%, transparent);
+        border-color: transparent;
+      }
+    }
+  }
+
+  .docker-container-list {
+    --docker-actions-width: 148px;
+    color: var(--label-2);
+    thead th {
+      font-size: 11px;
+    }
+    th[data-column='name'],
+    th[scope='row'] {
+      padding-left: 36px;
+    }
+    th[data-column='actions'] {
+      text-align: right;
+      padding-right: 16px;
+    }
+    thead th,
+    tbody td,
+    tbody th {
+      padding-inline: 8px;
+    }
+    tbody tr {
+      background: transparent;
+      &:is(:hover, :focus-within) {
+        background: var(--fill-1);
+        .docker-actions {
+          opacity: 1;
+        }
+      }
+    }
+    tbody td,
+    tbody th {
+      height: 48px;
+      padding-block: 6px;
+      border: 0;
+      border-bottom: 1px solid var(--sep);
+      font-family: inherit;
+    }
+    th[scope='rowgroup'] {
+      padding: 0;
+      height: 36px;
+      background: var(--fill-1);
+      color: var(--label);
+      font-weight: 600;
+      button {
+        height: 36px;
+      }
+      svg:first-child {
+        color: var(--label-3);
+      }
+      svg:nth-child(2) {
+        color: var(--color-accent);
+      }
+    }
+    th[scope='row'],
+    .docker-image {
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      color: var(--label);
+    }
+    th[scope='row']::after {
+      display: block;
+      content: attr(data-container-id);
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      font-weight: 400;
+      color: var(--label-3);
+    }
+    .docker-status {
+      background: none;
+      padding: 0;
+      font-size: 12px;
+      color: var(--label);
+    }
+    .docker-actions {
+      justify-content: end;
+      opacity: 0.65;
+      transition: opacity 150ms;
+      button {
+        width: 24px;
+        height: 24px;
+        border: 0;
+        padding: 0;
+        background: transparent;
+        box-shadow: none;
+        color: var(--label-2);
+        &:hover:enabled {
+          color: var(--label);
+          background: var(--fill-2);
+        }
+        span {
+          display: none;
+        }
+      }
+    }
+  }
+
+  .docker-details {
+    dt {
+      font-size: 11px;
+      font-weight: 500;
+    }
+    > dl:first-child {
+      gap: 8px;
+      border: 0;
+      background: none;
+      dd {
+        font: 600 17px/22px var(--ui-font);
+      }
+    }
+    > dl:first-child > div,
+    .bg-card {
+      background: var(--group-bg);
+      border-radius: 11px;
+      box-shadow: inset 0 0 0 0.5px var(--sep-strong);
+    }
+  }
+
+  .docker-logs {
+    margin: 12px;
+    border-radius: 11px;
+    background: var(--term-bg);
+    box-shadow: inset 0 0 0 0.5px var(--sep-strong);
+    pre {
+      font-size: 11px;
+      line-height: 1.65;
+      padding: 12px;
+    }
+  }
+}
+
+/* prettier-ignore */
+:root[data-skin-layout=twilight]:not(.material-solid, .reduce-motion) :is(.database-grid, .docker-container-list) thead th {
+  backdrop-filter: blur(18px) saturate(180%);
+}

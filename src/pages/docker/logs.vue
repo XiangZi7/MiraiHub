@@ -269,7 +269,7 @@ useEventListener('keydown', event => {
       />
     </template>
     <section
-      class="bg-terminal flex min-h-0 flex-1 flex-col"
+      class="docker-logs bg-terminal flex min-h-0 flex-1 flex-col"
       :aria-busy="state.loading"
     >
       <p
