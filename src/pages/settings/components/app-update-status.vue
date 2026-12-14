@@ -7,8 +7,10 @@ import { useAppUpdaterStore } from '@/stores/app-updater'
 import { useSettingsStore } from '@/stores/settings'
 import AppButton from '@/components/ui/AppButton.vue'
 import AppIcon from '@/components/ui/AppIcon.vue'
+import BrandLogo from '@/components/ui/BrandLogo.vue'
+import BrandWordmark from '@/components/ui/BrandWordmark.vue'
 
-defineProps<{ floating?: boolean }>()
+defineProps<{ floating?: boolean; currentVersion?: string }>()
 const { t } = useI18n()
 const updater = useAppUpdaterStore()
 const settings = useSettingsStore()
@@ -73,6 +75,8 @@ const label = computed(() => {
       if (state.value.errorStage === 'install') return t('更新安装失败，请重试')
       return t('更新失败，请重试')
     case 'unsupported':
+      if (state.value.reason === 'development')
+        return t('开发模式下无法自动更新')
       return state.value.reason === 'portable'
         ? t('免安装版请从 Releases 下载更新')
         : state.value.reason === 'package'
@@ -99,6 +103,20 @@ function openReleases() {
     ]"
     :aria-label="t('应用更新')"
   >
+    <!-- 关于页的应用标识与名称，工作区浮动提醒沿用紧凑样式。 -->
+    <div
+      v-if="!floating"
+      class="flex flex-col items-center gap-2.5"
+    >
+      <BrandLogo
+        :size="72"
+        class="about-logo"
+      />
+      <h3 class="mb-1">
+        <span class="sr-only">MiraiHub</span>
+        <BrandWordmark class="about-wordmark" />
+      </h3>
+    </div>
     <button
       v-if="floating"
       type="button"
@@ -112,8 +130,10 @@ function openReleases() {
         :size="14"
       />
     </button>
+    <!-- 更新状态：区分当前运行版本和可下载的新版本。 -->
     <div class="update-summary">
       <div
+        v-if="floating"
         class="update-icon"
         aria-hidden="true"
       >
@@ -130,20 +150,33 @@ function openReleases() {
         role="status"
         aria-live="polite"
       >
-        <p class="update-title">
-          {{ label }}
+        <div class="update-title">
           <span
-            v-if="state.version"
-            class="update-version"
-            >v{{ state.version }}</span
+            v-if="!floating && currentVersion"
+            class="shrink-0"
+            >{{ t('版本') }} {{ currentVersion }}</span
           >
-        </p>
-        <p
-          v-if="state.phase === 'latest'"
-          class="update-description"
-        >
-          {{ t('从 GitHub Releases 获取最新正式版') }}
-        </p>
+          <span class="update-label">
+            <!-- 关于页的状态图标随检查、下载、安装进度切换。 -->
+            <AppIcon
+              v-if="!floating"
+              :name="statusIcon"
+              :size="13"
+              :class="{
+                'update-spin': ['checking', 'installing'].includes(state.phase),
+                'text-success': ['latest', 'ready'].includes(state.phase),
+                'text-danger': state.phase === 'error',
+              }"
+              aria-hidden="true"
+            />
+            {{ label }}
+            <span
+              v-if="state.version"
+              class="update-version"
+              >v{{ state.version }}</span
+            >
+          </span>
+        </div>
         <p
           v-if="
             state.phase === 'error' &&
@@ -163,6 +196,7 @@ function openReleases() {
         </p>
       </div>
     </div>
+    <!-- 更新操作：检查、下载、确认安装和查看发行说明。 -->
     <div class="update-actions">
       <AppButton
         v-if="state.phase !== 'ready'"
@@ -222,6 +256,7 @@ function openReleases() {
         />
       </AppButton>
     </div>
+    <!-- 下载进度与可展开的错误详情。 -->
     <div
       v-if="state.phase === 'downloading'"
       class="update-progress-track"
@@ -244,17 +279,20 @@ function openReleases() {
 </template>
 
 <style scoped>
-.update-status {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 12px 18px;
-  margin: 14px 18px 2px;
-  padding: 14px;
-  border: 1px solid var(--color-line-soft);
-  border-radius: 9px;
-  background: color-mix(in oklch, var(--color-card) 55%, transparent);
-  box-shadow: var(--shadow-card);
+.about-logo {
+  box-shadow: 0 5px 16px
+    color-mix(in srgb, var(--color-accent) 18%, transparent);
+}
+.about-wordmark {
+  width: 112px;
+}
+.update-status:not(.update-floating) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: center;
+  gap: 6px;
+  padding: 6px 0 22px;
+  text-align: center;
 }
 .update-summary {
   display: flex;
@@ -262,6 +300,31 @@ function openReleases() {
   min-width: 0;
   align-items: center;
   gap: 11px;
+}
+.update-status:not(.update-floating) .update-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 4px 12px;
+  color: var(--color-txt-2);
+  font-size: 12px;
+  font-weight: 400;
+}
+.update-status:not(.update-floating) .update-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  text-wrap: balance;
+}
+.update-status:not(.update-floating) .update-actions {
+  justify-content: center;
+  margin-top: 8px;
+}
+.update-status:not(.update-floating) .update-progress-track {
+  margin-top: 6px;
+  width: min(100%, 320px);
 }
 .update-icon {
   display: grid;
@@ -359,12 +422,14 @@ function openReleases() {
 }
 .update-details {
   flex-basis: 100%;
+  width: 100%;
   min-width: 0;
   padding-top: 10px;
   border-top: 1px solid var(--color-line-soft);
   color: var(--color-txt-2);
   font-size: 10.5px;
   line-height: 1.6;
+  text-align: left;
 }
 .update-details summary {
   width: fit-content;
@@ -387,13 +452,16 @@ function openReleases() {
 }
 .update-floating {
   position: fixed;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   right: 18px;
   bottom: 18px;
   z-index: 60;
   width: min(360px, calc(100vw - 36px));
   max-height: calc(100vh - 36px);
   overflow-y: auto;
-  margin: 0;
+  gap: 12px 18px;
   padding: 16px 44px 16px 16px;
   border: 1px solid var(--color-line-strong);
   border-radius: 12px;
@@ -443,13 +511,6 @@ html.material-solid .update-floating {
 @keyframes update-progress-slide {
   to {
     transform: translateX(185%);
-  }
-}
-@container settings (max-width: 560px) {
-  .update-status:not(.update-floating) {
-    margin-right: 10px;
-    margin-left: 10px;
-    padding: 12px;
   }
 }
 @media (prefers-reduced-motion: reduce) {

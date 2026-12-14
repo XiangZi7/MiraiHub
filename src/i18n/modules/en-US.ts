@@ -112,6 +112,7 @@ export default {
     'Protected by the system secure store; excluded from chats and regular settings backups.',
   '当前安装方式不支持应用内更新，请从 Releases 下载':
     'This installation does not support in-app updates. Download updates from Releases.',
+  开发模式下无法自动更新: 'Updates are disabled in development mode',
   '自动更新支持 Windows 安装版、macOS 应用和 Linux AppImage':
     'In-app updates support Windows installers, macOS apps, and Linux AppImages.',
 
@@ -189,18 +190,17 @@ export default {
   应用更新: 'Application updates',
   自动检查更新: 'Automatically check for updates',
   更新下载线路: 'Update download source',
-  '自动尝试公共加速线路，失败后回退 GitHub；所有线路均校验安装包签名。':
-    'Try public download proxies and fall back to GitHub. Every download is signature-verified.',
-  '自动（优先加速）': 'Automatic (prefer proxies)',
+  '自动模式优先使用公共加速线路，失败时直连 GitHub。':
+    'Auto tries public proxies first, then connects directly to GitHub.',
+  '自动（优先加速）': 'Auto (proxy first)',
   'GitHub 直连': 'GitHub direct',
   'GH-Proxy 加速': 'GH-Proxy',
   'ghfast 加速': 'ghfast',
   自定义转发: 'Custom proxy',
   下载加速地址: 'Download proxy URL',
-  '选择自定义转发时使用，填写 HTTPS 前缀地址，例如 https://ghfast.top/。':
-    'Used for a custom proxy. Enter an HTTPS prefix, such as https://ghfast.top/.',
-  '启动时及每 6 小时检查新版本，在右上角提示；点击后下载，下载完成后选择立即更新或稍后。':
-    'Check at startup and every 6 hours. Download from the toolbar, then choose Update now or Later.',
+  '输入 HTTPS 转发前缀': 'Enter an HTTPS proxy prefix',
+  '启动时检查一次，之后每 6 小时检查一次。':
+    'Check at startup and every 6 hours after that.',
   发现新版本: 'Update available',
   下载更新: 'Download update',
   更新下载完成: 'Update downloaded',
@@ -717,6 +717,7 @@ export default {
   关于应用: 'About the app',
   版本: 'Version',
   'Tauri 版本': 'Tauri version',
+  运行环境: 'Runtime',
   运行框架: 'Framework',
   终端引擎: 'Terminal engine',
   运行平台: 'Platform',

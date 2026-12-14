@@ -98,7 +98,7 @@ test('ready updates show Update now and Not now in About and the floating notice
     [file, 'src/components/ui/AppButton.vue']
   )
   const { default: UpdateStatus } = await updateLoad(file)
-  const props = reactive({ floating: false })
+  const props = reactive({ floating: false, currentVersion: '2.0.0' })
   const root = node('root')
   const app = renderer.createApp({ render: () => h(UpdateStatus, props) })
   const buttons = el => [
@@ -118,6 +118,8 @@ test('ready updates show Update now and Not now in About and the floating notice
       assert.equal(actions.length, 2)
       assert.match(visible(actions[0]), /立即更新/)
       assert.match(visible(actions[1]), /暂不更新/)
+      assert.equal(visible(root).match(/2\.0\.0/g)?.length, 1)
+      assert.match(visible(root), /v2\.1\.0/)
       assert.doesNotMatch(visible(root), /关闭连接|空闲后安装|恢复自动安装/)
     }
     buttons(root)[0].props.onClick()
@@ -132,6 +134,7 @@ test('ready updates show Update now and Not now in About and the floating notice
     await nextTick()
     assert.match(visible(buttons(root)[0]), /Update now/)
     assert.match(visible(buttons(root)[1]), /Not now/)
+    assert.doesNotMatch(visible(root), /2\.0\.0/)
     state.dismissed = true
     await nextTick()
     assert.equal(buttons(root).length, 0)
@@ -185,14 +188,23 @@ test('同步设置不显示网址或登录表单，头像弹窗负责注册和�
     `),
       '@/components/ui/AppDialog.vue': dataModule(`
       import { h } from ${JSON.stringify(import.meta.resolve('vue'))}
-      export default (props, {slots}) => h('section', props, [...slots.default(), ...slots.footer()])
+      export default (props, {slots}) => h('section', props, [...slots.header({titleId: 'account'}), ...slots.default()])
+    `),
+      '@/components/ui/AppSegmentGroup.vue': dataModule(`
+      import { h } from ${JSON.stringify(import.meta.resolve('vue'))}
+      export default (props, {slots}) => h('div', props, slots.default())
     `),
       '@/components/ui/AppConfirmDialog.vue': dataModule(`
       import { h } from ${JSON.stringify(import.meta.resolve('vue'))}
       export default (props, {slots}) => props.open ? h('dialog', props, slots.default()) : null
     `),
     },
-    [file, accountFile, 'src/components/ui/AppButton.vue']
+    [
+      file,
+      accountFile,
+      'src/components/ui/AppButton.vue',
+      'src/components/ui/IconButton.vue',
+    ]
   )
   const { calls, warnings, saved } = await import(boundary)
   const { default: Panel } = await panelLoad(file)
@@ -257,10 +269,21 @@ test('同步设置不显示网址或登录表单，头像弹窗负责注册和�
     await openAccount()
     assert.equal(elements('input').length, 2)
     assert.doesNotMatch(visible(root), /https?:\/\//)
+    assert.equal(button('登录账号').props['aria-pressed'], true)
+    assert.equal(button('注册账号').props['aria-pressed'], false)
     elements('input')[1].props['onUpdate:modelValue']('discard-me')
+    button('显示密码').props.onClick()
+    await nextTick()
+    assert.equal(elements('input')[1].props.type, 'text')
+    button('登录账号').props.onClick()
+    await nextTick()
+    assert.equal(elements('input')[1].props.modelValue, 'discard-me')
     button('注册账号').props.onClick()
     await nextTick()
     const [username, password, confirmation] = elements('input')
+    assert.equal(button('注册账号').props['aria-pressed'], true)
+    assert.equal(password.props.type, 'password')
+    assert.equal(confirmation.props.type, 'password')
     assert.equal(password.props.modelValue, '')
     username.props['onUpdate:modelValue']('alice')
     password.props['onUpdate:modelValue']('  正确的密码  ')

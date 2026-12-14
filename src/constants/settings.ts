@@ -705,17 +705,16 @@ export const SETTINGS_PAGES: readonly SettingsPage[] = [
           {
             key: 'autoUpdate',
             label: '自动检查更新',
-            description:
-              '启动时及每 6 小时检查新版本，在右上角提示；点击后下载，下载完成后选择立即更新或稍后。',
+            description: '启动时检查一次，之后每 6 小时检查一次。',
             control: 'switch',
           },
           {
             key: 'updateSource',
             label: '更新下载线路',
-            description:
-              '自动尝试公共加速线路，失败后回退 GitHub；所有线路均校验安装包签名。',
+            description: '自动模式优先使用公共加速线路，失败时直连 GitHub。',
             control: 'select',
             icon: 'lucide:download',
+            size: 'lg',
             options: [
               { value: 'auto', label: '自动（优先加速）', icon: 'lucide:zap' },
               {
@@ -739,24 +738,16 @@ export const SETTINGS_PAGES: readonly SettingsPage[] = [
           {
             key: 'updateDownloadProxy',
             label: '下载加速地址',
-            description:
-              '选择自定义转发时使用，填写 HTTPS 前缀地址，例如 https://ghfast.top/。',
             control: 'text',
             inputmode: 'url',
-            placeholder: 'https://ghfast.top/',
+            placeholder: '输入 HTTPS 转发前缀',
             size: 'lg',
           },
         ],
       },
       {
-        title: 'MiraiHub',
+        title: '运行环境',
         fields: [
-          {
-            id: 'version',
-            label: '版本',
-            control: 'display',
-            displayValue: '0.1.0',
-          },
           {
             id: 'tauriVersion',
             label: 'Tauri 版本',

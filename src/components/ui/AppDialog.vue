@@ -111,7 +111,13 @@ useEventListener(window, 'keydown', (event: KeyboardEvent) => {
           :tabindex="trapFocus ? -1 : undefined"
           @keydown="handleTab"
         >
+          <slot
+            v-if="$slots.header"
+            name="header"
+            :title-id="titleId"
+          />
           <header
+            v-else
             class="border-line-soft flex shrink-0 items-start gap-2 border-b px-4 py-3"
           >
             <div class="min-w-0 flex-1">

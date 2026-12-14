@@ -56,6 +56,20 @@ const modePreview = computed(() => {
   }
 })
 
+/** 仅在选择自定义转发时展示地址，切换线路时保留原有草稿。 */
+const visibleGroups = computed(() => {
+  const groups = props.page.groups
+  if (props.page.id !== 'about' || props.values.updateSource === 'custom')
+    return groups
+  return groups.map(group => ({
+    ...group,
+    fields: group.fields.filter(
+      field =>
+        field.control === 'display' || field.key !== 'updateDownloadProxy'
+    ),
+  }))
+})
+
 function stringValue(key: SettingKey): string {
   const value = props.values[key]
   return typeof value === 'string' ? value : ''
@@ -141,9 +155,12 @@ function displayValue(field: SettingField): string {
         :values="values"
       />
       <!-- 关于页面：显示真实的版本与更新状态。 -->
-      <AppUpdateStatus v-if="page.id === 'about'" />
+      <AppUpdateStatus
+        v-if="page.id === 'about'"
+        :current-version="runtimeValues.version"
+      />
       <section
-        v-for="group in page.groups"
+        v-for="group in visibleGroups"
         :key="group.title"
         class="settings-group"
       >
@@ -157,6 +174,7 @@ function displayValue(field: SettingField): string {
             :key="field.label"
             :class="[
               'settings-row',
+              field.control === 'display' && 'settings-row-info',
               isDisabled(field) && 'settings-row-disabled',
             ]"
           >
@@ -180,7 +198,7 @@ function displayValue(field: SettingField): string {
             </div>
 
             <template v-if="field.control === 'display'">
-              <span class="text-txt-3 shrink-0 font-mono text-[11px]">{{
+              <span class="text-txt-2 text-right font-mono text-[11px]">{{
                 displayValue(field)
               }}</span>
             </template>
@@ -397,6 +415,10 @@ function displayValue(field: SettingField): string {
   border-top: 1px solid var(--color-line-soft);
 }
 
+.settings-row.settings-row-info {
+  min-height: 40px;
+}
+
 .settings-row-disabled {
   opacity: 0.45;
 }
@@ -447,7 +469,7 @@ function displayValue(field: SettingField): string {
     flex-wrap: wrap;
     gap: 8px;
   }
-  .settings-row > div:first-child {
+  .settings-row:not(.settings-row-info) > div:first-child {
     flex-basis: 100%;
   }
   .settings-slider {

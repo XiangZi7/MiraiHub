@@ -1,11 +1,15 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, shallowRef, watch } from 'vue'
+import { computed, onMounted, reactive, shallowRef, useId, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { errorMessage, isAppError } from '@/api/ssh'
 import AppButton from '@/components/ui/AppButton.vue'
 import AppDialog from '@/components/ui/AppDialog.vue'
 import AppIcon from '@/components/ui/AppIcon.vue'
 import AppInput from '@/components/ui/AppInput.vue'
+import AppSegmentGroup from '@/components/ui/AppSegmentGroup.vue'
+import BrandLogo from '@/components/ui/BrandLogo.vue'
+import BrandWordmark from '@/components/ui/BrandWordmark.vue'
+import IconButton from '@/components/ui/IconButton.vue'
 import { toast } from '@/composables/useToast'
 import { translateNativeMessage } from '@/i18n/native'
 import { useCloudStore } from '@/stores/cloud'
@@ -21,27 +25,72 @@ const form = reactive({
   confirmation: '',
 })
 const register = shallowRef(false)
+const fieldId = useId()
+const revealed = shallowRef<keyof typeof form>()
 const pending = shallowRef<'read' | 'login' | 'logout'>()
 const needsRecovery = shallowRef(false)
 const busy = computed(
   () => Boolean(pending.value) || cloud.status === 'syncing'
 )
+const showAccount = computed(
+  () => needsRecovery.value || (cloud.session && pending.value !== 'login')
+)
 const title = computed(() =>
-  cloud.session || needsRecovery.value || pending.value === 'read'
+  showAccount.value
     ? t('我的账号')
     : register.value
       ? t('注册账号')
       : t('登录账号')
 )
 
+const fields = computed(() => {
+  const rows = [
+    {
+      key: 'server',
+      label: t('服务器地址'),
+      icon: 'lucide:server',
+      secret: false,
+      autocomplete: 'off',
+    },
+    {
+      key: 'username',
+      label: t('用户名'),
+      icon: 'lucide:user-round',
+      secret: false,
+      autocomplete: 'username',
+    },
+    {
+      key: 'password',
+      label: t('密码'),
+      icon: 'lucide:lock-keyhole',
+      secret: true,
+      autocomplete: register.value ? 'new-password' : 'current-password',
+    },
+    {
+      key: 'confirmation',
+      label: t('确认密码'),
+      icon: 'lucide:shield-check',
+      secret: true,
+      autocomplete: 'new-password',
+    },
+  ] as const
+  return rows.filter(row =>
+    row.key === 'server'
+      ? !cloud.server
+      : row.key !== 'confirmation' || register.value
+  )
+})
+
 function clearPasswords(): void {
+  revealed.value = undefined
   form.password = ''
   form.confirmation = ''
 }
 
-function switchMode(): void {
+function switchMode(create: boolean): void {
+  if (register.value === create || busy.value) return
   clearPasswords()
-  register.value = !register.value
+  register.value = create
 }
 
 /** 只读取当前设备的会话，打开头像不触发额外的网络同步。 */
@@ -124,101 +173,153 @@ onMounted(refresh)
 
 <template>
   <AppDialog
+    class="account-dialog"
     :title="title"
     trap-focus
     @close="emit('close')"
   >
-    <p
-      v-if="pending === 'read'"
-      role="status"
-      class="text-txt-2 py-3 text-center text-xs"
-    >
-      {{ t('读取中…') }}
-    </p>
-    <div
-      v-else-if="needsRecovery"
-      class="flex flex-col gap-3 text-xs"
-    >
-      <p>{{ t('可解锁系统钥匙串后重试，或退出登录以清除本机会话。') }}</p>
-      <AppButton
-        :disabled="busy"
-        @click="refresh"
-        >{{ t('重试') }}</AppButton
+    <template #header="{ titleId }">
+      <h2
+        :id="titleId"
+        class="sr-only"
       >
-    </div>
-    <div
-      v-else-if="cloud.session"
-      class="flex items-center gap-3 py-1"
-    >
-      <AppIcon
-        name="lucide:user-round"
-        :size="18"
-        class="text-accent"
-      />
-      <strong class="text-txt text-sm wrap-anywhere">{{
-        cloud.session.user.username
-      }}</strong>
-    </div>
-    <form
-      v-else
-      class="account-form"
-      @submit.prevent="submit"
-    >
-      <fieldset
-        class="flex min-w-0 flex-col gap-3 text-xs"
-        :disabled="busy || !IS_TAURI"
+        {{ title }}
+      </h2>
+      <header class="account-controls">
+        <IconButton
+          icon="lucide:circle-help"
+          :size="17"
+          :title="t('帮助与快捷键')"
+          @click="emit('help')"
+        />
+        <IconButton
+          icon="lucide:x"
+          :size="16"
+          :title="t('关闭')"
+          @click="emit('close')"
+        />
+      </header>
+    </template>
+
+    <div class="account-content">
+      <div class="account-brand">
+        <BrandLogo
+          :size="54"
+          class="account-logo"
+        />
+        <BrandWordmark class="account-wordmark" />
+      </div>
+      <div
+        v-if="showAccount"
+        class="flex flex-col gap-4 text-center text-xs"
       >
-        <label
-          v-if="!cloud.server"
-          class="flex flex-col gap-1.5"
+        <template v-if="needsRecovery">
+          <p>{{ t('可解锁系统钥匙串后重试，或退出登录以清除本机会话。') }}</p>
+          <AppButton
+            :disabled="busy"
+            variant="primary"
+            @click="refresh"
+          >
+            {{ t('重试') }}
+          </AppButton>
+        </template>
+        <strong
+          v-else
+          class="text-txt text-sm wrap-anywhere"
         >
-          {{ t('服务器地址') }}
-          <AppInput
-            v-model="form.server"
-            inputmode="url"
-            autocomplete="off"
-            autocapitalize="none"
-            :spellcheck="false"
-            required
-          />
-        </label>
-        <label class="flex flex-col gap-1.5">
-          {{ t('用户名') }}
-          <AppInput
-            v-model="form.username"
-            autocomplete="username"
-            autocapitalize="none"
-            :spellcheck="false"
-            maxlength="32"
-            required
-          />
-        </label>
-        <label class="flex flex-col gap-1.5">
-          {{ t('密码') }}
-          <AppInput
-            v-model="form.password"
-            type="password"
-            :autocomplete="register ? 'new-password' : 'current-password'"
-            required
-          />
-        </label>
-        <label
-          v-if="register"
-          class="flex flex-col gap-1.5"
+          {{ cloud.session?.user.username }}
+        </strong>
+        <AppButton
+          :disabled="busy"
+          @click="logout"
         >
-          {{ t('确认密码') }}
-          <AppInput
-            v-model="form.confirmation"
-            type="password"
-            autocomplete="new-password"
-            required
-          />
-        </label>
+          {{ pending === 'logout' ? t('处理中…') : t('退出登录') }}
+        </AppButton>
+      </div>
+      <form
+        v-else
+        class="account-form"
+        @submit.prevent="submit"
+      >
+        <AppSegmentGroup
+          class="account-mode"
+          role="group"
+          :aria-label="t('我的账号')"
+        >
+          <button
+            type="button"
+            :disabled="busy"
+            :aria-pressed="!register"
+            @click="switchMode(false)"
+          >
+            {{ t('登录账号') }}
+          </button>
+          <button
+            type="button"
+            :disabled="busy"
+            :aria-pressed="register"
+            @click="switchMode(true)"
+          >
+            {{ t('注册账号') }}
+          </button>
+        </AppSegmentGroup>
+
+        <fieldset
+          class="account-fields"
+          :style="{ '--account-rows': fields.length }"
+          :disabled="!IS_TAURI || pending === 'login'"
+        >
+          <div
+            v-for="(field, index) in fields"
+            :key="field.key"
+            class="account-row"
+          >
+            <label :for="fieldId + field.key">
+              <AppIcon
+                :name="field.icon"
+                :size="16"
+              />
+              {{ field.label }}
+            </label>
+            <AppInput
+              :id="fieldId + field.key"
+              v-model="form[field.key]"
+              :type="
+                field.secret && field.key !== revealed ? 'password' : 'text'
+              "
+              :name="field.key"
+              :inputmode="field.key === 'server' ? 'url' : 'text'"
+              :autofocus="index === 0"
+              :autocomplete="field.autocomplete"
+              :maxlength="field.key === 'username' ? 32 : undefined"
+              :readonly="pending === 'read'"
+              autocapitalize="none"
+              :spellcheck="false"
+              required
+            />
+            <IconButton
+              v-if="field.secret"
+              :aria-controls="fieldId + field.key"
+              :icon="revealed === field.key ? 'lucide:eye-off' : 'lucide:eye'"
+              :title="revealed === field.key ? t('隐藏密码') : t('显示密码')"
+              :aria-pressed="revealed === field.key"
+              :size="16"
+              @mousedown.prevent
+              @click="revealed = revealed === field.key ? undefined : field.key"
+            />
+          </div>
+        </fieldset>
         <AppButton
           type="submit"
           variant="primary"
+          class="account-submit"
           :disabled="busy || !IS_TAURI"
         >
+          <AppIcon
+            v-if="pending === 'login'"
+            class="motion-safe:animate-spin"
+            name="lucide:loader-circle"
+          />
           {{
             pending === 'login'
               ? t('处理中…')
@@ -227,34 +328,148 @@ onMounted(refresh)
                 : t('登录并同步')
           }}
         </AppButton>
-      </fieldset>
-    </form>
-    <template #footer>
-      <AppButton
-        variant="ghost"
-        size="sm"
-        @click="emit('help')"
-      >
-        {{ t('帮助与快捷键') }}
-      </AppButton>
-      <div class="flex-1" />
-      <AppButton
-        v-if="cloud.session || needsRecovery"
-        size="sm"
-        :disabled="busy"
-        @click="logout"
-      >
-        {{ pending === 'logout' ? t('处理中…') : t('退出登录') }}
-      </AppButton>
-      <AppButton
-        v-else-if="pending !== 'read'"
-        size="sm"
-        variant="ghost"
-        :disabled="busy"
-        @click="switchMode"
-      >
-        {{ register ? t('已有账号，去登录') : t('注册账号') }}
-      </AppButton>
-    </template>
+      </form>
+    </div>
   </AppDialog>
 </template>
+
+<style scoped>
+.account-dialog :deep(.overlay-surface) {
+  max-width: 382px;
+  border-radius: 20px;
+}
+.account-controls {
+  pointer-events: none;
+  position: absolute;
+  z-index: 1;
+  inset: 10px 10px auto;
+  display: flex;
+  justify-content: space-between;
+}
+.account-controls .icon-btn {
+  pointer-events: auto;
+  border-radius: 50%;
+}
+.account-content {
+  padding: 12px 10px;
+}
+.account-brand {
+  display: grid;
+  justify-items: center;
+  gap: 13px;
+  margin-bottom: 24px;
+}
+.account-logo {
+  box-shadow: 0 5px 16px
+    color-mix(in srgb, var(--color-accent) 20%, transparent);
+}
+.account-wordmark {
+  width: 106px;
+}
+.account-form {
+  display: grid;
+  gap: 18px;
+}
+.account-mode {
+  display: flex;
+  padding: 2px;
+  border-radius: 9px;
+  background: var(--track, var(--color-card));
+  box-shadow: inset 0 0 0 1px var(--color-line-soft);
+}
+.account-mode button {
+  min-width: 0;
+  flex: 1;
+  padding: 6px;
+  border-radius: 7px;
+  color: var(--color-txt-2);
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.account-mode button:is(:hover, [aria-pressed='true']) {
+  color: var(--color-txt);
+}
+.account-mode:not(.segment-track) button[aria-pressed='true'] {
+  background: var(--color-raised);
+}
+.account-dialog button:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+.account-fields {
+  --row-height: 46px;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-auto-rows: var(--row-height);
+  height: calc(var(--row-height) * var(--account-rows) + 2px);
+  min-width: 0;
+  overflow: hidden;
+  border-radius: 12px;
+  border: 1px solid var(--color-line-strong);
+  background: var(--color-card);
+  transition:
+    height var(--motion-panel),
+    border-color 150ms ease,
+    box-shadow 150ms ease;
+}
+.account-fields:focus-within {
+  border-color: color-mix(in srgb, var(--color-accent) 75%, transparent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-accent) 13%, transparent);
+}
+.account-row {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-columns: subgrid;
+  align-items: center;
+  margin: 0 10px 0 14px;
+}
+.account-row + .account-row {
+  border-top: 1px solid var(--color-line-soft);
+}
+.account-row label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  cursor: text;
+  font-size: 13px;
+  color: var(--color-txt-2);
+}
+.account-row:focus-within label {
+  color: var(--color-txt);
+}
+.account-row:focus-within label svg {
+  color: var(--color-accent);
+}
+.account-row :deep(input) {
+  grid-column: 2 / -1;
+  grid-row: 1;
+  height: 44px;
+  font-size: 13px;
+  color: var(--color-txt);
+  background: transparent;
+  padding-inline: 14px 4px;
+  border: none;
+  box-shadow: none;
+}
+.account-row:has(.icon-btn) :deep(input) {
+  grid-column-end: 3;
+}
+.account-row :deep(input::-ms-reveal) {
+  display: none;
+}
+.account-content .account-submit {
+  min-height: 40px;
+  border-radius: 10px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .account-fields {
+    transition: none;
+  }
+}
+</style>
