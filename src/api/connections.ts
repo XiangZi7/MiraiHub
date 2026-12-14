@@ -2,13 +2,8 @@ import { i18n } from '@/i18n'
 /**
  * 连接配置的持久化。
  *
- * 现在落在 localStorage，接口按"将来是异步的数据库"设计 ——
- * 所有方法都返回 Promise，调用方已经在 await，
- * 换成 Tauri 侧的 SQLite 时只需要替换这个文件的实现，组件一行不动。
- *
- * 凭据也一并存着：这是本地桌面应用，数据不出机器；
- * 换到数据库后应当把 password/passphrase 挪到系统钥匙串，
- * 那时这里只留一个引用 id。
+ * localStorage 保持离线可用。登录自托管账号后，云同步只通过
+ * Tauri 加密上传指定的连接配置（含主动保存的凭据）。
  */
 
 import type {
@@ -21,6 +16,7 @@ import type {
   UngroupedPositions,
 } from '@/types/connection'
 import type { ConnectionTagColor } from '@/types/connection'
+import type { ConnectionSnapshot } from '@/utils/connection-backup'
 import { groupKindOf, isDockerConnection } from '@/types/connection'
 import { DOCKER_UNIX_SOCKET } from '@/utils/docker-connection'
 
@@ -564,9 +560,7 @@ export function subscribe(handler: () => void): () => void {
 }
 
 /** 连接备份只包含连接、分组、标签；AI 密钥与查询记录不在此范围。 */
-export async function backupSnapshot(): Promise<
-  import('@/utils/connection-backup').ConnectionSnapshot
-> {
+export async function backupSnapshot(): Promise<ConnectionSnapshot> {
   return {
     connections: readAll(),
     groups: await listGroups(),
@@ -574,26 +568,74 @@ export async function backupSnapshot(): Promise<
   }
 }
 
-/** 预览后再次检查当前配置，失败时恢复原有三项存储。 */
-export function applyBackupSnapshot(
-  expected: import('@/utils/connection-backup').ConnectionSnapshot,
-  next: import('@/utils/connection-backup').ConnectionSnapshot
-): void {
-  const current = {
-    connections: readAll(),
-    groups: readGroups(),
-    tags: readTags(),
+/** 云端全量替换前校验本机存储，防止把损坏或不认识的记录当作删除上传。 */
+export function snapshotForSync(): ConnectionSnapshot & {
+  ungroupedPositions: UngroupedPositions
+  missingConnections: boolean
+} {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY)
+    const items = JSON.parse(raw ?? '[]')
+    const groups = JSON.parse(localStorage.getItem(GROUP_STORAGE_KEY) ?? '[]')
+    const tags = JSON.parse(localStorage.getItem(TAG_STORAGE_KEY) ?? '[]')
+    const ungroupedPositions = JSON.parse(
+      localStorage.getItem(UNGROUPED_POSITION_STORAGE_KEY) ?? '{}'
+    )
+    const connections = readAll()
+    // 保留原始分组、标签、排序，交给快照解析器严格校验。不能使用界面容错过滤后的列表。
+    if (
+      !Array.isArray(items) ||
+      items.length !== connections.length ||
+      !Array.isArray(groups) ||
+      !Array.isArray(tags) ||
+      !ungroupedPositions ||
+      typeof ungroupedPositions !== 'object' ||
+      Array.isArray(ungroupedPositions) ||
+      Object.keys(ungroupedPositions).some(
+        kind => !GROUP_KINDS.includes(kind as ConnectionGroupKind)
+      )
+    )
+      throw new Error()
+    return {
+      connections,
+      groups,
+      tags,
+      ungroupedPositions,
+      missingConnections: raw === null,
+    }
+  } catch {
+    throw new Error(i18n.global.t('本机连接配置损坏，请检查后重试'))
   }
+}
+
+/** 预览后再次检查当前配置；云同步另含未分组的排序，写入失败时一起回滚。 */
+export function applyBackupSnapshot(
+  expected: ConnectionSnapshot & { ungroupedPositions?: UngroupedPositions },
+  next: ConnectionSnapshot & { ungroupedPositions?: UngroupedPositions }
+): void {
+  const current = expected.ungroupedPositions
+    ? snapshotForSync()
+    : {
+        connections: readAll(),
+        groups: readGroups(),
+        tags: readTags(),
+      }
   if (JSON.stringify(current) !== JSON.stringify(expected))
     throw new Error(
       i18n.global.t('预览后连接配置发生变化，请重新读取备份并预览')
     )
   const keys = [STORAGE_KEY, GROUP_STORAGE_KEY, TAG_STORAGE_KEY]
+  if (next.ungroupedPositions) keys.push(UNGROUPED_POSITION_STORAGE_KEY)
   const before = keys.map(key => localStorage.getItem(key))
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(next.connections))
     localStorage.setItem(GROUP_STORAGE_KEY, JSON.stringify(next.groups))
     localStorage.setItem(TAG_STORAGE_KEY, JSON.stringify(next.tags))
+    if (next.ungroupedPositions)
+      localStorage.setItem(
+        UNGROUPED_POSITION_STORAGE_KEY,
+        JSON.stringify(next.ungroupedPositions)
+      )
   } catch (error) {
     keys.forEach((key, index) => {
       const value = before[index]

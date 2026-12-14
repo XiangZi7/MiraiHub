@@ -147,6 +147,112 @@ test('ready updates show Update now and Not now in About and the floating notice
   }
 })
 
+test('账号表单校验注册密码，预览云端启动命令并在明确确认后恢复', async () => {
+  const boundary = dataModule(`
+    import { reactive, toRefs } from ${JSON.stringify(import.meta.resolve('vue'))};
+    export const calls = [], warnings = [], saved = []
+    export const toast = { success() {}, error: (e) => warnings.push(e), warning: (e) => warnings.push(e) }
+    export const cloud = reactive({
+      server: '', session: null, status: 'idle', conflict: null, lastSyncedAt: 0,
+      async initialize() {},
+      async saveServer(url) { saved.push(url); this.server = new URL(url).origin },
+      async login(server, username, password, register) {
+        calls.push([server, username, password, register])
+        this.server = server
+        this.session = { server, user: { id: '1', username } }
+        this.status = 'conflict'
+        this.conflict = { localCount: 0, remoteCount: 1, startupCommands: [{ name: 'prod', command: 'cd /app' }] }
+      },
+      async sync(mode) { calls.push(mode); this.conflict = null; this.status = 'synced' },
+      async logout() { calls.push('logout'); this.session = null },
+    })
+    export const useCloudStore = () => reactive(toRefs(cloud))
+  `)
+  const file = 'src/pages/settings/components/cloud-settings-panel.vue'
+  const panelLoad = sourceLoader(
+    {
+      '@/stores/cloud': boundary,
+      '@/composables/useToast': boundary,
+      '@/utils/window': dataModule('export const IS_TAURI = true'),
+      '@/utils/skin-state': dataModule(
+        "export const skinRuntime = { layout: 'default' }"
+      ),
+      '@/components/ui/AppInput.vue': dataModule(`
+      import { h } from ${JSON.stringify(import.meta.resolve('vue'))}
+      export default props => h('input', props)
+    `),
+      '@/components/ui/AppConfirmDialog.vue': dataModule(`
+      import { h } from ${JSON.stringify(import.meta.resolve('vue'))}
+      export default (props, {slots}) => props.open ? h('dialog', props, slots.default()) : null
+    `),
+    },
+    [file, 'src/components/ui/AppButton.vue']
+  )
+  const { calls, warnings, saved } = await import(boundary)
+  const { default: Panel } = await panelLoad(file)
+  const root = node('root')
+  const app = renderer.createApp(Panel)
+  const elements = (type, el = root) => [
+    ...(el.type === type ? [el] : []),
+    ...el.children.flatMap(child => elements(type, child)),
+  ]
+  const button = label =>
+    elements('button').find(el => visible(el).includes(label))
+  const submit = () =>
+    elements('form')[0].props.onSubmit({ preventDefault() {} })
+  i18n.global.locale.value = 'zh-CN'
+  app.use(i18n).mount(root)
+  try {
+    await Promise.resolve()
+    await nextTick()
+    assert.match(visible(root), /登录 XieMemon 账号/)
+    const server = elements('input')[0]
+    assert.equal(server.props['model-value'], '')
+    assert.equal(button('保存地址').props.disabled, true)
+    server.props['onUpdate:modelValue'](' https://sync.example.com/ ')
+    await nextTick()
+    await button('保存地址').props.onClick()
+    await nextTick()
+    assert.deepEqual(saved, ['https://sync.example.com/'])
+    assert.equal(server.props['model-value'], 'https://sync.example.com')
+    assert.equal(calls.length, 0)
+    server.props['onUpdate:modelValue']('http://127.0.0.1:8000')
+    button('注册账号').props.onClick()
+    await nextTick()
+    const [, username, password, confirmation] = elements('input')
+    username.props['onUpdate:modelValue']('alice')
+    password.props['onUpdate:modelValue']('  正确的密码  ')
+    confirmation.props['onUpdate:modelValue']('错误的密码')
+    await submit()
+    assert.deepEqual(warnings, ['两次输入的密码不一致'])
+    assert.equal(calls.length, 0)
+    confirmation.props['onUpdate:modelValue']('  正确的密码  ')
+    await submit()
+    await nextTick()
+    assert.deepEqual(calls, [
+      ['http://127.0.0.1:8000', 'alice', '  正确的密码  ', true],
+    ])
+    assert.equal(server.props.readonly, true)
+    assert.match(visible(root), /退出登录后可更换服务器/)
+    button('用云端替换本机').props.onClick()
+    await nextTick()
+    const dialog = elements('dialog')[0]
+    assert.match(visible(dialog), /cd \/app/)
+    assert.equal(calls.length, 1)
+    await dialog.props.onConfirm()
+    await nextTick()
+    assert.equal(calls[1], 'remote')
+    await button('退出登录').props.onClick()
+    await nextTick()
+    assert.equal(calls[2], 'logout')
+    assert.equal(server.props.readonly, false)
+    assert.equal(server.props['model-value'], 'http://127.0.0.1:8000')
+    assert.equal(elements('input').at(-1).props.modelValue, '')
+  } finally {
+    app.unmount()
+  }
+})
+
 test('agent composer pastes images, leaves text paste native, previews images and respects disabled or reading state', async () => {
   const { default: Composer } = await load(components[3])
   const { readAgentAttachment } = await load('src/utils/agent-attachments.ts')

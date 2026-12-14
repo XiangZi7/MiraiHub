@@ -13,7 +13,7 @@ import { watchSystemColorScheme } from '@/utils/color-mode'
 import { applyWindowBackgroundOpacity } from '@/utils/window-appearance'
 import { applyUiFont } from '@/utils/fonts'
 
-let started = false
+let startup: Promise<void> | undefined
 
 /**
  * 把纯前端就能生效的设置应用到当前文档：界面字体、紧凑布局、减少动画、纯色材质、界面缩放。
@@ -23,10 +23,11 @@ let started = false
  */
 export function startSettingsRuntime(
   options: { skinPreview?: boolean } = {}
-): void {
-  if (started) return
-  started = true
+): Promise<void> {
+  if (startup) return startup
   const settings = useSettingsStore(pinia).values
+  const registry = loadSkinRegistry()
+  let skinReady = false
   let preview: SkinSettings | null = null
   /**
    * 设置窗口预览的是皮肤，不是外观模式；预览值里没有 colorMode，
@@ -38,12 +39,10 @@ export function startSettingsRuntime(
     const stop = subscribeSkinPreview(skin => {
       preview = skin
       // Read durable values on rollback, even if the save notification is still in flight.
-      applySkin(skin ? previewWithMode() : loadSettings())
+      if (skinReady) applySkin(skin ? previewWithMode() : loadSettings())
     })
     import.meta.hot?.dispose(stop)
   }
-  // 皮肤文件在安装目录里，读完再应用一次；在此之前先按默认样式渲染。
-  void loadSkinRegistry()
 
   // 每个窗口在挂载前恢复字体，保存或跨窗口同步后只更新界面字体令牌。
   watch(
@@ -87,13 +86,15 @@ export function startSettingsRuntime(
       settings.skinBackgroundFit,
       settings.skinBackgroundPosition,
     ],
-    () => applySkin(previewWithMode()),
-    { immediate: true }
+    () => {
+      if (skinReady) applySkin(previewWithMode())
+    }
   )
 
   // 跟随系统时，Windows 那边切明暗不会动我们的设置，得自己听媒体查询。
   const stopSystemScheme = watchSystemColorScheme(() => {
-    if (settings.colorMode === 'system') applySkin(previewWithMode())
+    if (skinReady && settings.colorMode === 'system')
+      applySkin(previewWithMode())
   })
   import.meta.hot?.dispose(stopSystemScheme)
 
@@ -102,6 +103,19 @@ export function startSettingsRuntime(
     scale => void applyZoom(scale),
     { immediate: true }
   )
+
+  // 首帧就使用已选布局，避免把默认表单截进换肤动画。默认皮肤无需等待读盘。
+  function applyInitialSkin() {
+    applySkin(previewWithMode(), { animate: false })
+    skinReady = true
+  }
+  if (settings.skinTheme === 'default' || skinRegistry.loaded) {
+    applyInitialSkin()
+    startup = Promise.resolve()
+  } else {
+    startup = registry.then(applyInitialSkin)
+  }
+  return startup
 }
 
 export async function applyZoom(value: string): Promise<void> {

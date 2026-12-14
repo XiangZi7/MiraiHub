@@ -355,6 +355,9 @@ test('Docker form tests and saves the displayed engine, keeps SSH by ID, and exc
     '@/utils/platform': dataModule("export const DESKTOP_PLATFORM = 'windows', DEFAULT_LOCAL_SHELL = 'powershell'; export const normalizeLocalShell = shell => shell"),
     '@/components/ui/AppSelect.vue': field,
     '@/components/ui/AppTextField.vue': field,
+    '@/components/ui/AppSegmentGroup.vue': dataModule(
+      `import { h } from ${vue}; export default { render() { return h('div', this.$slots.default()) } }`
+    ),
   }, [path, 'src/components/ui/AppButton.vue'])
   const { default: Form } = await dockerLoad(path)
   const { calls } = await import(boundary)

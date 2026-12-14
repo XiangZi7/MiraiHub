@@ -45,6 +45,9 @@ const { t } = useI18n()
 const AiSettingsPanel = defineAsyncComponent(
   () => import('@/pages/settings/components/ai-settings-panel.vue')
 )
+const CloudSettingsPanel = defineAsyncComponent(
+  () => import('@/pages/settings/components/cloud-settings-panel.vue')
+)
 const ConnectionBackupPanel = defineAsyncComponent(
   () => import('@/pages/settings/components/connection-backup-panel.vue')
 )
@@ -230,9 +233,9 @@ function applySettings(): void {
   toast.success(t('设置已应用'))
 }
 
-/** 按当前分类保存设置：AI 面板自行保存，常规设置保存成功后关闭窗口。 */
+/** 账号与备份在面板内直接操作，AI 单独保存，其余分类提交当前设置草稿。 */
 function submit(): void {
-  if (activePageId.value === 'backup') return
+  if (activePageId.value === 'backup' || activePageId.value === 'cloud') return
   if (activePageId.value === 'ai') {
     void aiPanel.value?.save()
     return
@@ -259,8 +262,9 @@ onMounted(async () => {
   }
 })
 
-// 设置窗口支持 Esc 取消和 Ctrl/Cmd+S 保存，监听随页面卸载清理。
+// 覆盖确认弹窗打开时由弹窗处理 Esc，避免同时关闭整个设置窗口。
 useEventListener(window, 'keydown', (event: KeyboardEvent) => {
+  if (document.querySelector('[role="alertdialog"]')) return
   if (event.key === 'Escape') closeDialog()
   else if (
     (event.ctrlKey || event.metaKey) &&
@@ -329,6 +333,8 @@ useEventListener(window, 'keydown', (event: KeyboardEvent) => {
           v-if="activePageId === 'ai'"
           ref="aiPanel"
         />
+        <!-- 账号与同步面板：独立管理桌面会话和连接同步冲突。 -->
+        <CloudSettingsPanel v-else-if="activePageId === 'cloud'" />
         <ConnectionBackupPanel v-else-if="activePageId === 'backup'" />
         <ThemeSkinPanel
           v-else-if="activePageId === 'skin'"
@@ -346,7 +352,7 @@ useEventListener(window, 'keydown', (event: KeyboardEvent) => {
         />
 
         <footer
-          v-if="activePageId !== 'ai' && activePageId !== 'backup'"
+          v-if="!['ai', 'backup', 'cloud'].includes(activePageId)"
           class="settings-footer"
         >
           <!-- 设置底栏：恢复所有常规选项的初始值。 -->

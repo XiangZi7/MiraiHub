@@ -234,6 +234,8 @@ test("设置分类参与历史导航，非法分类和跨窗口路径返回当�
   const { router, dispose } = fixture("settings", "/settings/general");
   try {
     await router.push("/settings/ai");
+    await router.push("/settings/cloud");
+    assert.equal(router.currentRoute.value.params.section, "cloud");
     await router.push("/settings/appearance");
     assert.equal(router.currentRoute.value.params.section, "appearance");
     await router.push("/settings/invalid");

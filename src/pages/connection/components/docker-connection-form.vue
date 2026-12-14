@@ -5,6 +5,7 @@ import { get } from '@/api/connections'
 import { testConnection } from '@/api/docker'
 import { errorMessage } from '@/api/ssh'
 import AppButton from '@/components/ui/AppButton.vue'
+import AppSegmentGroup from '@/components/ui/AppSegmentGroup.vue'
 import AppSelect from '@/components/ui/AppSelect.vue'
 import AppTextarea from '@/components/ui/AppTextarea.vue'
 import AppTextField from '@/components/ui/AppTextField.vue'
@@ -248,9 +249,9 @@ async function save(): Promise<void> {
       class="scroll-thin min-h-0 flex-1 overflow-y-auto px-5 py-4"
       :disabled="!ready || !!busy"
     >
-      <div class="mb-4 flex justify-center">
-        <div
-          class="border-line-soft bg-panel inline-flex gap-1 rounded-lg border p-1"
+      <div class="docker-tab-row mb-4 flex justify-center">
+        <AppSegmentGroup
+          class="connection-tabs border-line-soft bg-panel inline-flex gap-1 rounded-lg border p-1"
           role="group"
           :aria-label="t('Docker 连接')"
         >
@@ -270,11 +271,11 @@ async function save(): Promise<void> {
             @click="section = tab"
             >{{ t(tab) }}</AppButton
           >
-        </div>
+        </AppSegmentGroup>
       </div>
       <div
         v-if="section === 'General'"
-        class="grid grid-cols-2 gap-x-4 gap-y-3.5"
+        class="docker-fields grid grid-cols-2 gap-x-4 gap-y-3.5"
       >
         <!-- 颜色与环境：用于区分不同引擎。 -->
         <ConnectionColorPicker v-model="form.color" />

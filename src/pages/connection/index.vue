@@ -89,16 +89,18 @@ useEventListener(window, 'keydown', (event: KeyboardEvent) => {
           class="connection-tile pointer-events-none"
           :data-kind="kind"
           :name="connectionType.icon"
-          :size="40"
+          :size="28"
         />
-        <div class="pointer-events-none">
+        <div
+          class="connection-title pointer-events-none flex min-w-0 items-center"
+        >
           <h1
             id="connection-window-title"
-            class="text-[15px] leading-5 font-semibold tracking-[-0.01em]"
+            class="shrink-0 text-sm leading-5 font-semibold tracking-[-0.01em]"
           >
             {{ connectionId ? t('编辑连接') : t('新建连接') }}
           </h1>
-          <p class="text-txt-2 text-xs">{{ connectionType.label }}</p>
+          <p class="text-txt-2 truncate text-xs">{{ connectionType.label }}</p>
         </div>
       </template>
       <!-- 其他主题保留原来的品牌与连接窗口标题。 -->

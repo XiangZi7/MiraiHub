@@ -18,6 +18,7 @@ import { en as databaseSafety } from './database-safety'
 import { en as dbux } from './dbux'
 import { en as dbOps } from './db-ops'
 import { en as connectionState } from './connection-state'
+import { en as cloud } from '@/i18n/modules/cloud'
 export default {
   'Windows 远程桌面（RDP）': 'Windows Remote Desktop (RDP)',
   新建远程桌面连接: 'New Remote Desktop connection',
@@ -258,6 +259,7 @@ export default {
   ...dbux,
   ...dbOps,
   ...connectionState,
+  ...cloud,
   请求批准: 'Ask to approve',
   帮我批准: 'Auto approve',
   完全访问权限: 'Full access',

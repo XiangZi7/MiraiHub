@@ -56,8 +56,10 @@ const entry = resolveWindowEntry(
 const app = createApp(App)
 app.use(pinia)
 app.use(i18n)
-if (entry.surface !== 'splash')
-  startSettingsRuntime({ skinPreview: entry.surface === 'workspace' })
+const settingsReady =
+  entry.surface === 'splash'
+    ? undefined
+    : startSettingsRuntime({ skinPreview: entry.surface === 'workspace' })
 // 保留旧版子窗口 query，同时让第一次导航直接命中正式路由。
 if (!window.location.hash && entry.surface !== 'workspace')
   window.history.replaceState(
@@ -74,6 +76,7 @@ router.onError(error => {
   console.error('页面加载失败：', error)
 })
 Promise.all([
+  settingsReady,
   router.isReady(),
   startLanguageRuntime(),
   startMainToastReceiver(),
@@ -82,6 +85,11 @@ Promise.all([
     app.mount('#app')
     if (IS_TAURI && entry.surface === 'workspace')
       void useAppUpdaterStore(pinia).start()
+    // 主窗口挂载后异步恢复账号与连接；云服务离线不影响本机工作台启动。
+    if (IS_TAURI && getCurrentWindow().label === 'main')
+      void import('@/stores/cloud').then(({ useCloudStore }) =>
+        useCloudStore(pinia).checkInBackground()
+      )
     if (IS_TAURI && entry.surface === 'settings') {
       await getCurrentWindow().listen('settings-hidden', () => {
         window.dispatchEvent(new Event('miraihub:settings-hidden'))

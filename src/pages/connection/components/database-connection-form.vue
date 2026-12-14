@@ -515,7 +515,7 @@ async function saveConnection(): Promise<void> {
     <div class="scroll-thin min-h-0 flex-1 overflow-y-auto px-5 py-4">
       <div
         v-if="activeSection === 'general'"
-        class="grid gap-3.5"
+        class="database-fields grid gap-3.5"
       >
         <fieldset class="space-y-1.5">
           <legend class="connection-label">{{ t('Connection Type') }}</legend>

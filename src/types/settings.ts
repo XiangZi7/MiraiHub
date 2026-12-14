@@ -101,6 +101,7 @@ export type SettingsValues = {
 export type SettingKey = keyof SettingsValues
 
 export type SettingsPageId =
+  | 'cloud'
   | 'backup'
   | 'ai'
   | 'general'

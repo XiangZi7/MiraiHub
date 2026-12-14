@@ -7,7 +7,9 @@ import type {
   ConnectionGroup,
   ConnectionTagDefinition,
   SavedConnection,
+  UngroupedPositions,
 } from '@/types/connection'
+import type { SshAuthMethod } from '@/types/ssh'
 export interface ConnectionBackup {
   format: 'miraihub-connections'
   version: 1
@@ -112,6 +114,28 @@ function dockerSettings(s: Record<string, unknown>): DockerConnectionSettings {
   if (problem) throw new Error(i18n.global.t(problem))
   return settings
 }
+/** SSH 连接和数据库手动隧道共用同一套认证字段校验。 */
+function sshAuth(value: unknown): SshAuthMethod {
+  const a = object(value)
+  const type = choice(
+    a.type,
+    ['password', 'privateKey', 'agent'],
+    i18n.global.t('认证方式')
+  )
+  if (type === 'password')
+    return { type, password: optional(a.password, i18n.global.t('密码'), 8192) }
+  if (type === 'privateKey')
+    return {
+      type,
+      path: string(a.path, i18n.global.t('密钥路径')),
+      ...(a.passphrase === undefined
+        ? {}
+        : { passphrase: string(a.passphrase, i18n.global.t('私钥口令'), 8192) }),
+    }
+  return { type }
+}
+
+/** 校验备份中的通用字段与各协议配置，SQLite 文件连接允许保存零端口。 */
 function connection(value: unknown): SavedConnection {
   const v = object(value),
     s = object(v.settings)
@@ -124,11 +148,11 @@ function connection(value: unknown): SavedConnection {
     id: string(v.id, i18n.global.t('连接 ID'), 200),
     name: string(v.name, i18n.global.t('连接名'), 200),
     kind,
-    host: string(v.host, i18n.global.t('主机'), 253),
+    host: string(v.host, i18n.global.t('主机'), kind === 'sqlite' ? 4096 : 253),
     port: number(
       v.port,
       i18n.global.t('端口'),
-      kind === 'local' || kind === 'docker' ? 0 : 1,
+      kind === 'local' || kind === 'docker' || kind === 'sqlite' ? 0 : 1,
       65535
     ),
     username: string(v.username, i18n.global.t('用户名'), 256),
@@ -163,41 +187,21 @@ function connection(value: unknown): SavedConnection {
     return { ...common, kind, settings }
   }
   if (kind === 'ssh') {
-    const a = object(s.auth),
-      type = choice(
-        a.type,
-        ['password', 'privateKey', 'agent'],
-        i18n.global.t('认证方式')
-      )
-    const auth =
-      type === 'password'
-        ? { type, password: optional(a.password, i18n.global.t('密码'), 8192) }
-        : type === 'privateKey'
-          ? {
-              type,
-              path: string(a.path, i18n.global.t('密钥路径')),
-              passphrase: optional(
-                a.passphrase,
-                i18n.global.t('私钥口令'),
-                8192
-              ),
-            }
-          : { type }
     return {
       ...common,
       settings: {
-        auth,
+        auth: sshAuth(s.auth),
         timeoutSecs: number(
           s.timeoutSecs ?? 30,
           i18n.global.t('SSH 超时'),
           1,
-          300
+          3600
         ),
         keepaliveSecs: number(
           s.keepaliveSecs ?? 30,
           i18n.global.t('心跳间隔'),
           0,
-          3600
+          86400
         ),
         terminalType:
           optional(s.terminalType, i18n.global.t('终端类型'), 100) ||
@@ -260,10 +264,9 @@ function connection(value: unknown): SavedConnection {
     },
   }
 }
-export function parseConnectionBackup(value: unknown): ConnectionBackup {
-  const root = object(value)
-  if (root.format !== 'miraihub-connections' || root.version !== 1)
-    throw new Error(i18n.global.t('不支持的连接备份格式或版本'))
+
+/** 文件备份和加密同步共用连接、分组、标签的字段校验与数量限制。 */
+function parseSnapshot(root: Record<string, unknown>): ConnectionSnapshot {
   const connections = array(root.connections, i18n.global.t('连接'), 5000).map(
     connection
   )
@@ -274,7 +277,11 @@ export function parseConnectionBackup(value: unknown): ConnectionBackup {
     return {
       id: string(g.id, i18n.global.t('分组 ID'), 200),
       name: string(g.name, i18n.global.t('分组名'), 200),
-      kind: choice(g.kind, ['ssh', 'database', 'docker'], i18n.global.t('分组类型')),
+      kind: choice(
+        g.kind,
+        ['ssh', 'database', 'docker'],
+        i18n.global.t('分组类型')
+      ),
       createdAt: number(g.createdAt, i18n.global.t('分组时间')),
     }
   })
@@ -286,16 +293,103 @@ export function parseConnectionBackup(value: unknown): ConnectionBackup {
       createdAt: number(t.createdAt, i18n.global.t('标签时间')),
     }
   })
+  return { connections, groups, tags }
+}
+
+/** 读取离线备份的格式与元数据，不接受云同步格式。 */
+export function parseConnectionBackup(value: unknown): ConnectionBackup {
+  const root = object(value)
+  if (root.format !== 'miraihub-connections' || root.version !== 1)
+    throw new Error(i18n.global.t('不支持的连接备份格式或版本'))
   return {
     format: 'miraihub-connections',
     version: 1,
     createdAt: number(root.createdAt, i18n.global.t('备份时间')),
     includesCredentials: root.includesCredentials === true,
+    ...parseSnapshot(root),
+  }
+}
+
+export interface CloudSnapshot extends ConnectionSnapshot {
+  format: 'miraihub-cloud'
+  version: 1
+  ungroupedPositions: UngroupedPositions
+}
+
+/** 加密同步保留代理、跳板、隧道和只读策略。普通文件导入仍使用原先的字段白名单。 */
+export function parseCloudSnapshot(value: unknown): CloudSnapshot {
+  const root = object(value)
+  const invalid = new Error(i18n.global.t('无法读取云端连接配置'))
+  if (root.format !== 'miraihub-cloud' || root.version !== 1) throw invalid
+  const { connections, groups, tags } = parseSnapshot(root)
+  const sources = root.connections as unknown[]
+  for (const [index, item] of connections.entries()) {
+    const s = object(object(sources[index]).settings)
+    const settings = item.settings
+    if (item.kind === 'local' || item.kind === 'rdp') throw invalid
+    if ('auth' in settings) {
+      if (s.jumpHostIds !== undefined)
+        settings.jumpHostIds = array(s.jumpHostIds, 'jumpHostIds', 100).map(
+          id => string(id, 'jumpHostId', 200)
+        )
+      if (s.proxy !== undefined) {
+        const proxy = object(s.proxy)
+        settings.proxy = {
+          kind: choice(proxy.kind, ['socks5', 'http'], 'proxy.kind'),
+          host: string(proxy.host, 'proxy.host'),
+          port: number(proxy.port, 'proxy.port', 1, 65535),
+          username: string(proxy.username, 'proxy.username'),
+          password: string(proxy.password, 'proxy.password', 8192),
+        }
+      }
+    } else if ('database' in settings) {
+      if (s.mysqlFlavor !== undefined)
+        settings.mysqlFlavor = choice(
+          s.mysqlFlavor,
+          ['mysql', 'mariadb', 'tidb'] as const,
+          'mysqlFlavor'
+        )
+      if (s.environment !== undefined)
+        settings.environment = choice(
+          s.environment,
+          ['development', 'testing', 'production'] as const,
+          'environment'
+        )
+      if (s.readOnly !== undefined) {
+        if (typeof s.readOnly !== 'boolean') throw invalid
+        settings.readOnly = s.readOnly
+      }
+      if (s.sshTunnel !== undefined) {
+        const tunnel = object(s.sshTunnel)
+        if (typeof tunnel.enabled !== 'boolean') throw invalid
+        settings.sshTunnel = {
+          enabled: tunnel.enabled,
+          ...(tunnel.connectionId !== undefined
+            ? { connectionId: string(tunnel.connectionId, 'connectionId', 200) }
+            : {}),
+          host: string(tunnel.host, 'sshTunnel.host'),
+          port: number(tunnel.port, 'sshTunnel.port', 1, 65535),
+          username: string(tunnel.username, 'sshTunnel.username'),
+          auth: sshAuth(tunnel.auth),
+        }
+      }
+    }
+  }
+  const ungroupedPositions: UngroupedPositions = {}
+  const positions = object(root.ungroupedPositions)
+  for (const kind of ['ssh', 'database', 'docker'] as const)
+    if (positions[kind] !== undefined)
+      ungroupedPositions[kind] = number(positions[kind], kind)
+  return {
+    format: 'miraihub-cloud',
+    version: 1,
     connections,
     groups,
     tags,
+    ungroupedPositions,
   }
 }
+
 function sanitized(
   source: SavedConnection,
   options: Pick<RestoreOptions, 'credentials' | 'startupCommands'>

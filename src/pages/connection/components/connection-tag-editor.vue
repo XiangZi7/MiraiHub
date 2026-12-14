@@ -3,6 +3,7 @@ import { useI18n } from 'vue-i18n'
 
 import { computed, shallowRef, useId } from 'vue'
 import { CONNECTION_TAG_COLORS } from '@/constants/connection'
+import { skinRuntime } from '@/utils/skin-state'
 import type {
   ConnectionTagColor,
   ConnectionTagDefinition,
@@ -92,7 +93,7 @@ function handleInputKeydown(event: KeyboardEvent): void {
 </script>
 
 <template>
-  <div class="grid gap-2.5">
+  <div class="connection-tags grid gap-2.5">
     <div class="space-y-1.5">
       <label
         :for="inputId"
@@ -123,9 +124,15 @@ function handleInputKeydown(event: KeyboardEvent): void {
 
     <div
       v-if="suggestions.length"
-      class="space-y-1.5"
+      class="tag-suggestions space-y-1.5"
     >
-      <p class="text-txt-4 text-[10px]">{{ t('共享标签 · 点击即可使用') }}</p>
+      <p class="text-txt-4 text-[10px]">
+        {{
+          skinRuntime.layout === 'twilight'
+            ? t('共享标签')
+            : t('共享标签 · 点击即可使用')
+        }}
+      </p>
       <div class="flex flex-wrap gap-1.5">
         <ConnectionTagBadge
           v-for="tag in suggestions"

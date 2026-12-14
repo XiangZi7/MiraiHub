@@ -162,6 +162,7 @@
     &[data-category='connections'] {
       --tile: linear-gradient(#4fa6ff, #1a6fe6);
     }
+    &[data-category='cloud'],
     &[data-category='files'] {
       --tile: linear-gradient(#72c8ff, #2d96f0);
     }
@@ -435,19 +436,25 @@
   }
 
   .connection-titlebar {
-    gap: 12px;
-    height: auto;
-    padding: 20px 46px 14px 20px;
+    height: 50px;
+    padding: 0 46px 0 20px;
     border: 0;
+
+    .connection-title > p {
+      margin-left: 10px;
+      padding-left: 10px;
+      border-left: 1px solid var(--sep-strong);
+      line-height: 14px;
+    }
 
     .connection-tile {
       --tile: linear-gradient(
         color-mix(in srgb, var(--color-accent) 72%, white),
         var(--color-accent)
       );
-      width: 40px;
-      height: 40px;
-      padding: 8px;
+      width: 28px;
+      height: 28px;
+      padding: 5px;
     }
 
     [data-kind='database'] {
@@ -459,7 +466,7 @@
   }
 
   .connection-tabs {
-    margin: 0 20px 16px;
+    margin: 0 20px 12px;
     overflow-x: auto;
 
     > button {
@@ -477,11 +484,19 @@
     > .scroll-thin {
       border-block: 1px solid var(--sep);
       background: var(--sheet-content);
+
+      > .grid {
+        gap: 12px;
+      }
+
+      > .database-fields {
+        gap: 10px;
+      }
     }
 
     > footer {
       gap: 8px;
-      height: 56px;
+      height: 52px;
       padding: 0 20px;
       border: 0;
       background: transparent;
@@ -503,31 +518,127 @@
       border-radius: 7px;
     }
 
-    .connection-identity {
+    .connection-identity,
+    .docker-fields {
       grid-template-columns: minmax(0, 1fr);
+    }
+
+    .docker-tab-row {
+      margin-bottom: 12px;
+
+      .connection-tabs {
+        flex: 1;
+        margin: 0;
+
+        > button {
+          background: transparent;
+          box-shadow: none;
+        }
+      }
+    }
+
+    /* Docker 备注的 col-span-2 传到了 textarea，自身不应再跨越标签列。 */
+    .docker-fields > *,
+    .docker-fields .app-textarea {
+      grid-column: auto;
+    }
+
+    .database-kinds {
+      gap: 6px;
+
+      .database-kind {
+        height: 28px;
+      }
+    }
+
+    [role='radiogroup'] {
+      flex-wrap: wrap;
+    }
+
+    .connection-tags {
+      gap: 7px;
+
+      .tag-input-shell {
+        min-height: 30px;
+        padding-block: 4px;
+      }
+    }
+
+    .command-input {
+      display: block;
+      height: 88px;
+    }
+
+    .startup-command-field > p {
+      color: var(--label-2);
+      font-size: 11px;
+    }
+
+    .local-description {
+      height: 60px;
     }
 
     /* 只排版有可见标签的表单项，保留无标签下拉框、密码按钮及独立开关。 */
     @media (width >= 480px) {
+      --label-width: 76px;
+      --field-gap: 12px;
+
+      &:lang(en) {
+        --label-width: min(128px, 22vw);
+      }
+
+      .docker-fields:lang(zh) {
+        --label-width: 96px;
+      }
+
+      .tag-suggestions,
       div:where(
         :has(
           > label[for]:not(.sr-only) + :is(.field, textarea, .tag-input-shell)
         )
       ) {
         display: grid;
-        grid-template-columns: 76px minmax(0, 1fr);
+        grid-template-columns: var(--label-width) minmax(0, 1fr);
         align-items: center;
-        gap: 12px;
+        gap: var(--field-gap);
+      }
 
-        > label {
-          margin: 0;
-          color: var(--label-2);
-          font-size: 13px;
-          line-height: 18px;
-          font-weight: 400;
-          text-align: right;
-          overflow-wrap: anywhere;
+      /* fieldset 的 legend 保留原生分组语义，与普通字段共用标签列。 */
+      fieldset:has(> legend) {
+        position: relative;
+        min-width: 0;
+        padding-left: calc(var(--label-width) + var(--field-gap));
+
+        > legend {
+          position: absolute;
+          left: 0;
+          top: 5px;
+          width: var(--label-width);
         }
+      }
+
+      div
+        > label[for]:not(.sr-only):has(
+          + :is(.field, textarea, .tag-input-shell)
+        ),
+      fieldset > legend,
+      .tag-suggestions > p {
+        margin: 0;
+        color: var(--label-2);
+        font-size: 13px;
+        line-height: 18px;
+        font-weight: 400;
+        text-align: right;
+        overflow-wrap: anywhere;
+      }
+
+      label[for]:has(+ textarea) {
+        align-self: start;
+        padding-top: 7px;
+      }
+
+      .database-fields > .app-switch {
+        margin-left: calc(var(--label-width) + var(--field-gap));
       }
 
       .connection-endpoint {

@@ -65,6 +65,7 @@
 | 📈 [服务器监控](docs/ssh-operations.md) | CPU、内存、磁盘与网络 |
 | 🗄️ [数据库](docs/database.md) | MySQL、MariaDB、TiDB、PostgreSQL、SQLite，支持 SQL 编辑、数据编辑、表结构设计和 ER 图 |
 | 🔑 [Redis](docs/redis.md) | 键值编辑、命令面板、实例状态、慢日志、大键扫描、发布与订阅 |
+| ☁️ [账号与同步](docs/connection-sync.md) | 使用自托管 XieMemon 账号，在设备间加密同步 SSH、数据库和 Docker 连接 |
 | 🤖 [AI Agent](docs/ai-agent.md) | 终端与数据库助手、SQL 生成与改写、自定义模型 |
 | 🎨 [外观与主题](docs/theme-skins.md) | 深浅色、皮肤、界面与终端字体、[界面语言](docs/languages.md) |
 

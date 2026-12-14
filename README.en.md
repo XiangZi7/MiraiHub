@@ -65,6 +65,7 @@
 | 📈 [Server monitoring](docs/ssh-operations.md) | CPU, memory, disk and network |
 | 🗄️ [Databases](docs/database.md) | MySQL, MariaDB, TiDB, PostgreSQL and SQLite with SQL, data editing, table design and ER diagrams |
 | 🔑 [Redis](docs/redis.md) | Key editor, command panel, server status, slow log, big-key scans and Pub/Sub |
+| ☁️ Account & Sync | Enter your upgraded XieMemon server URL in Settings to sync encrypted SSH, database and Docker connection profiles across devices |
 | 🤖 [AI Agent](docs/ai-agent.md) | Terminal and database assistance, SQL generation and rewrites, custom models |
 | 🎨 [Appearance](docs/theme-skins.md) | Light and dark themes, skins, interface and terminal fonts, [interface languages](docs/languages.md) |
 

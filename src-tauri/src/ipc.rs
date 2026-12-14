@@ -24,6 +24,15 @@ pub fn handler() -> impl Fn(Invoke<Wry>) -> bool + Send + Sync + 'static {
         crate::updater::updater_restart,
         crate::backup::connection_backup_write,
         crate::backup::connection_backup_read,
+        // ---------- 云账号与连接同步 ----------
+        crate::cloud::cloud_server_url,
+        crate::cloud::cloud_session,
+        crate::cloud::cloud_login,
+        crate::cloud::cloud_logout,
+        crate::cloud::cloud_head,
+        crate::cloud::cloud_download,
+        crate::cloud::cloud_upload,
+        // ---------- Docker ----------
         docker::docker_test,
         docker::docker_containers,
         docker::docker_container_action,

@@ -20,6 +20,7 @@ import type {
 import { isLocalConnection } from '@/types/connection'
 import { IS_TAURI } from '@/utils/window'
 import { normalizeLocalShell } from '@/utils/platform'
+import { skinRuntime } from '@/utils/skin-state'
 import ConnectionTagEditor from '@/pages/connection/components/connection-tag-editor.vue'
 import StartupCommandPresetField from '@/pages/connection/components/startup-command-preset-field.vue'
 
@@ -162,7 +163,10 @@ async function save(): Promise<void> {
     class="flex min-h-0 flex-1 flex-col"
     @submit.prevent="save"
   >
-    <div class="local-heading">
+    <div
+      v-if="skinRuntime.layout !== 'twilight'"
+      class="local-heading"
+    >
       <div
         class="bg-violet/12 text-violet grid size-9 place-items-center rounded-lg"
       >
@@ -216,7 +220,7 @@ async function save(): Promise<void> {
           :placeholder="t('e.g. npm run dev')"
           :description="
             t(
-              '每次启动或重连本地 Shell 后自动执行。支持多行命令，请使用所选 Shell 的语法；留空不执行，预设保存在本机。'
+              '启动或重连时自动执行，支持多行。请使用所选 Shell 的语法。留空跳过，预设保存在本机。'
             )
           "
         />

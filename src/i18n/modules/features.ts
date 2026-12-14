@@ -415,6 +415,7 @@ export const en = {
   未分组: 'Ungrouped',
   标签颜色: 'Tag color',
   '输入后按 Enter 创建': 'Type and press Enter to create',
+  共享标签: 'Shared tags',
   '共享标签 · 点击即可使用': 'Shared tags · Click to use',
   找不到要编辑的数据库连接: 'Database connection to edit was not found',
   读取连接失败: 'Could not load connection',
@@ -449,8 +450,8 @@ export const en = {
     'Start an independent shell session in a local PTY',
   留空使用当前用户目录: "Leave blank to use the current user's home directory",
   选择工作目录: 'Select working directory',
-  '每次启动或重连本地 Shell 后自动执行。支持多行命令，请使用所选 Shell 的语法；留空不执行，预设保存在本机。':
-    "Runs automatically when starting or reconnecting the local shell. Supports multiple lines using the selected shell's syntax. Leave blank to skip. Presets are stored locally.",
+  '启动或重连时自动执行，支持多行。请使用所选 Shell 的语法。留空跳过，预设保存在本机。':
+    "Runs on start or reconnect. Use the selected shell's syntax across one or more lines. Leave blank to skip. Presets are saved locally.",
   密码: 'Password',
   私钥: 'Private key',
   '没有可选择的 SSH 配置': 'No SSH configurations available',
