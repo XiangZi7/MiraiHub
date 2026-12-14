@@ -18,7 +18,7 @@ import AppIcon from '@/components/ui/AppIcon.vue'
 import IconButton from '@/components/ui/IconButton.vue'
 import SearchField from '@/components/ui/SearchField.vue'
 import { databaseObjectKey } from '@/composables/useDatabaseSession'
-import { DATABASE_CONNECTION_ICONS } from '@/constants/connection'
+import { databaseVersionLabel } from '@/constants/connection'
 import type { ContextMenuItem } from '@/types/context-menu'
 import type {
   DatabaseColumn,
@@ -120,10 +120,7 @@ const twilight = computed(() => skinRuntime.layout === 'twilight')
 const filtering = computed(() => twilight.value && Boolean(state.search.trim()))
 /** 标题展示实际连接版本和未筛选的库数。PostgreSQL 树节点是 schema，不作为数据库计数。 */
 const navigatorSummary = computed(() => {
-  const engine = DATABASE_CONNECTION_ICONS[props.databaseKind].label
-  const version =
-    props.serverVersion?.match(/\d+(?:\.\d+)+/)?.[0] || props.serverVersion
-  const title = version ? `${engine} ${version}` : engine
+  const title = databaseVersionLabel(props.databaseKind, props.serverVersion)
   const count = props.databaseNames.length
   if (props.databaseKind === 'postgresql' || props.ready === false) return title
   return `${title} · ${t('database.navigatorCount', { count }, count)}`

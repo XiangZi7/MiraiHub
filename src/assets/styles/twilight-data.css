@@ -613,6 +613,13 @@
   }
 
   .database-grid {
+    /* 未手动调整列宽时为短字段留出紧凑布局，长字段仍可横向滚动。 */
+    &:not(.table-fixed) {
+      th[data-column],
+      td[data-col] > .min-w-36 {
+        min-width: 92px;
+      }
+    }
     thead th:first-child,
     [data-row-header] {
       width: 56px;

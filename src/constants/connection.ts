@@ -20,6 +20,16 @@ export const DATABASE_CONNECTION_ICONS: Record<
   sqlite: { name: 'logos:sqlite', label: 'SQLite' },
 }
 
+/** 对象树与表格状态栏使用相同的引擎和版本简称。 */
+export function databaseVersionLabel(
+  kind: DatabaseConnectionKind,
+  serverVersion?: string
+): string {
+  const engine = DATABASE_CONNECTION_ICONS[kind].label
+  const version = serverVersion?.match(/\d+(?:\.\d+)+/)?.[0] || serverVersion
+  return version ? `${engine} ${version}` : engine
+}
+
 export interface ConnectionTagColorOption {
   id: ConnectionTagColor
   label: string

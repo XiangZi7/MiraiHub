@@ -1,17 +1,18 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n'
+import { computed } from 'vue'
 
 import AppIcon from '@/components/ui/AppIcon.vue'
 import type { DatabaseSelectionStats } from '@/composables/useDatabaseStatusBar'
 import type { DatabaseSession } from '@/types/database'
 import { cn } from '@/utils/cn'
 import { skinRuntime } from '@/utils/skin-state'
-import { DATABASE_CONNECTION_ICONS } from '@/constants/connection'
+import { databaseVersionLabel } from '@/constants/connection'
 
 /**
  * 数据库视图底部信息：当前库、服务器版本、只读状态、运行中查询数与网格选区统计。
  */
-defineProps<{
+const props = defineProps<{
   session: DatabaseSession | null
   /** 当前标签所在库；为空时回退到会话默认库 */
   database?: string
@@ -22,6 +23,12 @@ defineProps<{
 }>()
 
 const { t } = useI18n()
+const inlineVersion = computed(
+  () =>
+    props.embedded &&
+    skinRuntime.layout === 'twilight' &&
+    Boolean(props.database || props.session?.database)
+)
 
 /** 格式化选区合计和平均值，限制小数位以免挤占状态栏。 */
 function formatNumber(value: number): string {
@@ -65,13 +72,15 @@ function formatNumber(value: number): string {
       />
       <span class="max-w-36 truncate">{{ database || session?.database }}</span>
       <span
-        v-if="embedded && skinRuntime.layout === 'twilight' && session?.serverVersion"
+        v-if="inlineVersion && session?.serverVersion"
         class="database-server-version truncate"
-      >· {{ DATABASE_CONNECTION_ICONS[session.kind]?.label }} {{ session.serverVersion }}</span>
+      >
+        · {{ databaseVersionLabel(session.kind, session.serverVersion) }}
+      </span>
     </span>
 
     <span
-      v-if="session?.serverVersion && (!embedded || skinRuntime.layout !== 'twilight' || !(database || session.database))"
+      v-if="session?.serverVersion && !inlineVersion"
       class="database-server-version text-txt-4 hidden max-w-48 truncate font-mono md:inline @min-[640px]:inline"
       :title="t('服务器版本')"
     >
