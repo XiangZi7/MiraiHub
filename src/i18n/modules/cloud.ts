@@ -3,28 +3,24 @@ export const en: Record<string, string> = {
   账号与同步: 'Account & Sync',
   '可解锁系统钥匙串后重试，或退出登录以清除本机会话。':
     'Unlock your system keychain and retry, or sign out to clear the session on this device.',
-  '登录或注册 XieMemon 账号，同步 SSH、数据库和 Docker 连接。':
-    'Sign in or create a XieMemon account to sync SSH, database and Docker connections.',
-  '登录后自动同步 SSH、数据库和 Docker 连接。已保存的密码、私钥口令、启动命令、分组和标签会在本机加密后上传。':
-    'Signing in automatically syncs SSH, database and Docker connections. Saved passwords, key passphrases, startup commands, groups and tags are encrypted on this device before upload.',
-  '私钥文件、本地终端和远程桌面不参与同步。':
-    'Private key files, local terminals and Remote Desktop connections stay on this device.',
-  '请在桌面应用中登录或注册。': 'Sign in or register in the desktop app.',
-  '登录 XieMemon 账号': 'Sign in to XieMemon',
-  '注册 XieMemon 账号': 'Create a XieMemon account',
-  服务器基地址: 'Server base URL',
+  '管理同步服务器和连接同步状态。':
+    'Manage the sync server and review connection sync status.',
+  我的账号: 'My account',
+  登录账号: 'Sign in',
+  未登录: 'Signed out',
+  同步服务器: 'Sync server',
+  服务器地址: 'Server address',
+  已配置: 'Configured',
+  未配置: 'Not configured',
   保存地址: 'Save URL',
   服务器地址已保存: 'Server URL saved',
-  退出登录后可更换服务器: 'Sign out to change servers',
   '请先在安全设置中允许保存密码，再同步包含凭据的连接':
     'Allow saving passwords in Security settings before syncing connections that include credentials.',
   '当前服务器未启用 MiraiHub 连接同步，请检查服务版本和代理配置':
     'This server does not support MiraiHub connection sync. Check the server version and proxy settings.',
   注册账号: 'Create account',
   '已有账号，去登录': 'Sign in instead',
-  '填写可信的 XieMemon 服务地址，无需添加 /api/v1。远程服务请使用 HTTPS。':
-    'Enter a trusted XieMemon URL without /api/v1. Remote servers require HTTPS.',
-  请填写服务器基地址: 'Enter the server base URL',
+  请填写服务器地址: 'Enter the server address',
   '用户名需为 3 至 32 位英文字母、数字、下划线或短横线':
     'Use 3–32 letters (A–Z), digits, underscores or hyphens for the username',
   '密码长度需为 8 至 128 个字符': 'Use 8–128 characters for the password',
@@ -34,8 +30,6 @@ export const en: Record<string, string> = {
   登录成功: 'Signed in',
   退出登录: 'Sign out',
   已退出登录: 'Signed out',
-  '退出登录将停止同步，本机仍保留已保存的连接和凭据。':
-    'Signing out stops sync. Saved connections and credentials stay on this device.',
   等待同步: 'Waiting to sync',
   同步已暂停: 'Sync paused',
   连接同步失败: 'Could not sync connections',

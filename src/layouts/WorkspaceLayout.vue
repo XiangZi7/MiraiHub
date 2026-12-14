@@ -26,6 +26,7 @@ import NavigationControls from '@/components/workspace/NavigationControls.vue'
 import AppSidebar from '@/components/workspace/AppSidebar.vue'
 import CommandPalette from '@/components/workspace/CommandPalette.vue'
 import WorkspaceHelp from '@/components/workspace/WorkspaceHelp.vue'
+import WorkspaceAccount from '@/components/workspace/WorkspaceAccount.vue'
 import TransferCenter from '@/components/workspace/TransferCenter.vue'
 import LocalDownloadConflictHost from '@/components/workspace/LocalDownloadConflictHost.vue'
 import AppUpdateControl from '@/components/workspace/AppUpdateControl.vue'
@@ -84,6 +85,7 @@ const { activeId, active: activeTab } = storeToRefs(workspace)
 const layout = useWorkspaceLayoutStore()
 const { sidebarWidth, sidebarCollapsed } = storeToRefs(layout)
 const twilight = computed(() => skinRuntime.layout === 'twilight')
+const helpOpen = ref(false)
 const {
   activeNav,
   hasOpenSectionTabs,
@@ -474,28 +476,15 @@ useEventListener(window, 'keydown', (event: KeyboardEvent) => {
           />
           <TransferCenter />
           <IconButton
-            v-if="twilight"
             icon="lucide:settings"
             :title="t('设置')"
             @click="openSettingsWindow"
           />
-          <WorkspaceHelp :avatar="twilight" />
-
-          <button
-            v-if="!twilight"
-            type="button"
-            class="border-line-strong ml-1 size-7 shrink-0 rounded-full border"
-            style="
-              background: linear-gradient(
-                140deg,
-                var(--color-orange),
-                var(--color-pink)
-              );
-            "
-            :title="t('设置')"
-            :aria-label="t('打开设置')"
-            @click="openSettingsWindow"
+          <WorkspaceHelp
+            v-model="helpOpen"
+            :hide-trigger="twilight"
           />
+          <WorkspaceAccount @help="helpOpen = true" />
         </div>
 
         <WindowControls class="workspace-window-controls" />

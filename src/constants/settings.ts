@@ -106,7 +106,7 @@ export const SETTINGS_PAGES: readonly SettingsPage[] = [
     id: 'cloud',
     label: '账号与同步',
     title: '账号与同步',
-    description: '登录或注册 XieMemon 账号，同步 SSH、数据库和 Docker 连接。',
+    description: '管理同步服务器和连接同步状态。',
     icon: 'lucide:cloud',
     groups: [],
   },

@@ -147,7 +147,7 @@ test('ready updates show Update now and Not now in About and the floating notice
   }
 })
 
-test('账号表单校验注册密码，预览云端启动命令并在明确确认后恢复', async () => {
+test('同步设置不显示网址或登录表单，头像弹窗负责注册和退出，冲突仍需确认', async () => {
   const boundary = dataModule(`
     import { reactive, toRefs } from ${JSON.stringify(import.meta.resolve('vue'))};
     export const calls = [], warnings = [], saved = []
@@ -155,6 +155,7 @@ test('账号表单校验注册密码，预览云端启动命令并在明确确�
     export const cloud = reactive({
       server: '', session: null, status: 'idle', conflict: null, lastSyncedAt: 0,
       async initialize() {},
+      async refreshSession() {},
       async saveServer(url) { saved.push(url); this.server = new URL(url).origin },
       async login(server, username, password, register) {
         calls.push([server, username, password, register])
@@ -169,6 +170,7 @@ test('账号表单校验注册密码，预览云端启动命令并在明确确�
     export const useCloudStore = () => reactive(toRefs(cloud))
   `)
   const file = 'src/pages/settings/components/cloud-settings-panel.vue'
+  const accountFile = 'src/components/workspace/AccountDialog.vue'
   const panelLoad = sourceLoader(
     {
       '@/stores/cloud': boundary,
@@ -181,17 +183,40 @@ test('账号表单校验注册密码，预览云端启动命令并在明确确�
       import { h } from ${JSON.stringify(import.meta.resolve('vue'))}
       export default props => h('input', props)
     `),
+      '@/components/ui/AppDialog.vue': dataModule(`
+      import { h } from ${JSON.stringify(import.meta.resolve('vue'))}
+      export default (props, {slots}) => h('section', props, [...slots.default(), ...slots.footer()])
+    `),
       '@/components/ui/AppConfirmDialog.vue': dataModule(`
       import { h } from ${JSON.stringify(import.meta.resolve('vue'))}
       export default (props, {slots}) => props.open ? h('dialog', props, slots.default()) : null
     `),
     },
-    [file, 'src/components/ui/AppButton.vue']
+    [file, accountFile, 'src/components/ui/AppButton.vue']
   )
   const { calls, warnings, saved } = await import(boundary)
   const { default: Panel } = await panelLoad(file)
+  const { default: Account } = await panelLoad(accountFile)
+  const modal = reactive({ open: false })
   const root = node('root')
-  const app = renderer.createApp(Panel)
+  const app = renderer.createApp({
+    render: () =>
+      h('main', [
+        h(Panel),
+        modal.open &&
+          h(Account, {
+            onClose: () => {
+              modal.open = false
+            },
+          }),
+      ]),
+  })
+  const openAccount = async () => {
+    modal.open = true
+    await nextTick()
+    await Promise.resolve()
+    await nextTick()
+  }
   const elements = (type, el = root) => [
     ...(el.type === type ? [el] : []),
     ...el.children.flatMap(child => elements(type, child)),
@@ -205,21 +230,38 @@ test('账号表单校验注册密码，预览云端启动命令并在明确确�
   try {
     await Promise.resolve()
     await nextTick()
-    assert.match(visible(root), /登录 XieMemon 账号/)
+    assert.doesNotMatch(
+      visible(root),
+      /XieMemon|https?:\/\/|登录并同步|注册账号/
+    )
+    assert.equal(elements('form').length, 0)
+    assert.equal(elements('input').length, 0)
+    await openAccount()
+    assert.equal(elements('input').length, 3)
+    assert.equal(elements('input')[0].props.placeholder, undefined)
+    modal.open = false
+    await nextTick()
+    button('同步服务器').props.onClick()
+    await nextTick()
     const server = elements('input')[0]
     assert.equal(server.props['model-value'], '')
+    assert.equal(server.props.placeholder, undefined)
     assert.equal(button('保存地址').props.disabled, true)
     server.props['onUpdate:modelValue'](' https://sync.example.com/ ')
     await nextTick()
     await button('保存地址').props.onClick()
     await nextTick()
     assert.deepEqual(saved, ['https://sync.example.com/'])
-    assert.equal(server.props['model-value'], 'https://sync.example.com')
+    assert.equal(elements('input').length, 0)
     assert.equal(calls.length, 0)
-    server.props['onUpdate:modelValue']('http://127.0.0.1:8000')
+    await openAccount()
+    assert.equal(elements('input').length, 2)
+    assert.doesNotMatch(visible(root), /https?:\/\//)
+    elements('input')[1].props['onUpdate:modelValue']('discard-me')
     button('注册账号').props.onClick()
     await nextTick()
-    const [, username, password, confirmation] = elements('input')
+    const [username, password, confirmation] = elements('input')
+    assert.equal(password.props.modelValue, '')
     username.props['onUpdate:modelValue']('alice')
     password.props['onUpdate:modelValue']('  正确的密码  ')
     confirmation.props['onUpdate:modelValue']('错误的密码')
@@ -230,10 +272,14 @@ test('账号表单校验注册密码，预览云端启动命令并在明确确�
     await submit()
     await nextTick()
     assert.deepEqual(calls, [
-      ['http://127.0.0.1:8000', 'alice', '  正确的密码  ', true],
+      ['https://sync.example.com', 'alice', '  正确的密码  ', true],
     ])
-    assert.equal(server.props.readonly, true)
-    assert.match(visible(root), /退出登录后可更换服务器/)
+    assert.equal(modal.open, false)
+    assert.equal(button('退出登录'), undefined)
+    assert.match(visible(root), /alice/)
+    button('同步服务器').props.onClick()
+    await nextTick()
+    assert.equal(elements('input')[0].props.readonly, true)
     button('用云端替换本机').props.onClick()
     await nextTick()
     const dialog = elements('dialog')[0]
@@ -242,12 +288,18 @@ test('账号表单校验注册密码，预览云端启动命令并在明确确�
     await dialog.props.onConfirm()
     await nextTick()
     assert.equal(calls[1], 'remote')
+    await openAccount()
     await button('退出登录').props.onClick()
     await nextTick()
     assert.equal(calls[2], 'logout')
-    assert.equal(server.props.readonly, false)
-    assert.equal(server.props['model-value'], 'http://127.0.0.1:8000')
-    assert.equal(elements('input').at(-1).props.modelValue, '')
+    assert.equal(elements('input').length, 0)
+    button('同步服务器').props.onClick()
+    await nextTick()
+    assert.equal(elements('input')[0].props.readonly, false)
+    assert.equal(
+      elements('input')[0].props['model-value'],
+      'https://sync.example.com'
+    )
   } finally {
     app.unmount()
   }

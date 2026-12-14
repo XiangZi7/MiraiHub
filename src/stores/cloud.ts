@@ -1,3 +1,4 @@
+import { emitTo, listen } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { useDebounceFn, useEventListener, useIntervalFn } from '@vueuse/core'
 import { defineStore } from 'pinia'
@@ -18,6 +19,7 @@ import { IS_TAURI } from '@/utils/window'
 
 type Status = 'idle' | 'syncing' | 'synced' | 'conflict' | 'error'
 const SERVER_KEY = 'miraihub.cloud-server.v1'
+const ACCOUNT_EVENT = 'miraihub://cloud-account-changed'
 let pending = Promise.resolve()
 
 /** 主窗口自动检查和设置窗口的手动操作互斥，防止退出或切换账号时仍套用旧的同步结果。 */
@@ -32,6 +34,7 @@ async function exclusive(action: () => Promise<void>): Promise<void> {
 }
 
 export const useCloudStore = defineStore('cloud', () => {
+  const windowLabel = IS_TAURI ? getCurrentWindow().label : ''
   const session = shallowRef<cloud.CloudSession | null>(null)
   const server = shallowRef(localStorage.getItem(SERVER_KEY) ?? '')
   const status = shallowRef<Status>('idle')
@@ -49,6 +52,48 @@ export const useCloudStore = defineStore('cloud', () => {
     const last = checkpoint()
     if (last?.userId === account.user.id && last.server === account.server)
       lastSyncedAt.value = last.lastSyncedAt
+  }
+
+  /** 事件只传状态。另一个窗口自行向系统读取身份，不传递登录信息或连接内容。 */
+  function notifyAccount(): void {
+    if (!IS_TAURI) return
+    const target = windowLabel === 'main' ? 'settings' : 'main'
+    void emitTo(target, ACCOUNT_EVENT, status.value).catch(() => {
+      // 目标窗口尚未打开时，首次进入仍会主动读取。
+    })
+  }
+
+  /** 在锁内读取本机身份。打开账号菜单不应发起网络同步或重置当前的冲突预览。 */
+  function readSession(nextStatus?: Status): Promise<void> {
+    return exclusive(async () => {
+      const account = await cloud.session()
+      server.value = account?.server ?? localStorage.getItem(SERVER_KEY) ?? ''
+      const current = session.value
+      if (
+        account &&
+        current?.server === account.server &&
+        current.user.id === account.user.id
+      ) {
+        if (
+          current.expiresAt !== account.expiresAt ||
+          current.user.username !== account.user.username
+        )
+          session.value = account
+        return
+      }
+      setAccount(account)
+      if (
+        account &&
+        (nextStatus === 'synced' ||
+          nextStatus === 'conflict' ||
+          nextStatus === 'error')
+      )
+        status.value = nextStatus
+    })
+  }
+
+  async function refreshSession(): Promise<void> {
+    if (IS_TAURI) await readSession()
   }
 
   /** 在同一把锁内检查版本并更新界面。仅在原生端确认失效时移除身份，断网允许下次重试。 */
@@ -86,15 +131,19 @@ export const useCloudStore = defineStore('cloud', () => {
       const account = await cloud.session()
       if (!account) {
         // 用户可能刚从设置窗口主动退出，主窗口的下次定时检查无需重复提示。
-        const expired =
-          !!prefer ||
-          (!!session.value && getCurrentWindow().label === 'settings')
+        const hadSession = !!session.value
+        const expired = !!prefer || (hadSession && windowLabel === 'settings')
         setAccount(null)
+        if (hadSession) notifyAccount()
         if (expired)
           throw new Error(i18n.global.t('账号登录已失效，请重新登录'))
         return
       }
-      await reconcile(account, prefer)
+      try {
+        await reconcile(account, prefer)
+      } finally {
+        if (!session.value) notifyAccount()
+      }
     })
   }
 
@@ -114,6 +163,7 @@ export const useCloudStore = defineStore('cloud', () => {
       const normalized = await cloud.serverUrl(url.trim())
       localStorage.setItem(SERVER_KEY, normalized)
       server.value = normalized
+      notifyAccount()
     })
   }
 
@@ -133,8 +183,12 @@ export const useCloudStore = defineStore('cloud', () => {
       )
       session.value = account
       server.value = account.server
-      localStorage.setItem(SERVER_KEY, account.server)
-      await reconcile(account)
+      try {
+        localStorage.setItem(SERVER_KEY, account.server)
+        await reconcile(account)
+      } finally {
+        notifyAccount()
+      }
     })
   }
 
@@ -147,6 +201,8 @@ export const useCloudStore = defineStore('cloud', () => {
       } catch (error) {
         setAccount(await cloud.session().catch(() => null))
         throw error
+      } finally {
+        notifyAccount()
       }
     })
   }
@@ -171,8 +227,22 @@ export const useCloudStore = defineStore('cloud', () => {
     }
   }
 
-  // 仅主窗口承担自动同步，订阅现有的跨窗口连接变动；设置窗口也能看到后台完成的同步时间。
-  if (IS_TAURI && getCurrentWindow().label === 'main') {
+  if (IS_TAURI) {
+    let disposed = false
+    const subscription = listen<Status>(ACCOUNT_EVENT, event => {
+      if (disposed) return
+      void readSession(event.payload).catch(() => {
+        status.value = 'error'
+      })
+    }).catch(() => undefined)
+    onScopeDispose(() => {
+      disposed = true
+      void subscription.then(stop => stop?.())
+    })
+  }
+
+  // 仅主窗口承担自动同步，两个窗口都可从检查点获知对方已完成的同步。
+  if (windowLabel === 'main') {
     const schedule = useDebounceFn(checkInBackground, 650, { maxWait: 4000 })
     const unsubscribe = subscribe(schedule)
     useEventListener(window, 'online', schedule)
@@ -181,7 +251,8 @@ export const useCloudStore = defineStore('cloud', () => {
       unsubscribe()
       schedule.cancel()
     })
-  } else if (IS_TAURI) {
+  }
+  if (IS_TAURI) {
     useEventListener(window, 'storage', event => {
       if (event.key !== SYNC_KEY || !session.value) return
       const last = checkpoint()
@@ -205,6 +276,7 @@ export const useCloudStore = defineStore('cloud', () => {
     lastSyncedAt,
     conflict,
     initialize,
+    refreshSession,
     saveServer,
     login,
     logout,

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { setImmediate } from 'node:timers/promises'
 import { createPinia, disposePinia } from 'pinia'
 import { dataModule, sourceLoader } from './helpers/source-module.mjs'
 
@@ -15,7 +16,21 @@ const load = sourceLoader({
     'export const invoke = (...args) => globalThis.cloudInvoke(...args)'
   ),
   '@tauri-apps/api/window': dataModule(
-    "export const getCurrentWindow = () => ({label:'settings'})"
+    'export const getCurrentWindow = () => ({ label: globalThis.cloudWindow })'
+  ),
+  '@tauri-apps/api/event': dataModule(
+    `export async function listen(event, receive) {
+      const listeners = globalThis.cloudListeners
+      const listener = { label: globalThis.cloudWindow, event, receive }
+      listeners.add(listener)
+      return () => listeners.delete(listener)
+    }
+    export async function emitTo(label, event, payload) {
+      globalThis.cloudNotices.push({ label, payload })
+      for (const listener of globalThis.cloudListeners)
+        if (listener.label === label && listener.event === event)
+          listener.receive({ payload })
+    }`
   ),
   '@/utils/window': dataModule('export const IS_TAURI = true'),
   '@/composables/useToast': dataModule('export const toast = {warning() {}}'),
@@ -33,6 +48,8 @@ const key = 'miraihub.connections.v1'
 function fixture(t) {
   storage.clear()
   globalThis.remember = true
+  globalThis.cloudListeners = new Set()
+  globalThis.cloudNotices = []
   const state = {
     account: null,
     content: null,
@@ -76,7 +93,8 @@ function fixture(t) {
     return (state.etag = 'version-' + ++state.uploads)
   }
   // 模拟重启时 Pinia 重建，系统保护的会话和本地连接仍保留。
-  state.open = () => {
+  state.open = (label = 'settings') => {
+    globalThis.cloudWindow = label
     const pinia = createPinia()
     t.after(() => disposePinia(pinia))
     return useCloudStore(pinia)
@@ -169,6 +187,67 @@ test('the server is entered manually, saved before login and locked until logout
   await state.store.logout()
   await state.store.saveServer('https://other.example')
   assert.equal(state.open().server, 'https://other.example')
+})
+
+test('avatar reads the saved server and updates open settings without copying credentials or syncing twice', async t => {
+  const state = fixture(t)
+  const settings = state.store
+  const main = state.open('main')
+  await settings.saveServer(server)
+  await setImmediate()
+  assert.equal(main.server, server)
+  // 丢失事件时，打开头像也会从持久化值恢复。
+  main.server = ''
+  state.calls.length = 0
+  await main.refreshSession()
+  assert.equal(main.server, server)
+  assert.deepEqual(state.calls, ['cloud_session'])
+  seed(ssh)
+  await main.login(server, 'alice', ' account-secret ', true)
+  await setImmediate()
+  assert.equal(settings.session.user.id, 'alice')
+  assert.equal(settings.status, 'synced')
+  assert.equal(settings.lastSyncedAt, main.lastSyncedAt)
+  assert.equal(state.calls.filter(c => c === 'cloud_head').length, 1)
+  assert.equal(state.uploads, 1)
+  state.offline = true
+  await assert.rejects(main.logout(), { kind: 'network' })
+  await setImmediate()
+  assert.equal(settings.session, null)
+  assert.equal(settings.status, 'idle')
+  assert.equal(settings.server, server)
+  assert.deepEqual(globalThis.cloudNotices, [
+    { label: 'main', payload: 'idle' },
+    { label: 'settings', payload: 'synced' },
+    { label: 'settings', payload: 'idle' },
+  ])
+  settings.$dispose()
+  await setImmediate()
+  assert.equal(globalThis.cloudListeners.size, 1)
+})
+
+test('opening the avatar preserves sync results and pending conflicts for the same account', async t => {
+  const state = fixture(t)
+  seed(ssh)
+  await state.login()
+  const syncedAt = state.store.lastSyncedAt
+  await state.store.refreshSession()
+  assert.equal(state.store.status, 'synced')
+  assert.equal(state.store.lastSyncedAt, syncedAt)
+  await connections.update('jump', { name: 'local' })
+  state.changeRemote(snapshot => (snapshot.connections[0].name = 'remote'))
+  await state.store.sync()
+  const preview = state.store.conflict
+  assert.ok(preview)
+  state.calls.length = 0
+  await state.store.refreshSession()
+  assert.equal(state.store.status, 'conflict')
+  assert.equal(state.store.conflict, preview)
+  assert.deepEqual(state.calls, ['cloud_session'])
+  state.account = null
+  await state.store.refreshSession()
+  assert.equal(state.store.session, null)
+  assert.equal(state.store.conflict, null)
 })
 
 test('a device with password storage disabled never restores credentials or overwrites the cloud copy', async t => {

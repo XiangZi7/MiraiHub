@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n'
-import { computed, shallowRef } from 'vue'
+import { computed } from 'vue'
 import AppDialog from '@/components/ui/AppDialog.vue'
 import AppButton from '@/components/ui/AppButton.vue'
 import IconButton from '@/components/ui/IconButton.vue'
@@ -9,10 +9,10 @@ import { formatShortcut } from '@/utils/shortcut'
 import { openSettingsWindow } from '@/utils/window'
 
 const { t } = useI18n()
-defineProps<{ avatar?: boolean }>()
+defineProps<{ hideTrigger?: boolean }>()
 
 const { settings } = useSettings()
-const open = shallowRef(false)
+const open = defineModel<boolean>({ default: false })
 function openSettings(): void {
   open.value = false
   openSettingsWindow()
@@ -28,18 +28,8 @@ const shortcuts = computed(() => [
 ])
 </script>
 <template>
-  <button
-    v-if="avatar"
-    type="button"
-    class="twilight-avatar"
-    :aria-label="t('帮助与快捷键')"
-    :title="t('帮助与快捷键')"
-    @click="open = true"
-  >
-    M
-  </button>
   <IconButton
-    v-else
+    v-if="!hideTrigger"
     icon="lucide:life-buoy"
     :title="t('帮助与快捷键')"
     @click="open = true"
