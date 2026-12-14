@@ -3,9 +3,12 @@ import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import AppIcon from '@/components/ui/AppIcon.vue'
+import AppSegmentGroup from '@/components/ui/AppSegmentGroup.vue'
 import { cn } from '@/utils/cn'
+import { skinRuntime } from '@/utils/skin-state'
 
 const { t } = useI18n()
+const twilight = computed(() => skinRuntime.layout === 'twilight')
 
 export type TransferStatusFilter = 'all' | 'active' | 'completed' | 'failed'
 
@@ -41,7 +44,7 @@ const filters = computed<
   },
   {
     id: 'failed',
-    label: t('失败'),
+    label: twilight.value ? t('transfer.issues') : t('失败'),
     icon: 'lucide:circle-alert',
     tone: 'text-danger',
   },
@@ -49,7 +52,9 @@ const filters = computed<
 </script>
 
 <template>
-  <nav
+  <component
+    :is="twilight ? AppSegmentGroup : 'nav'"
+    :role="twilight ? 'group' : undefined"
     class="transfer-filters"
     :aria-label="t('传输状态筛选')"
   >
@@ -67,6 +72,7 @@ const filters = computed<
       @click="emit('update:modelValue', filter.id)"
     >
       <AppIcon
+        v-if="!twilight"
         :name="filter.icon"
         :size="11"
         :class="filter.tone"
@@ -78,7 +84,7 @@ const filters = computed<
         >{{ counts[filter.id] }}</span
       >
     </button>
-  </nav>
+  </component>
 </template>
 
 <style scoped>

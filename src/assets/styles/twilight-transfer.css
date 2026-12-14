@@ -1,0 +1,313 @@
+/* 文件传输浮层复用暮光的玻璃材质和分段控件，定位跟随工具栏下载按钮。 */
+:root[data-skin-layout='twilight'] {
+  .transfer-trigger {
+    anchor-name: --transfer-trigger;
+
+    &[aria-expanded='true'] {
+      background: var(--fill-2);
+      color: var(--accent);
+    }
+  }
+
+  .transfer-center {
+    --panel-width: min(392px, 100vw - 16px);
+    width: var(--panel-width);
+    height: auto;
+    max-height: min(532px, 100vh - 64px);
+    border: 0;
+    border-radius: 12px;
+    box-shadow:
+      inset 0 0 0 0.5px var(--rim-top),
+      var(--shadow-pop);
+    color: var(--label);
+
+    /* 老版 WebView 沿用右上角定位。 */
+    @supports (position-anchor: --transfer-trigger) {
+      position-anchor: --transfer-trigger;
+      top: calc(anchor(bottom, 36px) + 6px);
+      right: clamp(8px, anchor(right, 8px), 100vw - var(--panel-width) - 8px);
+    }
+
+    @media (prefers-reduced-motion: no-preference) {
+      &.transfer-center-enter-active {
+        transition:
+          opacity 150ms ease,
+          transform 280ms cubic-bezier(0.16, 0.75, 0.25, 1.06);
+      }
+    }
+
+    &.transfer-center-enter-from {
+      transform: scale(0.96);
+    }
+
+    &.transfer-center-leave-to {
+      transform: scale(0.98);
+    }
+
+    .transfer-titlebar {
+      height: 42px;
+      padding: 2px 10px 0 16px;
+    }
+
+    .transfer-title-icon,
+    .transfer-group-meta svg,
+    .transfer-file-path:not(.transfer-file-error) svg {
+      display: none;
+    }
+
+    .transfer-title {
+      margin-right: auto;
+      font-size: 13px;
+    }
+
+    .transfer-overview {
+      min-width: 0;
+      gap: 5px;
+      padding: 0;
+      border: 0;
+      background: none;
+      font-size: 11px;
+
+      &[data-icon='lucide:circle-alert'] .transfer-overview-icon {
+        color: var(--sys-red);
+      }
+
+      &[data-icon='lucide:circle-check'] .transfer-overview-icon {
+        color: var(--sys-green);
+      }
+    }
+
+    .transfer-overview-percent,
+    .transfer-group-icon {
+      color: var(--accent);
+    }
+
+    .transfer-overview-track {
+      margin: 0 14px 10px;
+      border-radius: 2px;
+      background: var(--fill-2);
+    }
+
+    .transfer-overview-bar,
+    .transfer-progress-active {
+      background: var(--accent);
+    }
+
+    .transfer-filters {
+      flex: none;
+      margin: 0 12px 6px;
+      padding: 2px;
+      gap: 0;
+      border: 0;
+      border-radius: 8px;
+      background: var(--track);
+      box-shadow: inset 0 0 0 0.5px var(--sep);
+    }
+
+    .transfer-filter {
+      flex: 1;
+      min-width: 0;
+      justify-content: center;
+      gap: 5px;
+      padding: 0 4px;
+      border-radius: 6px;
+      background: none;
+      color: var(--label-2);
+      white-space: nowrap;
+      font-size: 12px;
+      font-weight: 500;
+
+      &:lang(en) {
+        flex-basis: auto;
+        gap: 4px;
+        font-size: 11px;
+      }
+
+      &:is(:hover, [aria-pressed='true']) {
+        color: var(--label);
+      }
+    }
+
+    .transfer-filter-count {
+      min-width: 0;
+      padding: 0;
+      background: none;
+      font-size: 10.5px;
+      font-weight: 600;
+    }
+
+    .transfer-filter-active .transfer-filter-count {
+      color: var(--label-2);
+    }
+
+    @media (width < 360px) {
+      .transfer-filter-count {
+        display: none;
+      }
+    }
+
+    .transfer-content {
+      padding: 0 6px 6px;
+      overscroll-behavior: contain;
+    }
+
+    .transfer-group + .transfer-group {
+      margin-top: 4px;
+      padding-top: 4px;
+      border-top: 1px solid var(--sep);
+    }
+
+    .transfer-group-heading {
+      min-height: 30px;
+      padding: 0 10px 0 6px;
+      border-radius: 7px;
+    }
+
+    .transfer-group-title {
+      font-size: 11.5px;
+      font-weight: 600;
+    }
+
+    .transfer-group-title span,
+    .transfer-file-meta,
+    .transfer-group-meta {
+      color: var(--label-2);
+      font-size: 10.5px;
+    }
+
+    .transfer-group-files {
+      gap: 2px;
+    }
+
+    .transfer-file {
+      grid-template-columns: 30px minmax(0, 1fr) auto;
+      gap: 10px;
+      padding: 8px 6px 8px 10px;
+      border-radius: 10px;
+      opacity: 1;
+
+      &:is(:hover, :focus-within) {
+        background: var(--fill-1);
+      }
+    }
+
+    .transfer-file-icon {
+      width: 30px;
+      height: 30px;
+      border-radius: 8px;
+      background: linear-gradient(
+        color-mix(in srgb, currentColor 72%, white),
+        color-mix(in srgb, currentColor 88%, black)
+      );
+      color: var(--sys-gray);
+      box-shadow:
+        inset 0 0.5px rgb(255 255 255 / 35%),
+        0 0.5px 1.5px rgb(0 0 0 / 18%);
+
+      svg {
+        color: white;
+      }
+      &.text-blue {
+        color: var(--sys-blue);
+      }
+      &.text-success {
+        color: var(--sys-green);
+      }
+      &.text-violet {
+        color: var(--accent);
+      }
+      &.text-amber,
+      &.text-orange {
+        color: var(--sys-orange);
+      }
+      &.text-pink {
+        color: var(--sys-pink);
+      }
+      &.text-cyan {
+        color: var(--sys-teal);
+      }
+      &.text-danger {
+        color: var(--sys-red);
+      }
+    }
+
+    .transfer-file-name {
+      font-size: 12px;
+      line-height: 16px;
+      font-weight: 500;
+    }
+
+    .transfer-file-path {
+      margin-top: 2px;
+      font-size: 11px;
+      line-height: 14px;
+      color: var(--label-2);
+    }
+
+    .transfer-file-error {
+      color: color-mix(in srgb, var(--color-danger) 76%, var(--label));
+    }
+
+    .transfer-file[data-status='error'] .transfer-action:not(:disabled) {
+      color: var(--accent);
+      background: var(--fill-1);
+
+      &:hover {
+        background: var(--fill-3);
+      }
+    }
+
+    .transfer-file-track {
+      height: 3px;
+      margin-top: 6px;
+      background: var(--fill-2);
+    }
+
+    .transfer-file[data-status='paused'] .transfer-file-progress {
+      background: var(--sys-orange);
+    }
+
+    .transfer-close,
+    .transfer-action,
+    .transfer-result,
+    .transfer-footer-button {
+      width: 26px;
+      height: 26px;
+      border-radius: 7px;
+
+      svg {
+        width: 14px;
+        height: 14px;
+      }
+    }
+
+    button:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: -2px;
+    }
+
+    .transfer-empty {
+      min-height: min(154px, 100vh - 164px);
+      font-size: 12px;
+      color: var(--label-2);
+    }
+
+    .transfer-footer {
+      padding: 0 9px 0 16px;
+    }
+
+    .transfer-footer-summary {
+      font-size: 10.5px;
+      line-height: 14px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .transfer-footer-button:has(span) {
+      display: flex;
+      gap: 5px;
+      width: auto;
+      padding: 0 7px;
+      font-size: 11px;
+    }
+  }
+}

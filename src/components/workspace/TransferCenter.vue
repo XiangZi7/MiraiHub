@@ -11,6 +11,7 @@ import {
 } from '@/composables/useFileTransfers'
 import { formatBytes, formatRate } from '@/utils/format'
 import { formatDuration } from '@/utils/time'
+import { skinRuntime } from '@/utils/skin-state'
 import TransferPanelFooter from './transfer/TransferPanelFooter.vue'
 import TransferPanelHeader from './transfer/TransferPanelHeader.vue'
 import TransferTaskGroup from './transfer/TransferTaskGroup.vue'
@@ -27,12 +28,14 @@ interface TransferGroupView {
   tasks: FileTransferTask[]
 }
 
-const ACTIVE_STATUSES = ['queued', 'running', 'paused']
+const twilight = computed(() => skinRuntime.layout === 'twilight')
 
 const {
   tasks,
   panelOpen: open,
   activeTasks,
+  completedTasks,
+  failedTasks,
   awaitingConnection,
   unreadCount,
   hasUnreadError,
@@ -53,6 +56,16 @@ function toggleGroup(key: string): void {
   if (collapsedGroups.has(key)) collapsedGroups.delete(key)
   else collapsedGroups.add(key)
 }
+
+function clearHistory(): void {
+  clearSettled()
+  // 清空历史后，旧的异常筛选和折叠状态会把下一批传输藏起来。
+  if (twilight.value && !tasks.length) {
+    statusFilter.value = 'all'
+    collapsedGroups.clear()
+  }
+}
+
 const triggerRoot = useTemplateRef<HTMLElement>('triggerRoot')
 const panelRoot = useTemplateRef<HTMLElement>('panelRoot')
 // 时钟只用于面板里的速率与剩余时间；面板关闭或没有活动任务时停掉，避免常驻每秒重算。
@@ -65,25 +78,18 @@ const {
   scheduler: update => useIntervalFn(update, 1000, { immediate: false }),
 })
 
-const isActive = (task: FileTransferTask) =>
-  ACTIVE_STATUSES.includes(task.status)
-const isFailed = (task: FileTransferTask) =>
-  task.status === 'error' || task.status === 'cancelled'
-
 const statusCounts = computed<Record<TransferFilter, number>>(() => ({
   all: tasks.length,
-  active: tasks.filter(isActive).length,
-  completed: tasks.filter(task => task.status === 'completed').length,
-  failed: tasks.filter(isFailed).length,
+  active: activeTasks.value.length,
+  completed: completedTasks.value.length,
+  failed: failedTasks.value.length,
 }))
-const visibleTasks = computed(() =>
-  tasks.filter(task => {
-    if (statusFilter.value === 'active') return isActive(task)
-    if (statusFilter.value === 'completed') return task.status === 'completed'
-    if (statusFilter.value === 'failed') return isFailed(task)
-    return true
-  })
-)
+const visibleTasks = computed(() => {
+  if (statusFilter.value === 'active') return activeTasks.value
+  if (statusFilter.value === 'completed') return completedTasks.value
+  if (statusFilter.value === 'failed') return failedTasks.value
+  return tasks
+})
 
 const groups = computed<TransferGroupView[]>(() => {
   const byConnection = new Map<string, TransferGroupView>()
@@ -108,7 +114,7 @@ const groups = computed<TransferGroupView[]>(() => {
 })
 
 const aggregate = computed(() => {
-  const current = activeTasks.value.length ? [...activeTasks.value] : [...tasks]
+  const current = activeTasks.value.length ? activeTasks.value : tasks
   const totalBytes = current.reduce((sum, task) => sum + task.totalBytes, 0)
   const transferredBytes = current.reduce((sum, task) => {
     if (!task.totalBytes) return sum + task.transferredBytes
@@ -142,11 +148,27 @@ const canResume = computed(
     !canPause.value && activeTasks.value.some(task => task.status === 'paused')
 )
 const canCancel = computed(() => activeTasks.value.length > 0)
-const canClear = computed(() => tasks.some(task => !isActive(task)))
+const canClear = computed(() => tasks.length > activeTasks.value.length)
 
 const status = computed<{ label: string; icon: string; busy: boolean }>(() => {
   const active = activeTasks.value
   if (!active.length) {
+    if (twilight.value && failedTasks.value.length) {
+      const errors = failedTasks.value.filter(
+        task => task.status === 'error'
+      ).length
+      const cancelled = failedTasks.value.length - errors
+      return {
+        label: [
+          errors && t('transfer.failedCount', { count: errors }),
+          cancelled && t('transfer.cancelledCount', { count: cancelled }),
+        ]
+          .filter(Boolean)
+          .join(' · '),
+        icon: errors ? 'lucide:circle-alert' : 'lucide:circle-x',
+        busy: false,
+      }
+    }
     if (tasks.some(task => task.status === 'error'))
       return { label: t('Failed'), icon: 'lucide:circle-alert', busy: false }
     if (tasks.some(task => task.status === 'cancelled'))
@@ -177,7 +199,28 @@ const status = computed<{ label: string; icon: string; busy: boolean }>(() => {
     : { label: t('Downloading'), icon: 'lucide:loader-circle', busy: true }
 })
 
+// 结束后按任务数汇总。字节传完仍可能校验失败，不能把它显示成「失败 100%」。
+const overviewProgress = computed(() => {
+  if (!twilight.value) return aggregate.value.progress
+  if (
+    !activeTasks.value.length ||
+    activeTasks.value.some(task => !task.totalBytes)
+  )
+    return undefined
+  return aggregate.value.progress
+})
+
 const footerSummary = computed(() => {
+  if (twilight.value && !activeTasks.value.length) {
+    const result = t('transfer.completedCount', {
+      done: completedTasks.value.length,
+      total: tasks.length,
+    })
+    const bytes = aggregate.value.transferredBytes
+    return bytes ? `${result} · ${formatBytes(bytes)}` : result
+  }
+  if (twilight.value && (!status.value.busy || overviewProgress.value == null))
+    return t('transfer.activeCount', { count: activeTasks.value.length })
   const total = aggregate.value.totalBytes
     ? formatBytes(aggregate.value.totalBytes)
     : activeTasks.value.length
@@ -198,7 +241,10 @@ const emptyLabel = computed(() => {
 })
 
 watch(
-  [open, () => activeTasks.value.length > 0],
+  [
+    open,
+    () => (twilight.value ? status.value.busy : activeTasks.value.length > 0),
+  ],
   ([visible, active]) => {
     // 打开或任务状态变化时先校准一次，暂停期间停住的旧时间不参与速率计算。
     if (visible) now.value = new Date()
@@ -240,7 +286,7 @@ useEventListener(window, 'keydown', (event: KeyboardEvent) => {
   >
     <button
       type="button"
-      class="icon-btn relative"
+      class="icon-btn transfer-trigger relative"
       :title="
         hasUnreadError
           ? t('文件传输：有失败的任务')
@@ -279,14 +325,15 @@ useEventListener(window, 'keydown', (event: KeyboardEvent) => {
           :aria-label="t('文件传输')"
         >
           <TransferPanelHeader
-            :status-label="status.label"
+            :status-label="twilight && !tasks.length ? '' : status.label"
             :status-icon="status.icon"
             :busy="status.busy"
-            :progress="aggregate.progress"
+            :progress="overviewProgress"
             @close="open = false"
           />
 
           <TransferStatusFilter
+            v-if="!twilight || tasks.length"
             v-model="statusFilter"
             :counts="statusCounts"
           />
@@ -314,11 +361,16 @@ useEventListener(window, 'keydown', (event: KeyboardEvent) => {
                 name="lucide:folder-clock"
                 :size="24"
               />
-              <p>{{ emptyLabel }}</p>
+              <p>
+                {{
+                  twilight && !tasks.length ? t('还没有文件传输') : emptyLabel
+                }}
+              </p>
             </div>
           </div>
 
           <TransferPanelFooter
+            v-if="!twilight || tasks.length"
             :summary="footerSummary"
             :can-pause="canPause"
             :can-resume="canResume"
@@ -327,7 +379,7 @@ useEventListener(window, 'keydown', (event: KeyboardEvent) => {
             @pause-all="pauseAll"
             @resume-all="resumeAll"
             @cancel-all="cancelAll"
-            @clear-history="clearSettled"
+            @clear-history="clearHistory"
           />
         </section>
       </Transition>

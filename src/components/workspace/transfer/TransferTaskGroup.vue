@@ -69,7 +69,10 @@ const directionInfo = computed(
           :size="12"
           class="transfer-group-icon"
         />
-        <span class="transfer-group-title">
+        <span
+          class="transfer-group-title"
+          :title="connectionName"
+        >
           <span>{{ directionInfo.label }}</span>
           {{ connectionName || t('Remote server') }}
         </span>

@@ -8,7 +8,7 @@ const { t } = useI18n()
 defineProps<{
   statusLabel: string
   statusIcon: string
-  progress: number
+  progress?: number
   busy: boolean
 }>()
 
@@ -27,7 +27,9 @@ const emit = defineEmits<{
       />
       <h2 class="transfer-title">{{ t('文件传输') }}</h2>
       <span
+        v-if="statusLabel"
         class="transfer-overview"
+        :data-icon="statusIcon"
         :aria-label="t('Overall transfer progress')"
       >
         <AppIcon
@@ -36,7 +38,11 @@ const emit = defineEmits<{
           :class="['transfer-overview-icon', busy && 'transfer-overview-spin']"
         />
         <span class="transfer-overview-label">{{ statusLabel }}</span>
-        <span class="transfer-overview-percent">{{ progress }}%</span>
+        <span
+          v-if="progress != null"
+          class="transfer-overview-percent"
+          >{{ progress }}%</span
+        >
       </span>
       <button
         type="button"
@@ -52,6 +58,7 @@ const emit = defineEmits<{
       </button>
     </div>
     <div
+      v-if="progress != null"
       class="transfer-overview-track"
       role="progressbar"
       :aria-valuenow="progress"
@@ -146,7 +153,11 @@ const emit = defineEmits<{
 
 .transfer-overview-bar {
   height: 100%;
-  background: linear-gradient(90deg, var(--color-blue), color-mix(in oklch, var(--color-blue) 70%, white));
+  background: linear-gradient(
+    90deg,
+    var(--color-blue),
+    color-mix(in oklch, var(--color-blue) 70%, white)
+  );
   transition: width 180ms ease;
 }
 

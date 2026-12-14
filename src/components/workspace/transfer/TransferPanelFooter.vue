@@ -1,17 +1,23 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import AppIcon from '@/components/ui/AppIcon.vue'
+import { skinRuntime } from '@/utils/skin-state'
 
 const { t } = useI18n()
 
-defineProps<{
+const props = defineProps<{
   summary: string
   canPause: boolean
   canResume: boolean
   canCancel: boolean
   canClear: boolean
 }>()
+
+const historyOnly = computed(
+  () => skinRuntime.layout === 'twilight' && !props.canCancel
+)
 
 const emit = defineEmits<{
   pauseAll: []
@@ -28,7 +34,7 @@ const emit = defineEmits<{
       :title="summary"
     >
       <AppIcon
-        name="lucide:gauge"
+        :name="historyOnly ? 'lucide:list-checks' : 'lucide:gauge'"
         :size="11"
       />
       <span>{{ summary }}</span>
@@ -39,6 +45,7 @@ const emit = defineEmits<{
       :aria-label="t('批量操作')"
     >
       <button
+        v-if="!historyOnly"
         type="button"
         class="transfer-footer-button"
         :title="canResume ? t('全部继续') : t('全部暂停')"
@@ -52,6 +59,7 @@ const emit = defineEmits<{
         />
       </button>
       <button
+        v-if="!historyOnly"
         type="button"
         class="transfer-footer-button transfer-footer-button-danger"
         :title="t('全部取消')"
@@ -76,6 +84,7 @@ const emit = defineEmits<{
           name="lucide:trash-2"
           :size="12"
         />
+        <span v-if="historyOnly">{{ t('transfer.clearHistory') }}</span>
       </button>
     </div>
   </footer>

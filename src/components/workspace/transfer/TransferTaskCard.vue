@@ -4,10 +4,13 @@ import { useI18n } from 'vue-i18n'
 
 import { computed } from 'vue'
 import AppIcon from '@/components/ui/AppIcon.vue'
+import { fileIcon as workspaceFileIcon } from '@/constants/files'
 import type { FileTransferTask } from '@/composables/useFileTransfers'
 import { formatBytes } from '@/utils/format'
+import { skinRuntime } from '@/utils/skin-state'
 
 const { t } = useI18n()
+const twilight = computed(() => skinRuntime.layout === 'twilight')
 
 const props = defineProps<{
   task: Readonly<FileTransferTask>
@@ -99,10 +102,13 @@ const resumeLabel = computed(() => {
 })
 
 const fileIcon = computed(() => {
+  if (twilight.value) return workspaceFileIcon(props.task.fileName)
   const extension = props.task.fileName.split('.').at(-1)?.toLowerCase() ?? ''
-  return (
-    ICONS.find(([, list]) => list.includes(extension))?.[0] ?? 'lucide:file'
-  )
+  return {
+    icon:
+      ICONS.find(([, list]) => list.includes(extension))?.[0] ?? 'lucide:file',
+    tone: '',
+  }
 })
 
 const progressTone = computed(() => {
@@ -120,6 +126,7 @@ const sizeLabel = computed(() => {
   if (props.task.kind && !props.task.totalBytes && !settled.value)
     return t('已读取 {count} 行', { count: props.task.processedRows ?? 0 })
   const current = formatBytes(props.task.transferredBytes)
+  if (twilight.value && props.task.status === 'completed') return current
   if (props.task.totalBytes)
     return `${current} / ${formatBytes(props.task.totalBytes)}`
   return settled.value ? current : `${current} / --`
@@ -159,10 +166,11 @@ const exportPhase = computed(() => {
   >
     <div
       class="transfer-file-icon"
+      :class="fileIcon.tone"
       aria-hidden="true"
     >
       <AppIcon
-        :name="fileIcon"
+        :name="fileIcon.icon"
         :size="16"
       />
     </div>
@@ -195,9 +203,10 @@ const exportPhase = computed(() => {
         <span>{{ taskMessage || exportPhase || displayPath }}</span>
       </p>
       <div
-        v-if="task.direction !== 'remote-move'"
+        v-if="task.direction !== 'remote-move' && (!twilight || !settled)"
         class="transfer-file-track"
         role="progressbar"
+        :aria-label="task.fileName"
         :aria-valuenow="!task.totalBytes && !settled ? undefined : progress"
         :aria-valuetext="exportPhase || undefined"
         aria-valuemin="0"
@@ -248,7 +257,11 @@ const exportPhase = computed(() => {
         @click="emit('resume', task.id)"
       >
         <AppIcon
-          name="lucide:play"
+          :name="
+            twilight && task.status === 'error'
+              ? 'lucide:rotate-cw'
+              : 'lucide:play'
+          "
           :size="12"
         />
       </button>

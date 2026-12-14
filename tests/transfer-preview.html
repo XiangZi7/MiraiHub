@@ -13,6 +13,9 @@
       import { createPinia } from 'pinia'
       import TransferCenter from '/src/components/workspace/TransferCenter.vue'
       import { useTransfersStore } from '/src/stores/transfers'
+      import { DEFAULT_SETTINGS } from '/src/types/settings'
+      import { loadSkinRegistry } from '/src/utils/skin-registry'
+      import { applySkin } from '/src/utils/skin-runtime'
       import '/src/assets/styles/main.css'
       // 浅色皮肤样式来自皮肤目录（dev server 把 src-tauri/skins 挂在 /skins）。
       const lightSkin = await (
@@ -181,6 +184,40 @@
         assert(
           !content(first()).inert && !content(second()).inert,
           '再次点击可展开任务组'
+        )
+        await loadSkinRegistry()
+        applySkin(
+          { ...DEFAULT_SETTINGS, skinTheme: 'twilight' },
+          { animate: false }
+        )
+        await nextTick()
+        const track = document.querySelector('.transfer-filters')
+        assert(
+          track.dataset.slider === 'still' &&
+            !document.querySelector('.transfer-center [role="progressbar"]') &&
+            !document.querySelector('.transfer-overview-percent') &&
+            !document
+              .querySelector('.transfer-footer-summary')
+              .textContent.includes('/s'),
+          '暮光结束任务只显示结果，不显示进度和传输速率'
+        )
+        const offset = track.style.getPropertyValue('--segment-offset')
+        filter('异常').click()
+        await nextTick()
+        assert(
+          track.dataset.slider === 'slide' &&
+            track.style.getPropertyValue('--segment-offset') !== offset &&
+            first() &&
+            second(),
+          '暮光筛选底色移到异常项，保留两个失败分组'
+        )
+        filter('全部').click()
+        applySkin(DEFAULT_SETTINGS, { animate: false })
+        await nextTick()
+        assert(
+          document.querySelector('nav.transfer-filters') &&
+            document.querySelector('.transfer-overview-percent'),
+          '切回默认皮肤恢复原来的传输面板'
         )
       } catch (error) {
         state.results.push('FAIL · ' + error.message)
