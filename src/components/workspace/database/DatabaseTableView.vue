@@ -15,6 +15,7 @@ import { useResizeObserver, useStorage, useTimeoutFn } from '@vueuse/core'
 import * as columnTagsApi from '@/api/column-tags'
 import * as database from '@/api/database'
 import DdlCode from '@/components/workspace/database/ddl-code.vue'
+import TwilightTableMetadata from './TwilightTableMetadata.vue'
 import AppButton from '@/components/ui/AppButton.vue'
 import AppColumnResizeHandle from '@/components/ui/AppColumnResizeHandle.vue'
 import AppConfirmDialog from '@/components/ui/AppConfirmDialog.vue'
@@ -92,6 +93,8 @@ import type {
 
 const { t } = useI18n()
 const twilight = computed(() => skinRuntime.layout === 'twilight')
+const toolbarExpanded = shallowRef(false)
+const sqlVisible = shallowRef(false)
 
 type DetailPanel =
   'definition' | 'data' | 'columns' | 'indexes' | 'relations' | 'ddl'
@@ -312,6 +315,14 @@ const gridColumns = computed(() =>
         dataType: column.dataType,
       }))
 )
+// 用真实字段识别日志列。自定义标签优先，关闭标签显示时也关闭自动着色。
+const cellStyles = computed(() =>
+  twilight.value && tagsVisible.value
+    ? gridColumns.value.map(column =>
+        columnHasTags(column.name) ? '' : column.name.toLowerCase()
+      )
+    : undefined
+)
 const columnTypeLabels = computed(() =>
   databaseColumnTypeLabels(
     gridColumns.value,
@@ -354,9 +365,8 @@ const filterNeedsValue = computed(
 const filterNeedsRange = computed(() => filterDraft.operator === 'between')
 const filterValuePlaceholder = computed(() => {
   if (filterNeedsRange.value) return t('起始值')
-  return ['in', 'notIn'].includes(filterDraft.operator)
-    ? t('多个值用逗号分隔')
-    : t('筛选值')
+  if (['in', 'notIn'].includes(filterDraft.operator)) return t('多个值用逗号分隔')
+  return twilight.value ? t('筛选值，回车添加') : t('筛选值')
 })
 const { density, densityIcon, cycleDensity } = useGridDensity()
 const DENSITY_HEIGHT = {
@@ -412,6 +422,14 @@ const estimatedCount = computed(
   () =>
     state.exactCount ?? state.detail?.rowEstimate ?? props.object.rowEstimate
 )
+// 筛选后的结果没有全表行数对应的总页数，避免把估算值当成翻页上限。
+const pageCount = computed(() => {
+  if (!twilight.value || !page.value || hasActiveFilter.value) return
+  if (!page.value.hasMore) return pageNumber.value
+  if (!estimatedCount.value) return
+  const total = Math.ceil(estimatedCount.value / page.value.limit)
+  return total > pageNumber.value ? total : undefined
+})
 const pendingMutationCount = computed(() => buildMutations().length)
 const deleteCount = computed(() => deletedRows.size)
 
@@ -1758,6 +1776,7 @@ watch(
     <header
       class="border-line-soft flex min-h-10 min-w-0 shrink-0 flex-wrap items-center gap-1 border-b px-2.5 py-1"
     >
+      <slot v-if="twilight" name="navigator" />
       <div
         v-if="twilight"
         class="database-table-title min-w-0 items-baseline gap-2"
@@ -1850,8 +1869,19 @@ watch(
         :disabled="state.loading || state.pageLoading"
         @click="refreshObject"
       />
-      <slot name="toolbar" />
+      <IconButton
+        v-if="twilight && $slots.toolbar"
+        icon="lucide:ellipsis"
+        :title="t('数据库工具栏')"
+        :aria-expanded="toolbarExpanded"
+        :class="toolbarExpanded && 'bg-raised text-txt'"
+        @click="toolbarExpanded = !toolbarExpanded"
+      />
+      <slot v-if="!twilight" name="toolbar" />
     </header>
+    <div v-if="twilight && toolbarExpanded" class="database-table-actions">
+      <slot name="toolbar" />
+    </div>
 
     <div
       v-if="state.loading || state.pageLoading"
@@ -1887,56 +1917,74 @@ watch(
           <div
             class="database-filter-bar border-line-soft flex min-h-9 shrink-0 flex-wrap items-center gap-1.5 border-b px-2 py-1"
           >
-            <div class="database-filter-column w-32">
-              <AppSelect
-                icon="lucide:columns-3"
-                v-model="filterDraft.column"
-                :label="t('筛选字段')"
-                :options="filterColumnOptions"
-                hide-label
-                compact
-                searchable
+            <AppIcon
+              v-if="twilight"
+              name="lucide:list-filter"
+              :size="14"
+              class="text-txt-3"
+            />
+            <div :class="twilight ? 'database-filter-input' : 'contents'">
+              <div class="database-filter-column w-32">
+                <AppSelect
+                  :icon="twilight ? undefined : 'lucide:columns-3'"
+                  v-model="filterDraft.column"
+                  :label="t('筛选字段')"
+                  :options="filterColumnOptions"
+                  hide-label
+                  compact
+                  searchable
+                />
+              </div>
+              <div class="database-filter-operator w-28">
+                <AppSelect
+                  :icon="twilight ? undefined : 'lucide:list-filter'"
+                  v-model="filterDraft.operator"
+                  :label="t('筛选方式')"
+                  :options="operatorOptions"
+                  hide-label
+                  compact
+                />
+              </div>
+              <AppInput
+                v-if="filterNeedsValue"
+                v-model="filterDraft.value"
+                size="sm"
+                class="min-w-28 flex-1"
+                :placeholder="filterValuePlaceholder"
+                @keydown.enter="applyFilter"
+              />
+              <AppInput
+                v-if="filterNeedsRange"
+                v-model="filterDraft.value2"
+                size="sm"
+                class="min-w-28 flex-1"
+                :placeholder="t('结束值')"
+                @keydown.enter="applyFilter"
               />
             </div>
-            <div class="database-filter-operator w-28">
-              <AppSelect
-                icon="lucide:list-filter"
-                v-model="filterDraft.operator"
-                :label="t('筛选方式')"
-                :options="operatorOptions"
-                hide-label
-                compact
-              />
-            </div>
-            <AppInput
-              v-if="filterNeedsValue"
-              v-model="filterDraft.value"
-              size="sm"
-              class="min-w-28 flex-1"
-              :placeholder="filterValuePlaceholder"
-              @keydown.enter="applyFilter"
-            />
-            <AppInput
-              v-if="filterNeedsRange"
-              v-model="filterDraft.value2"
-              size="sm"
-              class="min-w-28 flex-1"
-              :placeholder="t('结束值')"
-              @keydown.enter="applyFilter"
-            />
             <AppButton
               size="sm"
               class="database-filter-add"
+              :disabled="twilight && !filterDraft.value && filterDraft.operator === 'contains'"
               @click="applyFilter"
             >
               <AppIcon
-                name="lucide:list-filter-plus"
-                :size="11"
+                :name="twilight ? 'lucide:plus' : 'lucide:list-filter-plus'"
+                :size="twilight ? 13 : 11"
               />
               {{ t('添加条件') }}
             </AppButton>
             <IconButton
-              icon="lucide:code"
+              v-if="twilight && page?.sql"
+              icon="lucide:code-xml"
+              :size="14"
+              :title="t('database.viewPageSql')"
+              :aria-pressed="sqlVisible"
+              :class="sqlVisible && 'text-violet bg-raised'"
+              @click="sqlVisible = !sqlVisible"
+            />
+            <IconButton
+              :icon="twilight ? 'lucide:list-filter-plus' : 'lucide:code'"
               :size="12"
               :title="t('WHERE 高级模式')"
               :aria-pressed="whereDraft.open"
@@ -1944,6 +1992,7 @@ watch(
               @click="whereDraft.open = !whereDraft.open"
             />
             <IconButton
+              v-if="!twilight || hasActiveFilter || filterDraft.value || filterDraft.value2 || whereDraft.value"
               icon="lucide:filter-x"
               :size="12"
               :title="t('清除筛选')"
@@ -1955,7 +2004,7 @@ watch(
               "
               @click="clearFilter"
             />
-            <span class="bg-line-soft mx-0.5 h-4 w-px" />
+            <span v-if="!twilight" class="bg-line-soft mx-0.5 h-4 w-px" />
             <IconButton
               icon="lucide:panel-right"
               :size="12"
@@ -1964,6 +2013,7 @@ watch(
               :class="viewerOpen && 'text-violet'"
               @click="viewerOpen = !viewerOpen"
             />
+            <span v-if="twilight" class="bg-line-strong mx-1 h-4 w-px" />
             <AppButton
               v-if="state.detail?.kind === 'table'"
               size="sm"
@@ -1978,11 +2028,12 @@ watch(
             </AppButton>
             <AppButton
               size="sm"
+              :variant="twilight && pendingMutationCount ? 'primary' : 'default'"
               :disabled="!pendingMutationCount || !canInsert"
               @click="requestSave()"
             >
               <AppIcon
-                name="lucide:save"
+                :name="twilight ? 'lucide:check' : 'lucide:save'"
                 :size="11"
               />
               {{ t('提交') }}
@@ -2012,6 +2063,23 @@ watch(
               />
               {{ t('恢复改动') }}
             </AppButton>
+          </div>
+          <div v-if="twilight && sqlVisible && page?.sql" class="database-sql-preview">
+            <span>SQL</span>
+            <DdlCode
+              class="scroll-thin min-w-0 flex-1 overflow-x-auto"
+              :source="page.sql"
+              :kind="databaseKind"
+            />
+            <AppButton size="sm" @click="copyText(page.sql)">
+              <AppIcon name="lucide:copy" :size="12" />{{ t('复制') }}
+            </AppButton>
+            <IconButton
+              icon="lucide:external-link"
+              :size="13"
+              :title="t('发送到查询编辑器')"
+              @click="emit('query', page.sql)"
+            />
           </div>
           <div
             v-if="visibleFilter.filters.length || visibleFilter.whereSql"
@@ -2156,7 +2224,7 @@ watch(
               "
             >
               <colgroup v-if="resized">
-                <col style="width: 36px" />
+                <col :style="{ width: twilight ? '56px' : '36px' }" />
                 <col
                   v-for="(column, columnIndex) in gridColumns"
                   :key="`${column.name}:${columnIndex}`"
@@ -2201,14 +2269,18 @@ watch(
                     @contextmenu.prevent="openColumnMenu($event, column.name)"
                   >
                     <span class="block truncate">
+                      <span
+                        v-if="twilight && numericColumns[columnIndex]"
+                        class="text-txt-4 mr-1.5 text-[9px] font-normal"
+                      >{{ columnTypeLabels[columnIndex] }}</span>
+                      <span>{{ column.name }}</span>
                       <AppIcon
                         v-if="twilight && state.detail.primaryKey.includes(column.name)"
                         name="lucide:key-round"
                         :size="11"
-                        class="text-amber mr-1.5 inline"
+                        class="text-amber ml-1.5 inline"
                         :aria-label="t('主键')"
                       />
-                      <span>{{ column.name }}</span>
                       <AppIcon
                         v-if="displayedQuery?.sort?.column === column.name"
                         :name="
@@ -2232,6 +2304,7 @@ watch(
                         :aria-label="t('已启用标签化显示，右键可修改')"
                       />
                         <span
+                          v-if="!twilight || !numericColumns[columnIndex]"
                           :title="columnTypeLabels[columnIndex]"
                           class="text-txt-4 ml-1.5 text-[9px] font-normal"
                           >{{ columnTypeLabels[columnIndex] }}</span
@@ -2274,6 +2347,7 @@ watch(
                     editing?.row === rowIndex ? editing.column : null
                   "
                   :resized="resized"
+                  :cell-styles="cellStyles"
                   :tags="visibleTagConfigs"
                   :tag-lookups="visibleTagLookups"
                     :selection-left="
@@ -2403,29 +2477,32 @@ watch(
           <footer
             class="database-grid-footer border-line-soft text-txt-3 flex min-h-8 shrink-0 flex-wrap items-center gap-x-1.5 gap-y-1 border-t px-2.5 py-1 text-[10.5px]"
           >
-            <IconButton
-              icon="lucide:chevron-left"
-              :size="12"
-              :title="t('上一页')"
-              :disabled="pageNumber <= 1 || state.pageLoading || state.mutationLoading"
-              @click="goToPage(pageNumber - 1)"
-            />
-            <DatabasePageJump
-              :page="pageNumber"
-              :page-size="Number(pageSizeModel)"
-              :disabled="!page || state.loading || state.pageLoading || state.mutationLoading"
-              @jump="goToPage"
-            />
-            <IconButton
-              icon="lucide:chevron-right"
-              :size="12"
-              :title="t('下一页')"
-              :disabled="!page?.hasMore || state.pageLoading || state.mutationLoading"
-              @click="goToPage(pageNumber + 1)"
-            />
+            <div :class="twilight ? 'database-pagination' : 'contents'">
+              <IconButton
+                icon="lucide:chevron-left"
+                :size="12"
+                :title="t('上一页')"
+                :disabled="pageNumber <= 1 || state.pageLoading || state.mutationLoading"
+                @click="goToPage(pageNumber - 1)"
+              />
+              <DatabasePageJump
+                :page="pageNumber"
+                :total-pages="pageCount"
+                :page-size="Number(pageSizeModel)"
+                :disabled="!page || state.loading || state.pageLoading || state.mutationLoading"
+                @jump="goToPage"
+              />
+              <IconButton
+                icon="lucide:chevron-right"
+                :size="12"
+                :title="t('下一页')"
+                :disabled="!page?.hasMore || state.pageLoading || state.mutationLoading"
+                @click="goToPage(pageNumber + 1)"
+              />
+            </div>
             <div class="w-25">
               <AppSelect
-                icon="lucide:list-ordered"
+                :icon="twilight ? undefined : 'lucide:list-ordered'"
                 v-model="pageSizeModel"
                 :label="t('分页大小')"
                 :disabled="state.pageLoading || state.mutationLoading"
@@ -2446,7 +2523,11 @@ watch(
               @click="calculateCount"
             >
               <span v-if="hasActiveFilter">{{ t('全表') }} · </span>
-              {{
+              <template v-if="twilight && !state.countLoading && state.exactCount === null && estimatedCount != null">
+                {{ t('约 {value0} 行', { value0: estimatedCount.toLocaleString() }) }}
+                <span class="text-accent ml-1">{{ t('精确统计') }}</span>
+              </template>
+              <template v-else>{{
                 state.countLoading
                   ? t('统计中…')
                   : state.exactCount !== null
@@ -2458,7 +2539,7 @@ watch(
                           value0: estimatedCount.toLocaleString(),
                         })
                       : t('统计总行数')
-              }}
+              }}</template>
             </AppButton>
             <span
               v-if="selection.stats.value"
@@ -2493,13 +2574,15 @@ watch(
               v-if="page?.sql"
               variant="bare"
               class="text-txt-4 hover:bg-hover hover:text-txt-2 rounded px-1.5 py-1 font-mono"
-              :title="t('复制本页实际 SQL')"
-              @click="copyText(page.sql)"
+              :title="twilight ? t('database.viewPageSql') : t('复制本页实际 SQL')"
+              :aria-pressed="twilight ? sqlVisible : undefined"
+              @click="twilight ? (sqlVisible = !sqlVisible) : copyText(page.sql)"
             >
+              <AppIcon v-if="twilight" name="lucide:code-xml" :size="13" />
               SQL
             </AppButton>
             <IconButton
-              v-if="page?.sql"
+              v-if="!twilight && page?.sql"
               icon="lucide:external-link"
               :size="11"
               :title="t('发送到查询编辑器')"
@@ -2507,6 +2590,16 @@ watch(
             />
           </footer>
         </template>
+
+        <TwilightTableMetadata
+          v-else-if="twilight"
+          :panel="state.activePanel"
+          :detail="state.detail"
+          :kind="databaseKind"
+          @copy="copyText"
+          @query="emit('query', $event)"
+          @reference="emit('openRelated', { ...$event, filters: [] })"
+        />
 
         <div
           v-else-if="state.activePanel === 'columns'"

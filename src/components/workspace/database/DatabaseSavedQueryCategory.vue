@@ -6,6 +6,7 @@ import AppButton from '@/components/ui/AppButton.vue'
 import AppIcon from '@/components/ui/AppIcon.vue'
 import type { SavedDatabaseQuery } from '@/types/database-query'
 import { cn } from '@/utils/cn'
+import { skinRuntime } from '@/utils/skin-state'
 import DatabaseTreeCollapse from './DatabaseTreeCollapse.vue'
 
 const { t } = useI18n()
@@ -60,6 +61,7 @@ watch(
     tabindex="-1"
     aria-level="2"
     :aria-expanded="state.expanded"
+    :data-empty="!queries.length ? '' : undefined"
     :data-tree-key="`queries:${database}`"
     data-tree-label="Queries"
     @click="state.expanded = !state.expanded"
@@ -77,7 +79,11 @@ watch(
       "
     />
     <AppIcon
-      name="lucide:notebook-tabs"
+      :name="
+        skinRuntime.layout === 'twilight'
+          ? 'lucide:file-code-2'
+          : 'lucide:notebook-tabs'
+      "
       :size="13"
       class="text-cyan"
     />
@@ -143,6 +149,7 @@ watch(
       />
       <span class="min-w-0 flex-1 truncate text-left">{{ query.name }}</span>
       <span
+        v-if="skinRuntime.layout !== 'twilight'"
         class="bg-cyan size-1.25 flex-none rounded-full opacity-70 shadow-[0_0_6px_color-mix(in_oklch,var(--color-cyan)_48%,transparent)]"
         :title="t('已保存')"
       />

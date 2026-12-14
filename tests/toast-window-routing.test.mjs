@@ -1,6 +1,24 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { createPinia } from 'pinia'
 import { dataModule, sourceLoader } from './helpers/source-module.mjs'
+
+test('Toast 只保留正在显示的提示，关闭后不留历史或未读计数', async () => {
+  const load = sourceLoader({
+    '@/composables/useSettings': dataModule(
+      'export const settingsSnapshot = () => ({ notifyErrors: true, notificationSound: false })'
+    ),
+    '@/utils/sound': dataModule('export function playNotificationSound() {}'),
+  })
+  const { useNotificationsStore } = await load('src/stores/notifications.ts')
+  const store = useNotificationsStore(createPinia())
+  const id = store.show('success', { title: '已保存', duration: 0 })
+  assert.equal(store.items[0].title, '已保存')
+  store.dismiss(id)
+  assert.equal(store.items.length, 0)
+  assert.ok(!('notifications' in store))
+  assert.ok(!('unreadCount' in store))
+})
 
 test('原生子窗口 Toast 统一转发到主窗口', async () => {
   const calls = []
@@ -20,8 +38,6 @@ test('原生子窗口 Toast 统一转发到主窗口', async () => {
     '@/stores/notifications': dataModule(`
       export const useNotificationsStore = () => ({
         items: [],
-        notifications: [],
-        unreadCount: 0,
         show: (...args) => {
           globalThis.toastWindowTest.calls.push(args)
           return 'local-toast'
@@ -30,8 +46,6 @@ test('原生子窗口 Toast 统一转发到主窗口', async () => {
         clear() {},
         pause() {},
         resume() {},
-        markAllRead() {},
-        clearNotifications() {},
       })
     `),
     '@/utils/window': dataModule('export const IS_TAURI = true'),

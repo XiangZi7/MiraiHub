@@ -1,5 +1,13 @@
 <script setup lang="ts">
-import { computed, onScopeDispose, reactive, toRefs, watch } from 'vue'
+import {
+  computed,
+  onMounted,
+  onScopeDispose,
+  reactive,
+  shallowRef,
+  toRefs,
+  watch,
+} from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import { containerAction, listContainers } from '@/api/docker'
@@ -13,6 +21,12 @@ import AppSelect from '@/components/ui/AppSelect.vue'
 import IconButton from '@/components/ui/IconButton.vue'
 import SearchField from '@/components/ui/SearchField.vue'
 import ContainerStatusChip from '@/pages/docker/components/container-status-chip.vue'
+import ContainerPorts from '@/pages/docker/components/container-ports.vue'
+import ContainerInspector from '@/pages/docker/components/container-inspector.vue'
+import {
+  resetDockerFilters,
+  useDockerFilters,
+} from '@/pages/docker/use-docker-filters'
 import { toast } from '@/composables/useToast'
 import { useConnectionsStore } from '@/stores/connections'
 import { endpointOf, isDockerConnection } from '@/types/connection'
@@ -51,6 +65,19 @@ const actions = [
 
 const { t, locale } = useI18n()
 const twilight = computed(() => skinRuntime.layout === 'twilight')
+const route = useRoute()
+const filters = useDockerFilters()
+const titleTarget = shallowRef<HTMLElement | null>(null)
+/** 独立预览没有工作区标题栏，主机选择器留在工具栏内。 */
+function syncTitleTarget(): void {
+  titleTarget.value =
+    twilight.value && typeof document !== 'undefined'
+      ? document.getElementById('twilight-docker-title')
+      : null
+}
+onMounted(syncTitleTarget)
+// KeepAlive 下再次进入 Docker 时，工作区已经重新创建标题栏锚点。
+watch([twilight, () => route.name], syncTitleTarget, { flush: 'post' })
 const statusFilters = {
   all: '全部',
   running: '运行中',
@@ -66,7 +93,6 @@ const dataColumns = [
   { name: 'ports', label: '端口', minRem: 5.5, grouped: 0.24, flat: 0.28 },
 ] as const
 type ColumnName = (typeof dataColumns)[number]['name'] | 'actions'
-const route = useRoute()
 const router = useRouter()
 const connections = useConnectionsStore()
 const profiles = computed(() => connections.items.filter(isDockerConnection))
@@ -102,8 +128,8 @@ const state = reactive({
   // 只显示不健康、重启中、已退出或失效的容器。
   issuesOnly: false,
   // 暮光工具栏的分段选择与搜索词独立保存，切回原主题不会留下隐藏的筛选条件。
-  statusFilter: 'all' as keyof typeof statusFilters,
   query: '',
+  inspectedId: '',
   // 折叠状态仅属于当前端点；空字符串代表独立容器组。
   collapsedProjects: new Set<string>(),
   // 首次打开按引擎返回的顺序展示，点击表头后按所选列排序。
@@ -128,14 +154,34 @@ const collator = computed(
 const hasProjects = computed(() =>
   state.containers.some(container => container.composeProject)
 )
-const grouped = computed(() => state.groupProjects && hasProjects.value)
+const grouped = computed(
+  () => state.groupProjects && (twilight.value || hasProjects.value)
+)
+const inspected = computed(() =>
+  twilight.value && !state.failed
+    ? state.containers.find(item => item.id === state.inspectedId)
+    : undefined
+)
+// 按原型比例把剩余宽度分给名称、镜像与端口，列宽仍可手动调整。
+const twilightWidths = {
+  name: 'max(242px, calc((100cqw - 460px) * 1.5 / 4.25 + 12px))',
+  composeService: '120px',
+  image: 'max(190px, calc((100cqw - 460px) * 1.25 / 4.25))',
+  status: '176px',
+  ports: 'max(220px, calc((100cqw - 460px) * 1.5 / 4.25))',
+}
 const columns = computed(() => [
   ...dataColumns
-    .filter(column => grouped.value || column.name !== 'composeService')
+    .filter(
+      column =>
+        twilight.value || grouped.value || column.name !== 'composeService'
+    )
     .map(column => ({
       name: column.name,
       label: t(column.label),
-      width: `max(${column.minRem}rem, calc((100cqw - var(--docker-actions-width) - 2px) * ${grouped.value ? column.grouped : column.flat}))`,
+      width: twilight.value
+        ? twilightWidths[column.name]
+        : `max(${column.minRem}rem, calc((100cqw - var(--docker-actions-width) - 2px) * ${grouped.value ? column.grouped : column.flat}))`,
     })),
   {
     name: 'actions' as const,
@@ -161,20 +207,44 @@ const containersByStatus = computed(() => ({
   stopped: state.containers.filter(item => item.state === 'exited'),
 }))
 
+// 侧栏和工具栏共享当前连接的筛选与计数，搜索不会改写主机总数。
+watch(containersByStatus, lists => {
+  const projects = new Map<string, number>()
+  for (const item of lists.all) {
+    const key = item.composeProject ?? ''
+    projects.set(key, (projects.get(key) ?? 0) + 1)
+  }
+  filters.projects = Array.from(projects, ([key, count]) => ({ key, count }))
+  for (const key of Object.keys(lists) as (keyof typeof lists)[]) {
+    filters.counts[key] = lists[key].length
+  }
+  if (filters.project !== null && !projects.has(filters.project))
+    filters.project = null
+  if (state.inspectedId && !inspected.value) state.inspectedId = ''
+})
+
 // 只对当前视图筛选，排序、分组与容器操作继续使用原始记录。
 const visibleContainers = computed(() => {
   if (!twilight.value)
     return state.issuesOnly
       ? state.containers.filter(needsAttention)
       : state.containers
-  const list = containersByStatus.value[state.statusFilter]
+  const list = containersByStatus.value[filters.statusFilter]
   const query = state.query.trim().toLowerCase()
-  if (!query) return list
-  return list.filter(item =>
-    [item.name, item.image, item.id, item.composeService].some(value =>
-      value?.toLowerCase().includes(query)
+  if (!query && filters.project === null) return list
+  return list.filter(item => {
+    if (
+      filters.project !== null &&
+      (item.composeProject ?? '') !== filters.project
     )
-  )
+      return false
+    return (
+      !query ||
+      [item.name, item.image, item.id, item.composeService].some(value =>
+        value?.toLowerCase().includes(query)
+      )
+    )
+  })
 })
 
 // 按连接和容器标记执行中的操作，在当前筛选结果上排序。
@@ -184,7 +254,8 @@ const rows = computed(() => {
     activeAction: state.pending.get(`${profile.value?.id}/${container.id}`),
   }))
   const key = state.sortBy
-  if (!key || (key === 'composeService' && !grouped.value)) return items
+  if (!key || (key === 'composeService' && !grouped.value && !twilight.value))
+    return items
   const value = (row: DockerContainer) =>
     key === 'status' ? row.status || row.state : (row[key] ?? '')
   return items.sort(
@@ -197,14 +268,15 @@ const rows = computed(() => {
 /** 从空结果恢复所有容器，只重置当前主题可见的筛选项。 */
 function clearFilters(): void {
   if (twilight.value) {
-    state.statusFilter = 'all'
+    filters.statusFilter = 'all'
+    filters.project = null
     state.query = ''
   } else state.issuesOnly = false
 }
 
 /** 用官方项目标签划分行组；分组顺序独立于表头排序，独立容器总在项目之后。 */
 const groups = computed(() => {
-  if (!grouped.value) return [{ project: '', rows: rows.value }]
+  if (!grouped.value) return [{ project: '', rows: rows.value, issues: 0 }]
   const byProject = new Map<string, typeof rows.value>()
   for (const row of rows.value) {
     const project = row.container.composeProject ?? ''
@@ -212,13 +284,17 @@ const groups = computed(() => {
     if (members) members.push(row)
     else byProject.set(project, [row])
   }
-  return Array.from(byProject, ([project, rows]) => ({ project, rows })).sort(
-    (a, b) => {
-      if (!a.project) return 1
-      if (!b.project) return -1
-      return collator.value.compare(a.project, b.project)
-    }
-  )
+  return Array.from(byProject, ([project, rows]) => ({
+    project,
+    rows,
+    issues: twilight.value
+      ? rows.filter(row => needsAttention(row.container)).length
+      : 0,
+  })).sort((a, b) => {
+    if (!a.project) return 1
+    if (!b.project) return -1
+    return twilight.value ? 0 : collator.value.compare(a.project, b.project)
+  })
 })
 
 /** 只改变所选项目的可见性，保留容器操作与引擎返回的行。 */
@@ -254,9 +330,11 @@ async function refresh(): Promise<void> {
     const rows = await listContainers(selected.settings)
     if (current !== listRequest || scope.value !== target) return
     state.containers = rows
+    filters.activeHostId = selected.id
   } catch (error) {
     if (current !== listRequest || scope.value !== target) return
     state.failed = true
+    filters.activeHostId = ''
     toast.error({
       title: t('无法读取 Docker 容器'),
       description: errorMessage(error),
@@ -311,6 +389,33 @@ async function runAction(
   }
 }
 
+/** 暮光单击行显示引擎清单摘要，完整详情与日志仍由专用原生窗口读取。 */
+function toggleInspector(id: string): void {
+  if (twilight.value) state.inspectedId = state.inspectedId === id ? '' : id
+}
+
+/** 对于同一行，暮光仅显示适用的启停操作和重启。 */
+function rowActions(container: DockerContainer) {
+  return twilight.value
+    ? [supportsAction(container, 'start') ? actions[0] : actions[1], actions[2]]
+    : actions
+}
+
+/** 详情栏使用与对应行完全相同的动作校验和锁。 */
+function runInspectedAction(id: DockerContainerAction): void {
+  const action = actions.find(action => action.id === id)
+  if (inspected.value && action) void runAction(inspected.value, action)
+}
+
+/** 容器镜像兼容注册表端口和短摘要，悬停仍显示完整值。 */
+function imageParts(image: string): string[] {
+  if (image.startsWith('sha256:')) return ['sha256:', image.slice(7, 19) + '…']
+  const tag = image.lastIndexOf(':')
+  return tag > image.lastIndexOf('/')
+    ? [image.slice(0, tag), image.slice(tag)]
+    : [image, '']
+}
+
 /** 在现有原生窗口框架中打开对应容器的日志或详情，列表保持当前位置。 */
 async function openContainer(
   container: DockerContainer,
@@ -334,6 +439,9 @@ async function openContainer(
 watch(
   scope,
   () => {
+    resetDockerFilters()
+    state.inspectedId = ''
+    state.query = ''
     state.containers = []
     state.collapsedProjects.clear()
     void refresh()
@@ -341,6 +449,7 @@ watch(
   { immediate: true }
 )
 onScopeDispose(() => {
+  resetDockerFilters()
   disposed = true
   listRequest++
 })
@@ -358,7 +467,7 @@ onScopeDispose(() => {
       >
         <!-- 工作区图标与标题。 -->
         <div
-          v-if="!twilight || !profile"
+          v-if="!twilight || (!titleTarget && !profile)"
           class="mr-auto flex shrink-0 items-center gap-2"
         >
           <span
@@ -388,22 +497,39 @@ onScopeDispose(() => {
           <AppSegmentGroup
             role="group"
             :aria-label="t('容器状态')"
-            class="docker-filters scroll-none mr-auto flex max-w-full overflow-x-auto"
+            class="docker-filters scroll-none flex max-w-full overflow-x-auto"
           >
             <!-- 状态筛选按钮与计数对应，也支持键盘操作。 -->
             <AppButton
               v-for="(label, key) in statusFilters"
               :key="key"
               variant="bare"
-              :aria-pressed="state.statusFilter === key"
-              @click="state.statusFilter = key"
+              :disabled="!profile"
+              :aria-pressed="filters.statusFilter === key"
+              @click="filters.statusFilter = key"
             >
               {{ t(label) }}
               <span>{{ containersByStatus[key].length }}</span>
             </AppButton>
           </AppSegmentGroup>
+          <button
+            v-if="filters.project !== null"
+            class="bg-accent/15 text-accent flex h-6 min-w-0 items-center gap-1 rounded-full pr-1.5 pl-2.5 text-[11px] font-medium"
+            :title="t('清除筛选')"
+            @click="filters.project = null"
+          >
+            <span class="max-w-32 truncate">{{
+              filters.project || t('独立容器')
+            }}</span>
+            <AppIcon
+              name="lucide:x"
+              :size="11"
+            />
+          </button>
+          <div class="flex-1" />
           <!-- 容器搜索框支持名称、镜像、服务与容器 ID。 -->
           <SearchField
+            v-if="profile"
             v-model="state.query"
             icon="lucide:search"
             class="w-[clamp(140px,17vw,230px)]"
@@ -413,19 +539,20 @@ onScopeDispose(() => {
         </template>
         <!-- 项目分组与状态筛选均作用于当前列表，切换时不重新请求引擎。 -->
         <div
-          v-if="profile && (!twilight || hasProjects)"
+          v-if="profile || titleTarget"
           role="group"
           :aria-label="t('容器视图')"
           class="docker-options bg-panel border-line-soft flex shrink-0 items-center gap-0.5 rounded-lg border p-0.5"
         >
           <AppButton
-            v-if="hasProjects"
+            v-if="twilight || hasProjects"
             variant="ghost"
             size="sm"
             class="aria-pressed:bg-accent/15 aria-pressed:text-accent shrink-0 gap-1.5 focus-visible:z-10"
             :title="t('按 Compose 项目分组')"
             :aria-label="t('按 Compose 项目分组')"
             :aria-pressed="groupProjects"
+            :disabled="!profile"
             @click="groupProjects = !groupProjects"
           >
             <AppIcon
@@ -454,8 +581,39 @@ onScopeDispose(() => {
           </AppButton>
         </div>
         <!-- 连接选择器只展示独立保存的 Docker 配置。 -->
+        <Teleport
+          v-if="titleTarget"
+          :to="titleTarget"
+        >
+          <div class="docker-title flex min-w-0 items-center gap-2.5">
+            <span
+              class="twilight-tile grid size-[22px] shrink-0 place-items-center text-white"
+            >
+              <AppIcon
+                name="lucide:container"
+                :size="13"
+              />
+            </span>
+            <h2 class="shrink-0 text-[15px] font-semibold">
+              {{ t('Docker 容器') }}
+            </h2>
+            <span class="docker-count">{{ containers.length }}</span>
+            <AppSelect
+              v-if="profileOptions.length"
+              :model-value="profile?.id ?? ''"
+              :options="profileOptions"
+              :label="t('Docker 连接')"
+              :placeholder="t('选择 Docker 连接')"
+              icon="lucide:server"
+              compact
+              hide-label
+              class="docker-selector min-w-0"
+              @update:model-value="selectProfile"
+            />
+          </div>
+        </Teleport>
         <AppSelect
-          v-if="profileOptions.length"
+          v-else-if="profileOptions.length"
           :model-value="profile?.id ?? ''"
           :options="profileOptions"
           :label="t('Docker 连接')"
@@ -495,8 +653,8 @@ onScopeDispose(() => {
         <!-- 提示选择已有 Docker 配置，或在首次使用时新建。 -->
         <AppEmptyState
           v-else-if="!profile"
-          icon="lucide:container"
-          class="m-auto"
+          :icon="twilight ? 'lucide:boxes' : 'lucide:container'"
+          class="docker-filter-empty m-auto"
           :title="
             profileOptions.length
               ? t('选择 Docker 连接以查看容器')
@@ -528,18 +686,18 @@ onScopeDispose(() => {
         <!-- 显示已经连接但尚未创建容器的状态。 -->
         <AppEmptyState
           v-else-if="!containers.length"
-          icon="lucide:container"
+          :icon="twilight ? 'lucide:boxes' : 'lucide:container'"
           :title="t('此主机上没有 Docker 容器')"
-          class="m-auto"
+          class="docker-filter-empty m-auto"
         />
         <!-- 容器列表筛选为空时，提供快捷的复位操作。 -->
         <AppEmptyState
           v-else-if="!rows.length"
-          icon="lucide:list-filter"
+          :icon="twilight ? 'lucide:boxes' : 'lucide:list-filter'"
           :title="
             twilight ? t('没有符合条件的容器') : t('没有异常或已退出的容器')
           "
-          class="m-auto"
+          class="docker-filter-empty m-auto"
         >
           <!-- 重置当前视图的状态与搜索筛选。 -->
           <AppButton
@@ -581,23 +739,33 @@ onScopeDispose(() => {
                   >
                     <AppIcon
                       :name="
-                        collapsedProjects.has(group.project)
+                        twilight || collapsedProjects.has(group.project)
                           ? 'lucide:chevron-right'
                           : 'lucide:chevron-down'
                       "
                       :size="12"
+                      :class="
+                        twilight &&
+                        !collapsedProjects.has(group.project) &&
+                        'rotate-90'
+                      "
                     />
                     <AppIcon
                       :name="
-                        group.project ? 'lucide:layers' : 'lucide:container'
+                        group.project
+                          ? 'lucide:layers'
+                          : twilight
+                            ? 'lucide:boxes'
+                            : 'lucide:container'
                       "
                       :size="14"
+                      :class="{ 'is-standalone': !group.project }"
                     />
                     <span class="truncate">{{
                       group.project || t('独立容器')
                     }}</span>
                     <span
-                      class="bg-card text-txt-2 border-line-soft rounded-full border px-1.5 text-[10px] leading-4 tabular-nums"
+                      class="docker-count bg-card text-txt-2 border-line-soft rounded-full border px-1.5 text-[10px] leading-4 tabular-nums"
                       >{{ group.rows.length }}</span
                     >
                     <span
@@ -615,6 +783,13 @@ onScopeDispose(() => {
                         dot-only
                       />
                     </span>
+                    <span
+                      v-if="group.issues"
+                      class="text-orange ml-1 shrink-0 text-[11px] font-medium"
+                    >
+                      {{ group.issues }} {{ locale === 'zh-CN' ? '个' : ''
+                      }}{{ t('需关注') }}
+                    </span>
                   </AppButton>
                 </th>
               </tr>
@@ -625,6 +800,13 @@ onScopeDispose(() => {
                   v-for="{ container, activeAction } in group.rows"
                   :key="container.id"
                   class="border-line-soft even:bg-panel/40 hover:bg-hover/60 focus-within:bg-hover/60 border-b"
+                  :tabindex="twilight ? 0 : undefined"
+                  :aria-expanded="
+                    twilight ? inspected?.id === container.id : undefined
+                  "
+                  @click="toggleInspector(container.id)"
+                  @keydown.enter.self.prevent="toggleInspector(container.id)"
+                  @keydown.space.self.prevent="toggleInspector(container.id)"
                   @dblclick="openContainer(container, 'details')"
                 >
                   <th
@@ -642,7 +824,7 @@ onScopeDispose(() => {
                     {{ container.name }}
                   </th>
                   <td
-                    v-if="grouped"
+                    v-if="twilight || grouped"
                     class="border-line-soft border-r px-3 py-2 font-mono wrap-anywhere"
                   >
                     {{
@@ -654,11 +836,27 @@ onScopeDispose(() => {
                     class="docker-image border-line-soft border-r px-3 py-2 font-mono wrap-anywhere"
                     :title="twilight ? container.image : undefined"
                   >
-                    {{ container.image }}
+                    <template v-if="twilight">
+                      <span
+                        v-for="(part, index) in imageParts(container.image)"
+                        :key="index"
+                        :class="
+                          container.image.startsWith('sha256:')
+                            ? [
+                                'font-mono text-[10.5px]',
+                                index ? 'text-txt-2' : 'text-txt-3',
+                              ]
+                            : index > 0 && 'text-txt-3'
+                        "
+                        >{{ part }}</span
+                      >
+                    </template>
+                    <template v-else>{{ container.image }}</template>
                   </td>
                   <td class="border-line-soft border-r px-3 py-2 wrap-anywhere">
                     <!-- 容器状态标签显示引擎状态和健康结果。 -->
                     <ContainerStatusChip
+                      :detailed="twilight"
                       :state="container.state"
                       :label="container.status || container.state"
                     />
@@ -666,15 +864,15 @@ onScopeDispose(() => {
                   <td
                     class="border-line-soft border-r px-3 py-2 font-mono wrap-anywhere"
                   >
-                    <span
-                      v-if="twilight && container.ports"
-                      class="bg-hover text-txt-2 inline-block rounded-md px-1.5 py-1 text-[10.5px]"
-                      >{{ container.ports }}</span
-                    >
+                    <ContainerPorts
+                      v-if="twilight"
+                      :ports="container.ports"
+                    />
                     <template v-else>{{ container.ports || '—' }}</template>
                   </td>
                   <td
                     class="px-1 py-1"
+                    @click.stop
                     @dblclick.stop
                   >
                     <!-- 行内操作组根据容器状态启用按钮，执行中的容器独立显示进度。 -->
@@ -682,7 +880,7 @@ onScopeDispose(() => {
                       class="docker-actions @container/row-actions flex flex-wrap items-center gap-0.5"
                     >
                       <AppButton
-                        v-for="action in actions"
+                        v-for="action in rowActions(container)"
                         :key="action.id"
                         variant="ghost"
                         class="h-7 min-w-6 shrink-0 gap-1 px-1 py-1 text-[11px] whitespace-nowrap"
@@ -766,6 +964,22 @@ onScopeDispose(() => {
         </AppDataTable>
       </div>
     </section>
+    <!-- 摘要由当前清单直接生成，切换连接后随旧清单卸载。 -->
+    <Transition name="docker-inspector">
+      <ContainerInspector
+        v-if="inspected"
+        :container="inspected"
+        :actions="rowActions(inspected)"
+        :disabled="
+          loading ||
+          !supportsAction(inspected, 'restart') ||
+          state.pending.has(`${profile?.id}/${inspected.id}`)
+        "
+        @action="runInspectedAction"
+        @open="inspected && openContainer(inspected, $event)"
+        @close="state.inspectedId = ''"
+      />
+    </Transition>
   </main>
 </template>
 

@@ -9,15 +9,20 @@ import type { TabItem } from '@/components/ui/TabBar.vue'
 import type { ContextMenuItem } from '@/types/context-menu'
 import type { WorkspaceTab } from '@/stores/workspace'
 
+interface DatabaseTabItem extends TabItem {
+  table?: { name: string; schema: string }
+}
+
 export interface WorkspaceViewTab extends WorkspaceTab {
   contentId?: string
   label?: string
   icon?: string
   tooltip?: TabItem['tooltip']
+  table?: DatabaseTabItem['table']
 }
 
 export interface DatabaseWorkspaceTabs {
-  tabs: () => readonly TabItem[]
+  tabs: () => readonly DatabaseTabItem[]
   activeId: () => string
   select: (id: string) => void
   add: () => void
@@ -93,6 +98,7 @@ export function workspaceViewTabs(
       label: tab.label,
       icon: tab.icon,
       tooltip: tab.tooltip,
+      table: tab.table,
     })),
   ])
 }

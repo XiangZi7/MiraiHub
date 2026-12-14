@@ -31,6 +31,7 @@ const props = defineProps<{
   /** 显示用的行号，已含分页偏移。 */
   number: number
   columns: ReadonlyArray<DatabaseQueryColumn>
+  cellStyles?: readonly string[]
   canEdit: boolean
   deleted: boolean
   /** 本行是刚提交成功的改动/新增行，播放一次提交高亮。 */
@@ -85,6 +86,34 @@ interface CellView {
   text: string
   edited: boolean
   tag: { label: string; color: string; variant: ColumnTagStyle } | null
+}
+
+/** 只标记含义明确的日志列，显示、复制和编辑始终使用原值。 */
+function logStyle(name: string | undefined, value: string): string | undefined {
+  switch (name) {
+    case 'level':
+    case 'log_level':
+      if (/^(ERROR|WARN|INFO|DEBUG)$/i.test(value))
+        return `log-level log-${value.toLowerCase()}`
+      break
+    case 'method':
+    case 'http_method':
+      if (/^(GET|POST|PUT|PATCH|DELETE)$/i.test(value))
+        return `log-method log-${value.toLowerCase()}`
+      break
+    case 'status_code':
+    case 'http_status':
+      if (/^[1-5]\d{2}$/.test(value)) return `log-status log-${value[0]}xx`
+      break
+    case 'duration_ms':
+      if (Number(value) >= 5000) return 'log-error font-semibold'
+      if (Number(value) >= 1000) return 'log-warn'
+      break
+    case 'id':
+    case 'created_at':
+    case 'updated_at':
+      return 'text-txt-2 tabular-nums'
+  }
 }
 
 const editable = computed(() => props.canEdit && !props.deleted)
@@ -207,6 +236,7 @@ const cells = computed<CellView[]>(() =>
         <span
           v-else
           class="truncate"
+          :class="cellStyles && logStyle(cellStyles[columnIndex], cell.text)"
           >{{ cell.text }}</span
         >
         <button

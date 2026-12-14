@@ -13,6 +13,7 @@ import {
   type RestoreMode,
 } from '@/utils/connection-backup'
 import { useSettings } from '@/composables/useSettings'
+import { skinRuntime } from '@/utils/skin-state'
 import { IS_TAURI } from '@/utils/window'
 import AppButton from '@/components/ui/AppButton.vue'
 import AppCheckbox from '@/components/ui/AppCheckbox.vue'
@@ -176,16 +177,21 @@ function apply(): void {
 }
 </script>
 <template>
-  <section class="backup-settings">
-    <h2>
-      <AppIcon
-        name="lucide:archive-restore"
-        :size="20"
-      />{{ t('连接备份与恢复') }}
-    </h2>
-    <p class="muted">
-      {{ t('备份连接、分组和标签。AI 配置、私钥文件、查询历史不包含在内。') }}
-    </p>
+  <section
+    class="backup-settings"
+    :aria-label="t('连接备份与恢复')"
+  >
+    <template v-if="skinRuntime.layout !== 'twilight'">
+      <h2>
+        <AppIcon
+          name="lucide:archive-restore"
+          :size="20"
+        />{{ t('连接备份与恢复') }}
+      </h2>
+      <p class="muted">
+        {{ t('备份连接、分组和标签。AI 配置、私钥文件、查询历史不包含在内。') }}
+      </p>
+    </template>
     <p
       v-if="!IS_TAURI"
       class="muted"

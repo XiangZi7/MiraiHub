@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n'
+import { skinRuntime } from '@/utils/skin-state'
 
 import {
   computed,
@@ -155,6 +156,7 @@ const emit = defineEmits<{
 }>()
 
 const databaseContainer = useTemplateRef<HTMLElement>('databaseContainer')
+const browserCollapsed = shallowRef(false)
 const historyTrigger = shallowRef<HTMLElement | null>(null)
 const {
   width: sidebarWidth,
@@ -183,7 +185,9 @@ const {
   'database',
   () => props.connection?.id,
   () =>
-    !agentState.agentOpen || agentState.agentSplit ? sidebarWidth.value + 2 : 0
+    (!agentState.agentOpen || agentState.agentSplit) && !browserHidden.value
+      ? sidebarWidth.value + 2
+      : 0
 )
 /** 从当前数据库功能栏打开或收起 AI 面板，首次打开时使用分栏布局。 */
 function toggleAgent(): void {
@@ -495,6 +499,17 @@ const displayedTabId = computed(() =>
 const activeTab = computed(() =>
   queryState.tabs.find(tab => tab.id === displayedTabId.value)
 )
+// 只有表格页有展开入口，回到查询或总览时应始终能访问对象树。
+const browserHidden = computed(() => {
+  const tab = activeTab.value
+  return (
+    skinRuntime.layout === 'twilight' &&
+    browserCollapsed.value &&
+    connected.value &&
+    tab?.kind === 'object' &&
+    (tab.object.kind === 'table' || tab.object.kind === 'view')
+  )
+})
 const activeQuery = computed(() =>
   activeTab.value?.kind === 'query' ? activeTab.value : undefined
 )
@@ -909,6 +924,10 @@ registerDatabaseWorkspaceTabs(props.connection?.id, {
       closable: tab.closable,
       label: tabLabel(tab) + (dirtyObjectIds.has(tab.id) ? ' •' : ''),
       tooltip: tabTooltip(tab),
+      table:
+        tab.kind === 'object' && tab.object.kind === 'table'
+          ? { name: tab.object.name, schema: tab.object.schema }
+          : undefined,
     })),
   activeId: () => queryState.activeId,
   select: id => {
@@ -2116,7 +2135,7 @@ registerDatabaseCommandSource(
         <DatabaseObjectTree
           ref="objectTree"
           :key="sessionId"
-          v-show="!agentOpen || agentSplit"
+          v-show="!browserHidden && (!agentOpen || agentSplit)"
           :style="sidebarStyle"
           :database-name="databaseName"
           :connection-name="connection?.name"
@@ -2187,7 +2206,7 @@ registerDatabaseCommandSource(
           @document-object="openDatabaseDoc"
         />
         <AppResizeHandle
-          v-show="!agentOpen || agentSplit"
+          v-show="!browserHidden && (!agentOpen || agentSplit)"
           v-model="sidebarWidth"
           pane-side="left"
           :min="sidebarMin"
@@ -2337,6 +2356,14 @@ registerDatabaseCommandSource(
                 @query="openQuery"
                 @dirty="value => setObjectDirty(tab.id, value)"
               >
+                <template #navigator>
+                  <IconButton
+                    icon="lucide:panel-left"
+                    :title="browserHidden ? t('显示对象浏览器') : t('隐藏对象浏览器')"
+                    :aria-expanded="!browserHidden"
+                    @click="browserCollapsed = !browserCollapsed"
+                  />
+                </template>
                 <template #toolbar>
                   <DatabaseActions :tab="tab" />
                 </template>

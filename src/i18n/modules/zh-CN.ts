@@ -97,7 +97,6 @@ export default {
   Transferring: '传输中',
   Uploading: '上传中',
   'Remote server': '远端服务器',
-  'notification.unread': '通知 ({count} 条未读)',
   'notification.dismiss': '关闭{tone}通知',
   Tables: '表',
   Connected: '已连接',

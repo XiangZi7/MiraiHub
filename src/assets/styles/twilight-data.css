@@ -16,16 +16,19 @@
 
   /* 对象浏览器 */
   .database-tree {
+    container: database-tree / inline-size;
     background: var(--fill-1);
     border-color: var(--sep);
   }
 
   .database-tree-toolbar {
     position: relative;
+    display: grid;
+    grid-template-columns: 24px minmax(0, 1fr) 24px 24px;
+    grid-template-rows: 46px 40px;
     height: auto;
-    flex-wrap: wrap;
-    row-gap: 16px;
-    padding-block: 8px;
+    gap: 0 8px;
+    padding-inline: 12px 6px;
     border: 0;
 
     &::after {
@@ -37,65 +40,166 @@
     }
 
     .field {
-      order: 1;
-      flex-basis: 100%;
+      grid-area: 2 / 1 / 3 / -1;
       height: 24px;
-      padding-inline: 8px;
+      margin-inline: -4px 2px;
+      padding-inline: 8px 32px;
+      border: 0;
       background: var(--fill-1);
+      box-shadow: inset 0 0 0 0.5px var(--sep);
       animation: none;
+      cursor: text;
+      transition:
+        background-color 150ms,
+        box-shadow 150ms;
+
+      > svg {
+        width: 12px;
+        height: 12px;
+        color: var(--label-3);
+      }
+
+      input {
+        min-width: 0;
+        font-size: 12px;
+      }
+
+      input::placeholder {
+        color: var(--label-3);
+      }
+
+      &:focus-within {
+        background: var(--control);
+        box-shadow:
+          0 0 0 3px color-mix(in srgb, var(--accent) 28%, transparent),
+          inset 0 0 0 0.5px var(--accent);
+      }
+
     }
 
     .icon-btn {
       width: 24px;
       height: 24px;
+      border-radius: 6px;
+    }
+
+    .database-tree-create {
+      order: 1;
+    }
+
+    .database-tree-query {
+      position: absolute;
+      right: 9px;
+      bottom: 9px;
+      width: 22px;
+      height: 22px;
+      color: var(--label-3);
+    }
+
+    .database-tree-clear {
+      position: absolute;
+      right: 16px;
+      bottom: 13px;
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      background: var(--label-3);
+      color: white;
+
+      &:hover {
+        background: var(--label-2);
+      }
     }
   }
 
   .database-tree-icon {
     width: 24px;
     height: 24px;
+    margin: 0;
     padding: 5px;
+    stroke-width: 2.1;
     color: white;
     background: linear-gradient(#4fb3dc, #1b7aa6);
     border-radius: 6px;
     box-shadow:
-      inset 0 1px 0 #ffffff38,
-      0 1px 2px #0002;
+      inset 0 0.5px 0 rgb(255 255 255 / 35%),
+      0 0.5px 1.5px rgb(0 0 0 / 28%);
   }
 
   .database-tree-title {
+    padding: 0;
     color: var(--label);
+    font-size: 12px;
     font-weight: 600;
-    line-height: 15px;
+    line-height: 1.25;
+
+    > span {
+      color: var(--label-3);
+    }
+  }
+
+  @container database-tree (width < 220px) {
+    .database-tree-toolbar {
+      column-gap: 4px;
+    }
+  }
+
+  @container database-tree (width < 175px) {
+    .database-tree-toolbar {
+      grid-template-columns: minmax(0, 1fr) 24px 24px;
+    }
+
+    .database-tree-icon {
+      display: none;
+    }
   }
 
   .database-tree [role='tree'] {
-    padding-top: 0;
+    padding: 0 6px 12px;
 
     [role='treeitem'] {
+      display: flex;
       height: 26px;
+      gap: 6px;
       padding-right: 8px;
       color: var(--label);
       border-radius: 6px;
+      font-size: 12px;
+      text-align: left;
+      transition-duration: 100ms;
 
       &:hover {
         background: var(--fill-1);
       }
 
-      > svg:nth-child(2) {
+      > svg:nth-child(2),
+      &[aria-level='4'] > svg {
         width: 14px;
         height: 14px;
       }
 
       > span.text-txt-4 {
+        flex-shrink: 0;
         font-size: 10.5px;
         color: var(--label-3);
         font-variant-numeric: tabular-nums;
       }
     }
 
+    [role='treeitem']:not([aria-level='4']) > :first-child {
+      width: 12px;
+      height: 11px;
+      color: var(--label-3);
+      transition-timing-function: cubic-bezier(0.32, 0.72, 0, 1);
+      transition-duration: 200ms;
+    }
+
     [aria-level='1'] {
       padding-left: 4px;
+      > svg:nth-child(2) {
+        color: var(--label-2);
+      }
+
       &[aria-selected='true'] {
         font-weight: 600;
         > svg:nth-child(2) {
@@ -106,6 +210,19 @@
 
     [aria-level='2'] {
       padding-left: 18px;
+      &[data-empty]:not(:hover, :focus-visible, [aria-expanded='true'])
+        > svg:first-child {
+        opacity: 0;
+      }
+      > span:not(.ml-auto) {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .text-blue {
+        color: var(--sys-blue);
+      }
       .text-accent {
         color: var(--sys-purple);
       }
@@ -122,13 +239,19 @@
 
     [aria-level='3'] {
       padding-left: 32px;
+
+      /* 字段展开入口只在交互时出现，表名与其他对象始终对齐。 */
+      &:not(:hover, :focus-visible, [aria-expanded='true']) > svg:first-child {
+        opacity: 0;
+      }
+
       > svg {
         color: var(--label-3);
       }
 
       &[aria-selected='true'] {
-        background: var(--color-accent);
-        color: white;
+        background: var(--accent);
+        color: var(--on-accent);
         > svg,
         > span.text-txt-4 {
           color: inherit;
@@ -137,6 +260,11 @@
           opacity: 0.75;
         }
       }
+    }
+
+    [aria-level='4'] {
+      padding-left: 64px;
+      color: var(--label-2);
     }
   }
 
@@ -153,6 +281,7 @@
   }
 
   .database-table-view > header {
+    padding-inline: 8px 12px;
     flex-wrap: nowrap;
     overflow-x: auto;
     scrollbar-width: thin;
@@ -160,19 +289,58 @@
     > :is(.btn, [role='group']) {
       flex-shrink: 0;
     }
+    > .icon-btn {
+      flex: none;
+      width: 28px;
+      height: 28px;
+    }
   }
 
   .database-table-title {
     display: none;
-    margin-right: 8px;
-    @container database-table (min-width: 790px) {
+    margin-inline: 8px;
+    @container database-table (min-width: 600px) {
       display: flex;
-      max-width: 25%;
+      max-width: 34%;
       > :first-child {
         flex-shrink: 0;
         max-width: 100%;
       }
+      > :last-child {
+        color: var(--label-3);
+        @container database-table (max-width: 789px) {
+          display: none;
+        }
+      }
     }
+  }
+
+  .database-table-actions,
+  .database-sql-preview {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 12px;
+    padding: 8px 12px;
+    border-bottom: 1px solid var(--sep);
+    background: var(--fill-1);
+    font-size: 12px;
+  }
+
+  .database-sql-preview > span {
+    border-radius: 5px;
+    padding: 1px 6px;
+    font-size: 10px;
+    font-weight: 700;
+    color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 16%, transparent);
+  }
+
+  .database-sql-preview > pre {
+    padding: 0;
+    white-space: pre;
+    max-height: 96px;
+    color: var(--label);
   }
 
   .database-panels,
@@ -221,32 +389,20 @@
     flex-wrap: nowrap;
     overflow-x: auto;
     scrollbar-width: thin;
-    > :not(input) {
+    > :not(.database-filter-input) {
       flex-shrink: 0;
       white-space: nowrap;
     }
-    .field,
-    .app-input {
-      height: 28px;
-      background: var(--fill-1);
-    }
     .btn,
+    .btn-primary,
     .icon-btn {
       height: 24px;
     }
+    .btn:disabled {
+      opacity: 0.4;
+    }
     .icon-btn {
       width: 24px;
-    }
-    .database-filter-column {
-      width: 104px;
-    }
-    .database-filter-operator {
-      width: 88px;
-    }
-    .app-input {
-      min-width: 110px;
-      max-width: 210px;
-      font-size: 12px;
     }
     .database-filter-add {
       margin-right: auto;
@@ -256,6 +412,65 @@
       &:hover {
         background: var(--fill-1);
       }
+    }
+  }
+
+  /* 字段、比较方式和值共用一层底色，键盘焦点仍落在各控件上。 */
+  .database-filter-input {
+    display: flex;
+    align-items: center;
+    min-width: 0;
+    height: 28px;
+    padding-inline: 2px;
+    border-radius: 8px;
+    background: var(--fill-1);
+    box-shadow: inset 0 0 0 0.5px var(--sep);
+    &:focus-within {
+      box-shadow: inset 0 0 0 1px var(--accent);
+    }
+    .database-filter-column,
+    .database-filter-operator {
+      position: relative;
+      width: max-content;
+      min-width: 48px;
+      max-width: 130px;
+      flex-shrink: 0;
+      &:not(:last-child)::after {
+        position: absolute;
+        content: '';
+        inset: 5px 0 5px auto;
+        width: 1px;
+        background: var(--sep-strong);
+      }
+    }
+    .field,
+    .app-input {
+      padding-inline: 8px;
+      gap: 5px;
+      height: 24px;
+      border: 0;
+      border-radius: 6px;
+      background: transparent;
+      box-shadow: none;
+      color: var(--label);
+      font-size: 12px;
+    }
+    .field:is(:hover, :focus-visible, [aria-expanded='true']) {
+      background: var(--fill-2);
+    }
+    .database-filter-column .app-select-value {
+      font: 11.5px var(--font-mono);
+    }
+    .app-input {
+      flex: 1 1 auto;
+      width: clamp(110px, 16vw, 240px);
+      min-width: 76px;
+      &::placeholder {
+        color: var(--label-3);
+      }
+    }
+    .app-input + .app-input {
+      box-shadow: -1px 0 var(--sep);
     }
   }
 
@@ -285,14 +500,16 @@
 
     .database-filter-bar {
       gap: 3px;
-      .database-filter-column {
-        width: 82px;
-      }
-      .database-filter-operator {
-        width: 76px;
-      }
-      .app-input {
-        min-width: 80px;
+      .database-filter-input {
+        max-width: calc(100% - 22px);
+        .app-input {
+          width: 120px;
+          min-width: 42px;
+        }
+        .database-filter-column,
+        .database-filter-operator {
+          max-width: 26%;
+        }
       }
       .btn {
         padding-inline: 5px;
@@ -326,6 +543,33 @@
     }
     .icon-btn {
       width: 24px;
+    }
+    .database-pagination {
+      display: flex;
+      height: 24px;
+      align-items: center;
+      white-space: nowrap;
+      background: var(--fill-1);
+      border-radius: 7px;
+      box-shadow: inset 0 0 0 0.5px var(--sep);
+    }
+    .database-pagination + div {
+      width: 86px;
+    }
+    .app-select-trigger {
+      padding-inline: 8px;
+      background: var(--fill-1);
+      box-shadow: inset 0 0 0 0.5px var(--sep);
+      border-radius: 7px;
+    }
+    > .text-txt-4 {
+      color: var(--label-3);
+    }
+    > [aria-pressed] {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      color: var(--label-2);
     }
   }
 
@@ -369,6 +613,58 @@
   }
 
   .database-grid {
+    thead th:first-child,
+    [data-row-header] {
+      width: 56px;
+      min-width: 56px;
+      padding-right: 12px;
+    }
+    .log-level {
+      height: 18px;
+      padding-inline: 6px;
+      border-radius: 999px;
+      font-size: 10px;
+      font-weight: 700;
+      line-height: 18px;
+      letter-spacing: 0.03em;
+      background: color-mix(in srgb, currentColor 15%, transparent);
+    }
+    .log-method {
+      font: 600 10.5px var(--font-mono);
+    }
+    .log-status {
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+      &::before {
+        content: '';
+        display: inline-block;
+        width: 6px;
+        height: 6px;
+        margin-right: 6px;
+        border-radius: 50%;
+        vertical-align: middle;
+        background: currentColor;
+      }
+    }
+    :is(.log-error, .log-delete, .log-5xx) {
+      color: var(--sys-red);
+    }
+    :is(.log-warn, .log-put, .log-4xx) {
+      color: var(--sys-orange);
+    }
+    :is(.log-info, .log-get, .log-3xx) {
+      color: var(--sys-blue);
+    }
+    :is(.log-post, .log-1xx, .log-2xx) {
+      color: var(--sys-green);
+    }
+    .log-patch {
+      color: var(--sys-purple);
+    }
+    .log-debug {
+      color: var(--label-2);
+    }
+
     thead th[data-column] {
       color: var(--label);
       background-image: linear-gradient(var(--sep-strong), var(--sep-strong));
@@ -418,6 +714,57 @@
   }
 
   /* Docker 沿用已有的可调整列宽和原生详情、日志窗口。 */
+  .docker-title {
+    padding-left: 8px;
+
+    .twilight-tile {
+      width: 22px;
+      height: 22px;
+      background: linear-gradient(#45a8ff, #1d63ed);
+    }
+    .docker-selector {
+      display: flex;
+      align-items: center;
+      max-width: 210px;
+
+      &::before {
+        content: '';
+        height: 16px;
+        margin: 0 14px 0 4px;
+        border-left: 1px solid var(--sep-strong);
+      }
+      .app-select-trigger {
+        min-width: 0;
+        height: 28px;
+        border: 0;
+        border-radius: 8px;
+        background: transparent;
+        box-shadow: none;
+
+        &:is(:hover, :focus-visible, [aria-expanded='true']) {
+          background: var(--fill-1);
+        }
+      }
+    }
+  }
+
+  .docker-count {
+    display: inline-flex;
+    min-width: 18px;
+    height: 18px;
+    flex-shrink: 0;
+    align-items: center;
+    justify-content: center;
+    border: 0;
+    border-radius: 9px;
+    padding: 0 6px;
+    background: var(--fill-2);
+    color: var(--label-2);
+    font-size: 10.5px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+  }
+
   .docker-workspace {
     padding: 0;
     > .pane > header {
@@ -427,9 +774,32 @@
 
       .field {
         height: 28px;
+        gap: 6px;
+        border: 0;
+        border-radius: 8px;
+        padding-inline: 8px;
+        background: var(--fill-1);
+        box-shadow: inset 0 0 0 0.5px var(--sep);
+        font-size: 12px;
+
+        &:focus-within {
+          background: var(--control);
+          box-shadow: inset 0 0 0 1px var(--accent);
+        }
       }
       .docker-selector {
         width: clamp(110px, 15cqw, 180px);
+      }
+    }
+    .docker-filter-empty {
+      margin: 48px auto auto;
+      > div:first-child {
+        width: 56px;
+        height: 56px;
+        border-radius: 16px;
+        background: var(--fill-1);
+        box-shadow: inset 0 0 0 0.5px var(--sep-strong);
+        color: var(--label-3);
       }
     }
   }
@@ -441,17 +811,18 @@
     button {
       height: 28px;
       border-radius: 8px;
+      padding-inline: 10px;
       font-size: 12px;
       &[aria-pressed='true'] {
         color: var(--color-accent);
         background: color-mix(in srgb, currentColor 14%, transparent);
-        border-color: transparent;
+        border-color: color-mix(in srgb, currentColor 22%, transparent);
       }
     }
   }
 
   .docker-container-list {
-    --docker-actions-width: 148px;
+    --docker-actions-width: 152px;
     color: var(--label-2);
     thead th {
       font-size: 11px;
@@ -467,15 +838,19 @@
     thead th,
     tbody td,
     tbody th {
-      padding-inline: 8px;
+      padding-inline: 0 8px;
     }
     tbody tr {
       background: transparent;
+      transition: background-color 100ms;
       &:is(:hover, :focus-within) {
         background: var(--fill-1);
         .docker-actions {
           opacity: 1;
         }
+      }
+      &[aria-expanded='true'] {
+        background: color-mix(in srgb, var(--accent) 14%, transparent);
       }
     }
     tbody td,
@@ -493,13 +868,20 @@
       color: var(--label);
       font-weight: 600;
       button {
-        height: 36px;
+        height: 35px;
+        &:hover {
+          background: var(--fill-2);
+        }
       }
       svg:first-child {
         color: var(--label-3);
+        transition: rotate 200ms ease;
       }
       svg:nth-child(2) {
         color: var(--color-accent);
+        &.is-standalone {
+          color: var(--label-2);
+        }
       }
     }
     th[scope='row'],
@@ -513,19 +895,15 @@
       display: block;
       content: attr(data-container-id);
       font-family: var(--font-mono);
+      line-height: 13px;
       font-size: 10.5px;
       font-weight: 400;
       color: var(--label-3);
     }
-    .docker-status {
-      background: none;
-      padding: 0;
-      font-size: 12px;
-      color: var(--label);
-    }
     .docker-actions {
       justify-content: end;
-      opacity: 0.65;
+      padding-right: 4px;
+      opacity: 0.55;
       transition: opacity 150ms;
       button {
         width: 24px;
@@ -535,6 +913,12 @@
         background: transparent;
         box-shadow: none;
         color: var(--label-2);
+        &:last-child {
+          order: -1;
+        }
+        &:nth-child(-n + 2) {
+          order: -2;
+        }
         &:hover:enabled {
           color: var(--label);
           background: var(--fill-2);

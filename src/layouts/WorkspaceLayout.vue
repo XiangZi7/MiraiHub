@@ -25,7 +25,6 @@ import WorkspaceConnectionViews from '@/components/workspace/WorkspaceConnection
 import NavigationControls from '@/components/workspace/NavigationControls.vue'
 import AppSidebar from '@/components/workspace/AppSidebar.vue'
 import CommandPalette from '@/components/workspace/CommandPalette.vue'
-import NotificationCenter from '@/components/workspace/NotificationCenter.vue'
 import WorkspaceHelp from '@/components/workspace/WorkspaceHelp.vue'
 import TransferCenter from '@/components/workspace/TransferCenter.vue'
 import LocalDownloadConflictHost from '@/components/workspace/LocalDownloadConflictHost.vue'
@@ -111,6 +110,16 @@ const tabSplit = useWorkspaceTabSplit({
   enabled: () => hasOpenSectionTabs.value,
 })
 provideWorkspaceTabSplit(tabSplit)
+
+/** 侧栏最近打开和分屏标签共用焦点逻辑，只在跨连接时切换路由。 */
+function activateViewTab(id: string): void {
+  tabSplit.activate(id)
+  const target = databaseWorkspaceTabTarget(id)
+  const owner = target?.connectionId ?? id
+  databaseWorkspaceTabs.get(owner)?.select(target?.tabId ?? '')
+  if (workspace.activeId !== owner) void selectTab(owner)
+}
+
 // 标签栏不再放全屏按钮，但 F11 / Esc 仍然要能用，所以这里只挂监听不取返回值。
 useFullscreen()
 // 全局唯一入口：接收远端编辑器等原生子窗口转交给 AI 助手的上下文。
@@ -399,17 +408,11 @@ useEventListener(window, 'keydown', (event: KeyboardEvent) => {
           data-tauri-drag-region
         >
           <template v-if="twilight && !hasOpenSectionTabs">
-            <span
+            <div
               v-if="activeNav === 'docker'"
-              class="flex items-center gap-2 pl-2 text-[15px] font-semibold"
-            >
-              <AppIcon
-                name="lucide:container"
-                class="bg-blue rounded-md p-1 text-white"
-                :size="22"
-              />
-              Docker
-            </span>
+              id="twilight-docker-title"
+              class="flex min-w-0 items-center"
+            />
             <IconButton
               v-else
               icon="lucide:plus"
@@ -470,7 +473,6 @@ useEventListener(window, 'keydown', (event: KeyboardEvent) => {
             @click="addConnection"
           />
           <TransferCenter />
-          <NotificationCenter />
           <IconButton
             v-if="twilight"
             icon="lucide:settings"
@@ -504,8 +506,11 @@ useEventListener(window, 'keydown', (event: KeyboardEvent) => {
         <div class="workspace-sidebar flex min-h-0 shrink-0">
           <AppSidebar
             :active="activeNav"
+            :view-tabs="viewTabs"
+            :active-view-id="activeViewId"
             v-model:width="sidebarWidth"
             v-model:collapsed="sidebarCollapsed"
+            @select-view-tab="activateViewTab"
             @open="openConnection"
             @open-docker="openDockerForSsh"
             @new-database-query="newDatabaseQuery"
@@ -531,6 +536,7 @@ useEventListener(window, 'keydown', (event: KeyboardEvent) => {
           <div class="flex min-h-0 flex-1">
             <WorkspaceConnectionViews
               :close-warning="closeWarning"
+              @activate="activateViewTab"
               @add="addConnection"
               @search="focusSearch"
               @close-many="closeTabs"

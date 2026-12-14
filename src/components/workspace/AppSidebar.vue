@@ -13,6 +13,8 @@ import { useConnections } from '@/composables/useConnections'
 import { useSettings } from '@/composables/useSettings'
 import { toast } from '@/composables/useToast'
 import { useWorkspaceTabs } from '@/composables/useWorkspaceTabs'
+import type { WorkspaceViewTab } from '@/composables/useDatabaseWorkspaceTabs'
+import { useDockerFilters } from '@/pages/docker/use-docker-filters'
 import { NAV_ITEMS, NAV_GROUP_KIND } from '@/constants/workspace'
 import { SERVER_CONNECTION_ICONS } from '@/constants/connection'
 import type {
@@ -35,6 +37,7 @@ import { isConnectionFormKind } from '@/router/window-entry'
 import DatabaseTransferDialog from './database/DatabaseTransferDialog.vue'
 import type { DatabaseTransferMode } from './database/DatabaseTransferDialog.vue'
 import SidebarProjects from './SidebarProjects.vue'
+import SidebarDataLinks from './SidebarDataLinks.vue'
 import SshConfigTransferDialog from '@/components/connection/SshConfigTransferDialog.vue'
 import OpenSshImportDialog from '@/components/connection/OpenSshImportDialog.vue'
 
@@ -42,7 +45,11 @@ const { t } = useI18n()
 const { settings } = useSettings()
 
 // 当前选中项来自路由；导航由 RouterLink 提交。
-const props = defineProps<{ active: NavId }>()
+const props = defineProps<{
+  active: NavId
+  viewTabs?: readonly WorkspaceViewTab[]
+  activeViewId?: string
+}>()
 const active = toRef(props, 'active')
 const route = useRoute()
 const addMenuTrigger = shallowRef<HTMLElement | null>(null)
@@ -54,6 +61,7 @@ const emit = defineEmits<{
   /** 请求打开某条连接 */
   open: [connection: SavedConnection]
   openDocker: [sshId: string]
+  selectViewTab: [id: string]
   /** 在数据库连接的默认数据库中新建查询 */
   newDatabaseQuery: [connection: SavedConnection]
   /** SQL 导入完成，请求对应数据库工作区刷新对象树 */
@@ -73,6 +81,7 @@ const {
   removeGroup,
 } = useConnections()
 const { tabs, activeId } = useWorkspaceTabs()
+const dockerFilters = useDockerFilters()
 
 // 响应式状态
 const state = reactive({
@@ -143,8 +152,8 @@ const groupsLabel = computed(() =>
   t(
     {
       servers: twilight.value ? '分组' : 'Projects',
-      databases: 'Databases',
-      docker: 'Docker 连接',
+      databases: twilight.value ? '连接' : 'Databases',
+      docker: twilight.value ? '主机' : 'Docker 连接',
     }[active.value]
   )
 )
@@ -155,10 +164,14 @@ const selectedConnectionId = computed(() =>
 )
 
 /** 已打开且连上的连接 id，用来给节点点亮绿点 */
-const connectedIds = computed(
-  () =>
-    new Set(tabs.filter(tab => tab.status === 'connected').map(tab => tab.id))
-)
+const connectedIds = computed(() => {
+  const ids = new Set(
+    tabs.filter(tab => tab.status === 'connected').map(tab => tab.id)
+  )
+  if (twilight.value && dockerFilters.activeHostId)
+    ids.add(dockerFilters.activeHostId)
+  return ids
+})
 
 const openIds = computed(() => new Set(tabs.map(tab => tab.id)))
 
@@ -459,10 +472,20 @@ async function confirmRemoval(): Promise<void> {
             >{{ translateLabel(item.label) }}</span
           >
           <span
+            v-if="twilight && item.id === 'docker' && dockerFilters.counts.issues"
+            class="ml-auto size-1.5 shrink-0 rounded-full bg-[var(--sys-orange)]"
+            :title="t('需关注')"
+          />
+          <span
             v-if="twilight"
-            class="sidebar-count ml-auto tabular-nums"
+            class="sidebar-count tabular-nums"
+            :class="{ 'ml-auto': item.id !== 'docker' || !dockerFilters.counts.issues }"
           >
-            {{ connectionCounts[NAV_GROUP_KIND[item.id]] }}
+            {{
+              item.id === 'docker' && dockerFilters.activeHostId
+                ? dockerFilters.counts.all
+                : connectionCounts[NAV_GROUP_KIND[item.id]]
+            }}
           </span>
         </RouterLink>
       </nav>
@@ -492,6 +515,13 @@ async function confirmRemoval(): Promise<void> {
           @import-database="openDatabaseTransfer($event, 'import')"
           @transfer-ssh="state.sshTransferOpen = true"
           @remove="requestRemoveConnection"
+        />
+        <SidebarDataLinks
+          v-if="twilight && active !== 'servers'"
+          :active="active"
+          :view-tabs="viewTabs"
+          :active-view-id="activeViewId"
+          @select-view-tab="emit('selectViewTab', $event)"
         />
       </AppCollapse>
     </div>

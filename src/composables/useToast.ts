@@ -1,17 +1,11 @@
 import { readonly } from 'vue'
-import { storeToRefs } from 'pinia'
 import { emitTo, listen } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { pinia } from '@/stores'
 import { useNotificationsStore } from '@/stores/notifications'
 import { IS_TAURI } from '@/utils/window'
 import type { ToastInput, ToastTone } from '@/types/notification'
-export type {
-  ToastTone,
-  ToastOptions,
-  ToastItem,
-  NotificationItem,
-} from '@/types/notification'
+export type { ToastTone, ToastOptions, ToastItem } from '@/types/notification'
 
 const MAIN_WINDOW_LABEL = 'main'
 const TOAST_EVENT = 'miraihub:toast'
@@ -64,7 +58,7 @@ function showToast(tone: ToastTone, input: ToastInput): string {
 
 let receiverReady: Promise<void> | undefined
 
-/** 主窗口接收原生子窗口通知，确保 Toast 和通知中心只有一份状态。 */
+/** 主窗口统一显示原生子窗口转发的 Toast。 */
 export function startMainToastReceiver(): Promise<void> {
   if (!IS_TAURI || getCurrentWindow().label !== MAIN_WINDOW_LABEL)
     return Promise.resolve()
@@ -101,15 +95,5 @@ export function useToast() {
     dismiss: store.dismiss,
     pause: store.pause,
     resume: store.resume,
-  }
-}
-export function useNotifications() {
-  const store = useNotificationsStore()
-  const { unreadCount } = storeToRefs(store)
-  return {
-    notifications: readonly(store.notifications),
-    unreadCount,
-    markAllRead: store.markAllRead,
-    clearNotifications: store.clearNotifications,
   }
 }

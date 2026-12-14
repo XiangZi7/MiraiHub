@@ -5,6 +5,7 @@ import AppIcon from '@/components/ui/AppIcon.vue'
 
 const props = defineProps<{
   page: number
+  totalPages?: number
   pageSize: number
   disabled: boolean
 }>()
@@ -105,6 +106,6 @@ watch([() => props.page, () => props.disabled], () => {
     :disabled="disabled"
     @click="open"
   >
-    {{ t('database.page', { page }) }}
+    {{ t('database.page', { page: totalPages ? `${page.toLocaleString()} / ${totalPages.toLocaleString()}` : page }) }}
   </button>
 </template>

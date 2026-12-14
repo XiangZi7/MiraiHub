@@ -3,6 +3,7 @@ import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink } from 'vue-router'
 import AppIcon from '@/components/ui/AppIcon.vue'
+import AppSegmentGroup from '@/components/ui/AppSegmentGroup.vue'
 import SearchField from '@/components/ui/SearchField.vue'
 import { useLocalizedSettings } from '@/composables/useLocalizedSettings'
 import type { SettingsPageId } from '@/types/settings'
@@ -44,7 +45,8 @@ defineProps<{
       icon="lucide:search"
       :placeholder="t('搜索设置')"
     />
-    <nav
+    <AppSegmentGroup
+      vertical-nav
       class="space-y-1 p-3"
       :aria-label="t('设置分类')"
     >
@@ -78,7 +80,7 @@ defineProps<{
       >
         {{ t('没有匹配项') }}
       </p>
-    </nav>
+    </AppSegmentGroup>
   </aside>
 </template>
 

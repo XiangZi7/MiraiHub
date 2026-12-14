@@ -5,6 +5,8 @@ import AppIcon from '@/components/ui/AppIcon.vue'
 import type { DatabaseSelectionStats } from '@/composables/useDatabaseStatusBar'
 import type { DatabaseSession } from '@/types/database'
 import { cn } from '@/utils/cn'
+import { skinRuntime } from '@/utils/skin-state'
+import { DATABASE_CONNECTION_ICONS } from '@/constants/connection'
 
 /**
  * 数据库视图底部信息：当前库、服务器版本、只读状态、运行中查询数与网格选区统计。
@@ -62,10 +64,14 @@ function formatNumber(value: number): string {
         class="text-txt-4 shrink-0"
       />
       <span class="max-w-36 truncate">{{ database || session?.database }}</span>
+      <span
+        v-if="embedded && skinRuntime.layout === 'twilight' && session?.serverVersion"
+        class="database-server-version truncate"
+      >· {{ DATABASE_CONNECTION_ICONS[session.kind]?.label }} {{ session.serverVersion }}</span>
     </span>
 
     <span
-      v-if="session?.serverVersion"
+      v-if="session?.serverVersion && (!embedded || skinRuntime.layout !== 'twilight' || !(database || session.database))"
       class="database-server-version text-txt-4 hidden max-w-48 truncate font-mono md:inline @min-[640px]:inline"
       :title="t('服务器版本')"
     >

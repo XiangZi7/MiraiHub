@@ -115,23 +115,15 @@ function displayValue(field: SettingField): string {
 <template>
   <section
     class="settings-page flex min-h-0 flex-1 flex-col"
-    :aria-labelledby="`settings-${page.id}-title`"
+    :data-category="page.id"
+    :aria-label="page.title"
   >
+    <!-- 暮光在窗口标题栏展示当前分类，正文直接从设置内容开始。 -->
     <header
+      v-if="skinRuntime.layout !== 'twilight'"
       class="settings-page-header"
-      :data-category="page.id"
     >
-      <!-- 暮光分类标题图标：与侧栏图标和配色保持一致。 -->
-      <AppIcon
-        v-if="skinRuntime.layout === 'twilight'"
-        class="settings-tile"
-        :name="page.icon"
-        :size="42"
-      />
-      <h2
-        :id="`settings-${page.id}-title`"
-        class="text-txt text-[12.5px] font-semibold"
-      >
+      <h2 class="text-txt text-[12.5px] font-semibold">
         {{ page.title }}
       </h2>
       <p

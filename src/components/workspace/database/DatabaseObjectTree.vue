@@ -117,6 +117,22 @@ const state = reactive({
 const { pendingSchemas, searchOpen, search } = toRefs(state)
 // 暮光主题将同一个筛选框固定在标题下方，保留快捷键和切换主题时的筛选条件。
 const twilight = computed(() => skinRuntime.layout === 'twilight')
+const filtering = computed(() => twilight.value && Boolean(state.search.trim()))
+/** 标题展示实际连接版本和未筛选的库数。PostgreSQL 树节点是 schema，不作为数据库计数。 */
+const navigatorSummary = computed(() => {
+  const engine = DATABASE_CONNECTION_ICONS[props.databaseKind].label
+  const version =
+    props.serverVersion?.match(/\d+(?:\.\d+)+/)?.[0] || props.serverVersion
+  const title = version ? `${engine} ${version}` : engine
+  const count = props.databaseNames.length
+  if (props.databaseKind === 'postgresql' || props.ready === false) return title
+  return `${title} · ${t('database.navigatorCount', { count }, count)}`
+})
+
+/** 暮光默认只展开表分类，筛选时同时展开其他有匹配项的分类。 */
+function expandCategory(schema: string, count: number): boolean {
+  return count > 0 && (twilight.value ? filtering.value : schema === props.activeDatabase)
+}
 const inspectedKey = shallowRef('')
 // 进入表或视图后高亮当前标签；不影响其他主题和原有的字段展开选择。
 const selectedKey = computed(() =>
@@ -681,12 +697,13 @@ async function focusFilter(): Promise<void> {
   searchRef.value?.focus()
 }
 
-/** 收起搜索时恢复完整对象树，并将键盘焦点还给放大镜。 */
+/** 清除筛选后保留暮光搜索框焦点，其他布局将焦点还给放大镜。 */
 async function closeFilter(): Promise<void> {
   state.search = ''
   state.searchOpen = false
   await nextTick()
-  searchButton.value?.$el.focus()
+  if (twilight.value) searchRef.value?.focus()
+  else searchButton.value?.$el.focus()
 }
 
 defineExpose({ focusFilter })
@@ -739,6 +756,7 @@ function handleContextAction(id: string): void {
     <div
       class="database-tree-toolbar border-line-soft flex h-10 shrink-0 items-center gap-1 border-b px-2"
     >
+      <!-- 暮光将筛选框固定在数据库信息下方，保留原来的快捷键入口。 -->
       <SearchField
         v-if="searchOpen || twilight"
         :id="searchId"
@@ -752,6 +770,15 @@ function handleContextAction(id: string): void {
         @update:model-value="searchOpen = !twilight || Boolean($event)"
         @keydown.esc.stop.prevent="closeFilter"
       />
+      <!-- 清除筛选并返回完整对象树。 -->
+      <IconButton
+        v-if="twilight && search"
+        class="database-tree-clear"
+        icon="lucide:x"
+        :size="9"
+        :title="t('清除筛选')"
+        @click.stop="closeFilter"
+      />
       <template v-if="!searchOpen || twilight">
         <AppIcon
           name="lucide:database"
@@ -760,15 +787,15 @@ function handleContextAction(id: string): void {
         />
         <span
           class="database-tree-title text-txt-2 min-w-0 flex-1 truncate px-1 text-xs"
-          :title="databaseName"
+          :title="twilight && connectionName ? connectionName : databaseName"
         >
           {{ twilight && connectionName ? connectionName : databaseName }}
           <span
             v-if="twilight"
             class="text-txt-3 block truncate text-[10.5px] font-normal"
+            :title="navigatorSummary"
           >
-            {{ DATABASE_CONNECTION_ICONS[databaseKind].label }}
-            {{ serverVersion }}
+            {{ navigatorSummary }}
           </span>
         </span>
       </template>
@@ -783,20 +810,24 @@ function handleContextAction(id: string): void {
         @click.stop="searchOpen ? closeFilter() : focusFilter()"
       />
       <template v-if="!searchOpen || twilight">
+        <!-- 暮光在空白筛选框右侧提供新建查询入口，输入筛选词后让位给清除按钮。 -->
         <IconButton
+          v-if="!twilight || !search"
+          class="database-tree-query"
           icon="lucide:square-terminal"
           :size="13"
           :title="t('在当前数据库中新建查询')"
           @click.stop="emit('newQuery', activeDatabase || undefined)"
         />
         <IconButton
+          class="database-tree-create"
           icon="lucide:plus"
-          :size="13"
+          :size="twilight ? 14 : 13"
           :title="t('新建数据库')"
           @click.stop="emit('createDatabase')"
         />
         <IconButton
-          icon="lucide:rotate-cw"
+          :icon="twilight ? 'lucide:refresh-cw' : 'lucide:rotate-cw'"
           :size="13"
           :title="t('刷新对象树')"
           :disabled="loading || databasesLoading || preparingTransfer"
@@ -893,7 +924,11 @@ function handleContextAction(id: string): void {
             schema.name
           }}</span>
           <span
-            v-if="databaseKind === 'mysql' && schema.name === activeDatabase"
+            v-if="
+              !twilight &&
+              databaseKind === 'mysql' &&
+              schema.name === activeDatabase
+            "
             class="bg-accent size-1.5 shrink-0 rounded-full shadow-[0_0_7px_var(--color-accent)]"
             :title="t('当前数据库')"
           />
@@ -901,6 +936,7 @@ function handleContextAction(id: string): void {
 
         <DatabaseTreeCollapse :open="expanded.has(`schema:${schema.name}`)">
           <DatabaseObjectCategory
+            v-if="!filtering || schema.tables.length"
             :schema="schema.name"
             kind="table"
             :label="t('Tables')"
@@ -913,7 +949,9 @@ function handleContextAction(id: string): void {
             :columns-by-object="columnsByObject"
             :inspecting-keys="inspectingKeys"
             :default-expanded="
-              databaseKind === 'mysql' || schema.name === activeDatabase
+              twilight
+                ? schema.tables.length > 0
+                : databaseKind === 'mysql' || schema.name === activeDatabase
             "
             @select-category="emit('selectSchema', schema.name)"
             @select="selectObject"
@@ -933,11 +971,12 @@ function handleContextAction(id: string): void {
             "
           />
           <DatabaseSavedQueryCategory
+            v-if="!filtering || schema.queries.length"
             :database="schema.name"
             :queries="schema.queries"
             :selected-id="selectedSavedQueryId"
             :default-expanded="
-              schema.name === activeDatabase && schema.queries.length > 0
+              expandCategory(schema.name, schema.queries.length)
             "
             @create="emit('createSavedQuery', $event)"
             @open="emit('openSavedQuery', $event)"
@@ -956,6 +995,7 @@ function handleContextAction(id: string): void {
             "
           />
           <DatabaseObjectCategory
+            v-if="!filtering || schema.views.length"
             :schema="schema.name"
             kind="view"
             :label="t('Views')"
@@ -967,9 +1007,7 @@ function handleContextAction(id: string): void {
             :selected-key="selectedKey"
             :columns-by-object="columnsByObject"
             :inspecting-keys="inspectingKeys"
-            :default-expanded="
-              schema.name === activeDatabase && schema.views.length > 0
-            "
+            :default-expanded="expandCategory(schema.name, schema.views.length)"
             @select="selectObject"
             @open="emit('open', $event)"
             @rename="emit('renameObject', $event)"
@@ -987,6 +1025,7 @@ function handleContextAction(id: string): void {
             "
           />
           <DatabaseObjectCategory
+            v-if="!filtering || schema.procedures.length"
             :schema="schema.name"
             kind="procedure"
             :label="t('Stored Procedures')"
@@ -999,7 +1038,7 @@ function handleContextAction(id: string): void {
             :columns-by-object="columnsByObject"
             :inspecting-keys="inspectingKeys"
             :default-expanded="
-              schema.name === activeDatabase && schema.procedures.length > 0
+              expandCategory(schema.name, schema.procedures.length)
             "
             @select="selectObject"
             @open="emit('open', $event)"
@@ -1018,6 +1057,7 @@ function handleContextAction(id: string): void {
             "
           />
           <DatabaseObjectCategory
+            v-if="!filtering || schema.functions.length"
             :schema="schema.name"
             kind="function"
             :label="t('Functions')"
@@ -1030,7 +1070,7 @@ function handleContextAction(id: string): void {
             :columns-by-object="columnsByObject"
             :inspecting-keys="inspectingKeys"
             :default-expanded="
-              schema.name === activeDatabase && schema.functions.length > 0
+              expandCategory(schema.name, schema.functions.length)
             "
             @select="selectObject"
             @open="emit('open', $event)"

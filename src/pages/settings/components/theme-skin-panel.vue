@@ -13,6 +13,7 @@ import ThemePreview from '@/pages/settings/components/theme-preview.vue'
 import ThemeCustomization from '@/pages/settings/components/theme-customization.vue'
 import { DEFAULT_SETTINGS } from '@/types/settings'
 import { skinBackground } from '@/utils/skin-runtime'
+import { skinRuntime } from '@/utils/skin-state'
 import {
   builtinSkin,
   builtinSkins,
@@ -213,11 +214,11 @@ watch(
   <div class="skin-scroll scroll-thin">
     <section
       class="skin-settings"
-      aria-labelledby="skin-heading"
+      :aria-label="t('主题皮肤')"
     >
       <header class="skin-header">
-        <div>
-          <h2 id="skin-heading">{{ t('主题皮肤') }}</h2>
+        <div v-if="skinRuntime.layout !== 'twilight'">
+          <h2>{{ t('主题皮肤') }}</h2>
           <p>{{ t('选择你喜欢的主题皮肤') }}</p>
         </div>
         <div class="gallery-actions">

@@ -105,40 +105,52 @@
         doc.querySelector('button[data-skin="twilight"]').click()
         await until(() => skinRuntime.layout === 'twilight', '主窗口未切换布局')
         assert(skinRuntime.background.endsWith('/wallpaper-dark.jpg'), '未加载深色壁纸')
-        assert(skinRuntime.opacity === 1, '透视效果不应改写壁纸滑块')
+        assert(skinRuntime.opacity === 1, '默认壁纸应使用完整不透明度')
         const root = document.documentElement
         const win = document.querySelector('.win')
         root.classList.add('is-tauri')
         win.classList.add('workspace-window')
         try {
-          // 切换材质会过渡背景色，等过渡完成后再检查实际绘制的颜色。
-          const transparent = el =>
-            getComputedStyle(el).backgroundColor === 'rgba(0, 0, 0, 0)'
-          await until(
-            () => [root, document.body, win].every(transparent),
-            '原生窗口底层遮住了系统材质'
-          )
           await until(() => {
             const wallpaper = win.querySelector('.skin-wallpaper')
-            if (!wallpaper) return false
-            const opacity = Number(getComputedStyle(wallpaper).opacity)
-            return opacity > 0 && opacity < 1
-          }, '原生壁纸应保留环境光并透出桌面')
-          root.classList.add('material-solid')
+            return wallpaper && Number(getComputedStyle(wallpaper).opacity) === skinRuntime.opacity
+          }, '原生窗口不应额外降低壁纸不透明度')
           await until(
             () =>
-              !transparent(win) &&
+              getComputedStyle(win).backgroundColor !== 'rgba(0, 0, 0, 0)' &&
               getComputedStyle(win).backgroundColor ===
                 getComputedStyle(root).backgroundColor,
-            '纯色窗口必须保持不透明'
+            '暮光窗口应保留主题底色'
           )
         } finally {
-          root.classList.remove('material-solid', 'is-tauri')
+          root.classList.remove('is-tauri')
           win.classList.remove('workspace-window')
         }
         assert(loadSettings().skinTheme === 'default', '预览被提前保存')
         button(doc, '关闭 (Esc)').click()
         await until(() => !skinRuntime.layout && !skinRuntime.background, '暮光布局未撤销')
+      })
+      await check('暮光设置页随毛玻璃强度实时变化，切换分类保留预览', async () => {
+        const doc = await openSettings()
+        doc.querySelector('button[data-skin="twilight"]').click()
+        await until(() => doc.documentElement.dataset.skinLayout === 'twilight', '设置未切换布局')
+        doc.querySelector('.settings-sidebar [data-category="appearance"]').click()
+        const slider = () => doc.querySelector('.settings-page .settings-slider input')
+        await until(slider, '未显示毛玻璃背景强度滑杆')
+        const win = doc.querySelector('.settings-window')
+        const tint = () => frame.contentWindow.getComputedStyle(win, '::before').backgroundColor
+        const baseline = tint()
+        slider().value = '85'
+        slider().dispatchEvent(new Event('input', { bubbles: true }))
+        await until(() => tint() !== baseline, '调高背景强度未改变设置窗口')
+        const darker = tint()
+        doc.querySelector('.settings-sidebar [data-category="terminal"]').click()
+        await until(() => doc.querySelector('.settings-page[data-category="terminal"]'), '未进入终端设置')
+        assert(!doc.querySelector('.settings-page-header'), '设置正文仍包含重复的标题卡片')
+        assert(tint() === darker, '切换设置分类后预览丢失')
+        assert(loadSettings().windowBackgroundOpacity === '50', '预览强度被提前保存')
+        button(doc, '取消').click()
+        await until(() => !skinRuntime.layout, '取消后未恢复原皮肤')
       })
       await check(
         '切换和调节参数同步主窗口，预览期间已保存值不变',

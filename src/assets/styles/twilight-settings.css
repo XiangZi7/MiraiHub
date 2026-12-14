@@ -68,8 +68,9 @@
     background: transparent;
 
     nav {
+      --segment-inset: 10px;
       overflow-y: auto;
-      padding: 0 10px 12px;
+      padding: 0 var(--segment-inset) 12px;
     }
 
     .settings-nav-item {
@@ -88,7 +89,8 @@
 
       &.settings-nav-item-active {
         color: white;
-        background: var(--color-accent);
+        /* 选中底色由导航容器移动，链接自身只切换文字颜色。 */
+        background: transparent;
       }
 
       &:focus-visible {
@@ -144,8 +146,8 @@
     }
   }
 
-  /* 同一分类在导航和内容标题复用相同的渐变底色。 */
-  .settings-window [data-category] {
+  /* 设置侧栏使用分类对应的渐变图标。 */
+  .settings-sidebar [data-category] {
     --tile: linear-gradient(#a7a7ae, #77777f);
     &[data-category='ai'] {
       --tile: linear-gradient(135deg, #ff9a3d, #ff3d8f 45%, #7a5cff);
@@ -200,38 +202,8 @@
     padding: 20px max(24px, 50% - 296px) 40px;
   }
 
-  .settings-page-header {
-    display: grid;
-    grid-template-columns: 42px 1fr;
-    align-content: center;
-    column-gap: 14px;
-    margin-bottom: 24px;
-    padding: 16px;
-    border: 0;
-    border-radius: 12px;
-    background: var(--group-bg);
-    box-shadow: inset 0 0 0 0.5px var(--sep-strong);
-
-    .settings-tile {
-      grid-row: span 2;
-      align-self: center;
-      width: 42px;
-      height: 42px;
-      padding: 8.5px;
-    }
-
-    h2 {
-      align-self: end;
-      font-size: 15px;
-      line-height: 20px;
-      letter-spacing: -0.01em;
-    }
-
-    p {
-      color: var(--label-2);
-      font-size: 12px;
-      line-height: 16px;
-    }
+  .skin-header {
+    justify-content: flex-end;
   }
 
   .settings-groups {
@@ -324,7 +296,7 @@
     min-width: 136px;
   }
 
-  .settings-page:has([data-category='general'])
+  .settings-page[data-category='general']
     .settings-row
     > div:has(> .app-select-trigger) {
     width: 136px;

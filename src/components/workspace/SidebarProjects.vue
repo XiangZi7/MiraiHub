@@ -18,6 +18,7 @@ import type { ContextMenuItem } from '@/types/context-menu'
 import { endpointOf, isDatabaseConnection } from '@/types/connection'
 import {
   connectionTagColorCss,
+  DATABASE_CONNECTION_ICONS,
   SERVER_CONNECTION_ICONS,
 } from '@/constants/connection'
 import { useConnectionGroupDrag } from '@/composables/useConnectionGroupDrag'
@@ -92,6 +93,7 @@ const sortPreferences = useStorage<Record<string, ConnectionSort>>(
 )
 const listKind = computed(() => props.kind ?? props.groups[0]?.kind ?? 'ssh')
 const twilight = computed(() => skinRuntime.layout === 'twilight')
+const dataRows = computed(() => twilight.value && listKind.value !== 'ssh')
 const sort = computed<ConnectionSort>({
   get: () => {
     const value = sortPreferences.value?.[listKind.value]
@@ -288,9 +290,11 @@ const contextItems = computed<ContextMenuItem[]>(() => {
 
 // 搜索时默认展示命中连接；非搜索时读取用户手动设置的分类折叠状态。
 function isExpanded(groupId: string): boolean {
-  return state.keyword.trim()
-    ? state.searchCollapsed[groupId] !== true
-    : state.collapsed[groupId] === false
+  if (state.keyword.trim()) return state.searchCollapsed[groupId] !== true
+  // 数据库和 Docker 首次展示主机列表，后续尊重用户选择的展开状态。
+  return state.collapsed[groupId] === undefined
+    ? dataRows.value
+    : !state.collapsed[groupId]
 }
 
 /** 橙色提示只标记已打开但尚未连上的会话，未打开的连接不推断主机是否离线。 */
@@ -316,6 +320,20 @@ function serverIcon(connection: SavedConnection): string {
   return kind === 'rdp' || kind === 'local'
     ? SERVER_CONNECTION_ICONS[kind]
     : SERVER_CONNECTION_ICONS.ssh
+}
+
+/** 数据库地址前保留引擎名，隐藏地址时只显示类型。 */
+function connectionSubtitle(node: SavedConnection): string {
+  if (dataRows.value && isDatabaseConnection(node)) {
+    const engine = DATABASE_CONNECTION_ICONS[node.kind].label
+    const address =
+      node.kind === 'sqlite' ? node.host || node.settings.database : node.host
+    return props.showAddress && address ? `${engine} · ${address}` : engine
+  }
+  if (dataRows.value && !props.showAddress) return 'Docker'
+  return node.kind === 'local' || node.kind === 'docker'
+    ? endpointOf(node)
+    : node.host
 }
 
 function renameGroup(groupId: string, name: string): void {
@@ -443,7 +461,7 @@ function runContextAction(action: string): void {
 </script>
 
 <template>
-  <section>
+  <section :class="{ 'data-connections': dataRows }">
     <ConnectionListTools
       :key="listKind"
       v-model:keyword="keyword"
@@ -538,7 +556,7 @@ function runContextAction(action: string): void {
         </template>
 
         <AppCollapse :open="group.loose || isExpanded(group.id)">
-          <div :class="{ 'space-y-0.5': !twilight || group.loose }">
+          <div :class="{ 'space-y-0.5': !twilight || group.loose || dataRows }">
             <button
               v-for="node in group.items"
               :key="node.id"
@@ -548,7 +566,8 @@ function runContextAction(action: string): void {
               :class="
                 cn(
                   'connection-node w-full',
-                  group.loose && 'is-loose',
+                  (group.loose || dataRows) && 'is-loose',
+                  dataRows && !connectedIds.has(node.id) && 'is-inactive',
                   group.loose ? 'pl-2.5' : 'pl-7',
                   'connection-node-draggable',
                   groupDrag.draggedConnectionId.value === node.id &&
@@ -569,7 +588,7 @@ function runContextAction(action: string): void {
               @pointerdown="groupDrag.start($event, node, group)"
             >
               <span
-                v-if="twilight && !group.loose"
+                v-if="twilight && !group.loose && !dataRows"
                 class="twilight-status"
                 :class="{ 'is-connected': connectedIds.has(node.id) }"
                 aria-hidden="true"
@@ -612,18 +631,14 @@ function runContextAction(action: string): void {
                   node.name
                 }}</span>
                 <span
-                  v-if="node.kind === 'local' || showAddress"
+                  v-if="node.kind === 'local' || showAddress || dataRows"
                   class="text-txt-4 mt-0.5 block truncate font-mono text-[9.5px]"
                 >
-                  {{
-                    node.kind === 'local' || node.kind === 'docker'
-                      ? endpointOf(node)
-                      : node.host
-                  }}
+                  {{ connectionSubtitle(node) }}
                 </span>
               </span>
               <span
-                v-if="twilight && group.loose && openIds.has(node.id)"
+                v-if="dataRows || (twilight && group.loose && openIds.has(node.id))"
                 class="twilight-status"
                 :class="{ 'is-connected': connectedIds.has(node.id) }"
               />
@@ -712,6 +727,38 @@ function runContextAction(action: string): void {
 </template>
 
 <style scoped>
+/* 数据库与 Docker 在分组内也使用双行主机项。 */
+:root[data-skin-layout='twilight'] .data-connections .connection-node.is-loose {
+  padding-inline: 8px;
+  height: 42px;
+  &.is-inactive:not(:hover, :focus-visible, .nav-item-active) {
+    opacity: 0.6;
+  }
+
+  &:is([aria-current='true'], .nav-item-active) {
+    background: var(--fill-2);
+    box-shadow: inset 0 0 0 0.5px var(--sep);
+  }
+
+  &[aria-current='true']::before {
+    content: none;
+  }
+
+  .connection-info > :nth-child(2) {
+    color: var(--label-3);
+  }
+}
+
+.data-connections .sidebar-group-list {
+  min-height: 0;
+}
+
+@media (hover: hover) {
+  .data-connections .connection-list-tools:not(:hover, :focus-within) :deep(.icon-btn) {
+    opacity: 0;
+  }
+}
+
 /* 列表底部留一段空白，拖连接"出分组"时总有地方可以落下 */
 .sidebar-group-list {
   position: relative;

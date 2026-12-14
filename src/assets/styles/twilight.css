@@ -30,38 +30,6 @@
       );
   }
 
-  /* 让 WebView 下的系统材质透出来。壁纸只提供环境光，窗口与内容面板分层着色。
-     浏览器仍使用完整壁纸，纯色材质不透出桌面。 */
-  &.is-tauri:not(.material-solid) {
-    background: transparent;
-    --skin-wallpaper-strength: calc(
-      24% - var(--window-background-fade, 0%) * 0.24
-    );
-    --mat-window: color-mix(in srgb, var(--color-window) 84%, transparent);
-    --mat-content: color-mix(
-      in srgb,
-      var(--color-pane),
-      transparent calc(32% + var(--window-background-fade, 0%) * 0.48)
-    );
-
-    .workspace-window,
-    .dialog-window {
-      background: transparent;
-    }
-
-    .dialog-window::before {
-      background: color-mix(
-        in srgb,
-        color-mix(
-          in srgb,
-          var(--sheet),
-          transparent var(--window-background-fade, 0%)
-        ),
-        var(--color-canvas) var(--window-background-fill, 0%)
-      );
-    }
-  }
-
   body {
     font-family: var(--preferred-ui-font, var(--ui-font));
     line-height: 18px;
@@ -77,26 +45,32 @@
     }
   }
 
+  /* 主窗口与子窗口共用强度滑杆，50% 时各自保留原有材质。 */
+  .workspace-shell,
+  .dialog-window::before {
+    background: color-mix(
+      in oklch,
+      color-mix(
+        in oklch,
+        var(--twilight-tint, var(--mat-window)),
+        transparent var(--window-background-fade, 0%)
+      ),
+      var(--color-canvas) var(--window-background-fill, 0%)
+    );
+  }
+
   .workspace-shell {
+    --titlebar-padding: 4px;
     position: relative;
     display: grid;
     grid-template-columns: auto auto minmax(0, 1fr);
-    grid-template-rows: 36px minmax(0, 1fr);
+    grid-template-rows: calc(36px + 2 * var(--titlebar-padding)) minmax(0, 1fr);
     flex: 1;
     min-height: 0;
     margin: min(1.6vw, 24px);
     padding: 0 8px 8px;
     overflow: hidden;
     border-radius: 22px;
-    background: color-mix(
-      in oklch,
-      color-mix(
-        in oklch,
-        var(--mat-window),
-        transparent var(--window-background-fade, 0%)
-      ),
-      var(--color-canvas) var(--window-background-fill, 0%)
-    );
     box-shadow: var(--shadow-window);
   }
 
@@ -171,7 +145,7 @@
     min-width: 0;
     height: 100%;
     border: 0;
-    padding: 0;
+    padding: var(--titlebar-padding) 0 var(--titlebar-padding) 4px;
     background: transparent;
   }
 
@@ -196,6 +170,17 @@
 
   .workspace-window-controls {
     margin: 0 -8px 0 4px;
+
+    /* 按钮的高亮保持 36px，额外留白仍可点击。 */
+    button {
+      position: relative;
+
+      &::before {
+        content: '';
+        position: absolute;
+        inset: calc(-1 * var(--titlebar-padding)) 0;
+      }
+    }
 
     button:hover {
       background: var(--fill-2);
@@ -330,14 +315,8 @@
     margin-right: 8px;
     border: none;
     border-radius: 13px;
-    background:
-      linear-gradient(
-        152deg,
-        color-mix(in srgb, var(--accent) 6%, transparent),
-        transparent 38%
-      ),
-      var(--mat-sidebar);
-    box-shadow: 0 2px 6px rgb(0 0 0 / 9%);
+    background: var(--mat-sidebar);
+    box-shadow: 0 1px 2px rgb(0 0 0 / 10%);
     isolation: isolate;
     transition:
       width var(--sidebar-motion),
@@ -415,20 +394,13 @@
 
     nav .nav-item-active {
       color: var(--label);
-      background: linear-gradient(
-        100deg,
-        color-mix(in srgb, var(--accent) 21%, var(--fill-1)),
-        var(--fill-2)
-      );
-      box-shadow:
-        inset 0 0 0 1px color-mix(in srgb, var(--accent) 11%, var(--sep)),
-        inset 0 1px var(--rim-mid);
+      background: var(--fill-1);
+
       > svg {
         color: var(--accent);
       }
       .sidebar-count {
         color: var(--label);
-        background: color-mix(in srgb, var(--accent) 18%, var(--fill-1));
       }
     }
 
@@ -604,10 +576,55 @@
       }
     }
 
+    /* 折叠容器会裁掉外光圈，搜索与分组编辑统一用一条内描边。 */
+    .field-inline {
+      width: calc(100% - 8px);
+      height: 24px;
+      margin-inline: 4px;
+      border: 0;
+      padding-inline: 8px 4px;
+      background: var(--fill-1);
+      color: var(--label-3);
+      box-shadow: inset 0 0 0 0.5px var(--sep);
+      transition:
+        background-color 150ms,
+        box-shadow 150ms;
+
+      &:hover {
+        background: var(--fill-2);
+      }
+      &:focus-within {
+        background: var(--control);
+        box-shadow: inset 0 0 0 1px
+          color-mix(in srgb, var(--accent) 68%, transparent);
+      }
+      > svg {
+        width: 12px;
+        height: 12px;
+        color: inherit;
+      }
+      input {
+        font-size: 12px;
+        line-height: 16px;
+        color: var(--label);
+        caret-color: var(--accent);
+        &::placeholder {
+          color: var(--label-3);
+        }
+      }
+      .search-count,
+      .field-action {
+        color: var(--label-2);
+      }
+      .field-action:is(:hover, :focus-visible) {
+        color: var(--label);
+        background: var(--fill-2);
+      }
+    }
+
     .sidebar-footer {
       gap: 6px;
       padding: 10px;
-      background: linear-gradient(180deg, var(--rim-mid), transparent);
 
       .btn {
         height: 32px;
@@ -805,7 +822,7 @@
       position: absolute;
       z-index: -1;
       inset: 0;
-      background: var(--sheet);
+      --twilight-tint: var(--sheet);
       pointer-events: none;
     }
 

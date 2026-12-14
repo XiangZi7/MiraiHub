@@ -1,5 +1,18 @@
 /** Full sentences keep variable content independent of each language's word order. */
 const entries = {
+  'database.navigatorCount': [
+    '1 个数据库 | {count} 个数据库',
+    '1 database | {count} databases',
+  ],
+  最近打开: ['最近打开', 'Recently opened'],
+  全部容器: ['全部容器', 'All containers'],
+  'Compose 项目': ['Compose 项目', 'Compose projects'],
+  隐藏对象浏览器: ['隐藏对象浏览器', 'Hide object browser'],
+  显示对象浏览器: ['显示对象浏览器', 'Show object browser'],
+  '筛选值，回车添加': ['筛选值，回车添加', 'Value, Enter to add'],
+  'database.viewPageSql': ['查看本页 SQL', 'View SQL for this page'],
+  精确统计: ['精确统计', 'Exact count'],
+  '约 {value0} 行': ['约 {value0} 行', 'About {value0} rows'],
   'sql.snippetPlaceholderHelp': [
     '占位写法：{full}、{mirror}；{end} 是最后的光标位置；字面量 $ 写作 {literal}',
     'Placeholders: {full}, {mirror}; {end} is the final cursor position; write a literal $ as {literal}',

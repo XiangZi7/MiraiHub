@@ -13,8 +13,3 @@ export interface ToastItem extends Required<Omit<ToastOptions, 'description'>> {
 }
 
 export type ToastInput = string | ToastOptions
-
-export interface NotificationItem extends ToastItem {
-  createdAt: number
-  read: boolean
-}

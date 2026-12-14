@@ -12,9 +12,10 @@ import type {
   DatabaseObjectKind,
 } from '@/types/database'
 import { cn } from '@/utils/cn'
+import { skinRuntime } from '@/utils/skin-state'
 import DatabaseTreeCollapse from './DatabaseTreeCollapse.vue'
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
 
 const props = defineProps<{
   schema: string
@@ -56,6 +57,22 @@ const state = reactive({
 const visibleObjects = computed(() => props.objects.slice(0, state.limit))
 const remaining = computed(() => props.objects.length - state.limit)
 const sentinel = useTemplateRef<InstanceType<typeof AppButton>>('sentinel')
+
+/** 暮光侧栏压缩大行数，中文按万和亿计量；悬停仍能看到完整预估值。 */
+const compactCount = computed(
+  () =>
+    new Intl.NumberFormat(locale.value, {
+      notation: 'compact',
+      maximumFractionDigits: 1,
+    })
+)
+
+/** 小数值保留千位分隔符，其他皮肤沿用完整行数。 */
+function rowEstimate(rows: number): string {
+  if (skinRuntime.layout !== 'twilight') return rows.toLocaleString()
+  if (rows < 10_000) return rows.toLocaleString(locale.value)
+  return compactCount.value.format(rows).replace(/([万亿])$/, ' $1')
+}
 
 function showMore(): void {
   state.limit += PAGE_SIZE
@@ -138,6 +155,7 @@ watch(
     aria-level="2"
     :aria-expanded="state.expanded"
     :aria-busy="loading"
+    :data-empty="!objects.length && !loading && !error ? '' : undefined"
     :data-tree-key="`category:${schema}:${kind}`"
     :data-tree-label="label"
     @click="toggleCategory"
@@ -263,8 +281,13 @@ watch(
         <span
           v-else-if="object.rowEstimate !== null"
           class="text-txt-4 text-[9px]"
+          :title="
+            skinRuntime.layout === 'twilight'
+              ? object.rowEstimate.toLocaleString(locale)
+              : undefined
+          "
         >
-          {{ object.rowEstimate.toLocaleString() }}
+          {{ rowEstimate(object.rowEstimate) }}
         </span>
       </AppButton>
 

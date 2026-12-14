@@ -411,10 +411,7 @@
 
   @media (prefers-reduced-motion: no-preference) {
     &:not(.reduce-motion)
-      :is(
-        .agent-welcome > :first-child,
-        [data-agent-composer] > form
-      )::before {
+      :is(.agent-welcome > :first-child, [data-agent-composer] > form)::before {
       animation: twilight-ai-rotate 5s linear infinite;
     }
   }

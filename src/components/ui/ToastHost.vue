@@ -308,7 +308,6 @@ function anchorLeavingToast(element: Element): void {
   bottom: 32px;
   left: 0;
   width: auto;
-  --toast-spring: 450ms cubic-bezier(0.2, 0.85, 0.25, 1.12);
 }
 
 .twilight-toasts .toast-list {
@@ -317,36 +316,9 @@ function anchorLeavingToast(element: Element): void {
 
 .twilight-toasts .toast-card {
   grid-template-columns: auto minmax(0, 1fr);
-  align-items: center;
-  width: fit-content;
   max-width: 90vw;
-  min-height: 40px;
   margin-inline: auto;
   padding: 10px 16px 10px 12px;
-  overflow: visible;
-  border: 0;
-  border-radius: 20px;
-  background: var(--mat-elevated);
-  box-shadow: var(--shadow-pop);
-  backdrop-filter: blur(28px) saturate(190%);
-}
-
-.twilight-toasts .toast-card::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  padding: 1px;
-  border-radius: inherit;
-  pointer-events: none;
-  background: linear-gradient(
-    180deg,
-    var(--rim-top),
-    var(--rim-mid) 28% 72%,
-    var(--rim-end)
-  );
-  mask:
-    linear-gradient(#000 0 0) content-box exclude,
-    linear-gradient(#000 0 0);
 }
 
 .twilight-toasts .toast-card-info {
@@ -366,25 +338,7 @@ function anchorLeavingToast(element: Element): void {
 }
 
 .twilight-toasts .toast-copy {
-  display: flex;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: 4px 10px;
   max-height: clamp(36px, 25vh - 34px, 96px);
-  overflow-y: auto;
-  padding: 0;
-}
-
-.twilight-toasts .toast-title,
-.twilight-toasts .toast-description {
-  min-width: 0;
-  margin: 0;
-  max-height: none;
-  overflow: visible;
-  font-size: 13px;
-  line-height: 18px;
-  font-weight: 500;
-  letter-spacing: normal;
 }
 
 .twilight-toasts .toast-close {
@@ -402,30 +356,6 @@ function anchorLeavingToast(element: Element): void {
 .twilight-toasts .toast-close:is(:hover, :focus-visible) {
   background: var(--control-selected);
   color: var(--label);
-}
-
-/* 参考动画的弹簧曲线，时长 450ms，回弹系数 0.25。 */
-@supports (transition-timing-function: linear(0, 1)) {
-  .twilight-toasts {
-    --toast-spring: 450ms
-      linear(
-        0,
-        0.1592,
-        0.4469,
-        0.7031,
-        0.8779,
-        0.9752,
-        1.0176,
-        1.0283,
-        1.0245,
-        1.0164,
-        1.009,
-        1.0038,
-        1.0009,
-        0.9996,
-        1
-      );
-  }
 }
 
 .twilight-toast-enter-active {
@@ -472,3 +402,4 @@ function anchorLeavingToast(element: Element): void {
   }
 }
 </style>
+<style src="../../assets/styles/twilight-toast.css"></style>

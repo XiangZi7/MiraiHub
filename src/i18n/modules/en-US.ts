@@ -278,18 +278,12 @@ export default {
     'Attachments are sent to the selected model when you send and saved in this chat.',
   '在 SSH 终端与数据库旁协作，可在输入框中选择操作审批方式。':
     'Work alongside SSH and databases; choose the approval mode in the composer.',
-  'notification.unread': 'Notifications ({count} unread)',
   成功: 'Success',
   错误: 'Error',
   警告: 'Warning',
   提示: 'Info',
   提醒: 'Warning',
   消息: 'Message',
-  通知中心: 'Notification center',
-  '保留本次运行中此窗口的最近 100 条通知':
-    'Keeps the latest 100 notifications in this window during this run',
-  暂无通知: 'No notifications',
-  清空通知: 'Clear notifications',
   'notification.dismiss': 'Dismiss {tone} notification',
   工作区: 'Workspace',
   服务器: 'Servers',

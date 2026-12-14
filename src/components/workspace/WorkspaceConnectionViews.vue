@@ -30,6 +30,7 @@ const DatabasesPage = defineAsyncComponent(
 )
 defineProps<{ closeWarning: (ids: string[]) => string }>()
 const emit = defineEmits<{
+  activate: [id: string]
   add: []
   search: []
   closeMany: [ids: string[]]
@@ -40,7 +41,7 @@ const workspace = useWorkspaceStore()
 const twilight = computed(() => skinRuntime.layout === 'twilight')
 const databaseTabs = useDatabaseWorkspaceTabs()
 const viewTabs = computed(() => workspaceViewTabs(workspace.tabs, databaseTabs))
-const { activeNav, hasOpenSectionTabs, selectTab } = useWorkspaceNavigation()
+const { activeNav, hasOpenSectionTabs } = useWorkspaceNavigation()
 const layout = injectWorkspaceTabSplit()!
 const state = reactive({ serversVisited: false, databasesVisited: false })
 const connectionPage = computed(() =>
@@ -63,14 +64,6 @@ watch(
   },
   { immediate: true }
 )
-// 分屏焦点使用实际内容标签；导航只切换所属连接，不改变其他分屏的选中项。
-function activate(id: string): void {
-  layout.activate(id)
-  const target = databaseWorkspaceTabTarget(id)
-  const owner = target?.connectionId ?? id
-  databaseTabs?.get(owner)?.select(target?.tabId ?? '')
-  if (workspace.activeId !== owner) void selectTab(owner)
-}
 </script>
 
 <template>
@@ -84,7 +77,7 @@ function activate(id: string): void {
       :in-titlebar="twilight && hasOpenSectionTabs"
       :tabs="viewTabs"
       :close-warning="closeWarning"
-      @activate="activate"
+      @activate="emit('activate', $event)"
       @add="emit('add')"
       @close-many="emit('closeMany', $event)"
       @close-overview="emit('closeOverview', $event)"

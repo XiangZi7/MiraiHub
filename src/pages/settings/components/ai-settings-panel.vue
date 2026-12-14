@@ -11,6 +11,7 @@ import AppConfirmDialog from '@/components/ui/AppConfirmDialog.vue'
 import AiProfileForm from '@/pages/settings/components/ai-profile-form.vue'
 import McpServersPanel from '@/pages/settings/components/mcp-servers-panel.vue'
 import AgentPromptsDialog from '@/components/agent/agent-prompts-dialog.vue'
+import { skinRuntime } from '@/utils/skin-state'
 import { IS_TAURI } from '@/utils/window'
 import { translateLabel } from '@/i18n'
 
@@ -41,7 +42,7 @@ function confirmDelete(): void {
 <template>
   <section
     class="ai-settings"
-    aria-labelledby="ai-settings-title"
+    aria-label="AI Agent"
   >
     <div
       class="ai-settings-scroll scroll-thin"
@@ -50,18 +51,20 @@ function confirmDelete(): void {
       tabindex="0"
     >
       <div class="ai-settings-content">
-        <header class="ai-settings-heading">
-          <AppIcon
-            name="lucide:bot"
-            :size="21"
-            class="text-accent"
-          />
-          <h2 id="ai-settings-title">AI Agent</h2>
-          <span class="beta">BETA</span>
-        </header>
-        <p class="subtitle">
-          {{ t('在 SSH 终端与数据库旁协作，可在输入框中选择操作审批方式。') }}
-        </p>
+        <template v-if="skinRuntime.layout !== 'twilight'">
+          <header class="ai-settings-heading">
+            <AppIcon
+              name="lucide:bot"
+              :size="21"
+              class="text-accent"
+            />
+            <h2>AI Agent</h2>
+            <span class="beta">BETA</span>
+          </header>
+          <p class="subtitle">
+            {{ t('在 SSH 终端与数据库旁协作，可在输入框中选择操作审批方式。') }}
+          </p>
+        </template>
         <p
           v-if="!IS_TAURI"
           class="notice"

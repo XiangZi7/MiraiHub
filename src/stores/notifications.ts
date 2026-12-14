@@ -1,14 +1,10 @@
 import { acceptHMRUpdate, defineStore } from 'pinia'
-import { computed, onScopeDispose, reactive } from 'vue'
+import { onScopeDispose, reactive } from 'vue'
 import { settingsSnapshot } from '@/composables/useSettings'
 import { playNotificationSound } from '@/utils/sound'
 
-import type {
-  ToastTone,
-  ToastInput,
-  ToastItem,
-  NotificationItem,
-} from '@/types/notification'
+import type { ToastTone, ToastInput, ToastItem } from '@/types/notification'
+
 interface ToastTimer {
   handle: ReturnType<typeof setTimeout>
   remaining: number
@@ -27,7 +23,6 @@ const MAX_VISIBLE_TOASTS = 4
 export const useNotificationsStore = defineStore('notifications', () => {
   const items = reactive<ToastItem[]>([])
 
-  const notifications = reactive<NotificationItem[]>([])
   const timers = new Map<string, ToastTimer>()
   let nextId = 0
 
@@ -102,16 +97,6 @@ export const useNotificationsStore = defineStore('notifications', () => {
     const id = `toast-${Date.now()}-${nextId++}`
     const duration = options.duration ?? DEFAULT_DURATIONS[tone]
     items.push({ id, tone, title, description, duration })
-    notifications.unshift({
-      id,
-      tone,
-      title,
-      description,
-      duration,
-      createdAt: Date.now(),
-      read: false,
-    })
-    notifications.splice(100)
     startTimer(id, duration)
 
     if (settingsSnapshot().notificationSound) playNotificationSound(tone)
@@ -124,24 +109,7 @@ export const useNotificationsStore = defineStore('notifications', () => {
   }
 
   onScopeDispose(clear)
-  return {
-    items,
-    notifications,
-    show,
-    dismiss,
-    clear,
-    pause,
-    resume,
-    unreadCount: computed(
-      () => notifications.filter(item => !item.read).length
-    ),
-    markAllRead: () => {
-      for (const item of notifications) item.read = true
-    },
-    clearNotifications: () => {
-      notifications.splice(0)
-    },
-  }
+  return { items, show, dismiss, clear, pause, resume }
 })
 
 if (import.meta.hot)
