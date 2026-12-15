@@ -278,7 +278,7 @@
     padding-inline: 4px;
     min-width: 0;
 
-    > .scroll-none {
+    .tab-track {
       gap: 4px;
     }
 
@@ -287,7 +287,6 @@
     }
 
     .tab-item {
-      flex: 0 1 216px;
       min-width: 118px;
       height: 30px;
       border: none;
@@ -297,10 +296,7 @@
       font-weight: 500;
 
       > span {
-        min-width: 0;
-        flex: 1;
-        text-overflow: ellipsis;
-        overflow: hidden;
+        flex-grow: 1;
       }
 
       &:hover {

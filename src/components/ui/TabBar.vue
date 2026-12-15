@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n'
 
-import { computed, useTemplateRef } from 'vue'
+import { computed, useTemplateRef, watch } from 'vue'
+import { useResizeObserver } from '@vueuse/core'
 import AppIcon from './AppIcon.vue'
 import AppContextMenu from './AppContextMenu.vue'
 import type { ContextMenuItem } from '@/types/context-menu'
@@ -56,6 +57,44 @@ const emit = defineEmits<{
 
 const active = defineModel<string>('active', { required: true })
 const tabList = useTemplateRef<HTMLElement>('tabList')
+const tabTrack = useTemplateRef('tabTrack')
+
+/** 标签溢出时把普通滚轮转为横向滚动，保留触控板横滑、Shift 滚动和缩放手势。 */
+function scrollTabs(event: WheelEvent): void {
+  const list = tabList.value
+  if (
+    !list ||
+    event.ctrlKey ||
+    event.shiftKey ||
+    Math.abs(event.deltaX) >= Math.abs(event.deltaY) ||
+    list.scrollWidth <= list.clientWidth
+  )
+    return
+  const unit =
+    event.deltaMode === WheelEvent.DOM_DELTA_LINE
+      ? 16
+      : event.deltaMode === WheelEvent.DOM_DELTA_PAGE
+        ? list.clientWidth
+        : 1
+  list.scrollLeft += event.deltaY * unit
+  event.preventDefault()
+}
+
+/** 切换标签时只滚动到足以看清当前标签的位置，不改变终端焦点。 */
+function revealActiveTab(): void {
+  const list = tabList.value
+  if (!list || list.scrollWidth <= list.clientWidth) return
+  list
+    .querySelector<HTMLElement>(
+      `[data-reorderable-tab-id="${CSS.escape(active.value)}"]`
+    )
+    ?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+}
+
+watch(active, revealActiveTab, { flush: 'post' })
+// 窗口、分屏宽度变化以及字体加载、标签展开都会改变当前标签的可见范围。
+useResizeObserver([tabList, tabTrack], revealActiveTab)
+
 const reorder = useTabReorder({
   tabs: () => props.tabs,
   container: () => tabList.value,
@@ -141,106 +180,112 @@ function handleTabKeydown(event: KeyboardEvent, id: string): void {
 </script>
 
 <template>
-  <div
-    ref="tabList"
-    role="tablist"
-    :aria-label="t('打开的标签')"
-    class="scroll-none flex h-full min-w-0 items-center gap-0.5 overflow-x-auto"
-  >
-    <!-- 关闭按钮嵌在标签里，所以外层用 div 而不是 button：button 不能嵌套 -->
-    <!-- 增删与排序带位移过渡：新增从窄到宽淡入，关闭宽度收缩淡出，相邻标签随之平移；
-         减少动画时全部瞬时完成 -->
-    <TransitionGroup
-      enter-active-class="overflow-hidden motion-safe:transition-[opacity,max-width,padding,translate] motion-safe:duration-180 motion-safe:ease-out motion-reduce:transition-none"
-      enter-from-class="max-w-0 px-0! opacity-0 translate-y-1"
-      enter-to-class="max-w-96"
-      leave-active-class="overflow-hidden motion-safe:transition-[opacity,max-width,padding] motion-safe:duration-150 motion-safe:ease-in motion-reduce:transition-none"
-      leave-from-class="max-w-96"
-      leave-to-class="max-w-0 px-0! opacity-0"
-      move-class="motion-safe:transition-[translate,transform] motion-safe:duration-200 motion-safe:ease-out motion-reduce:transition-none"
-    >
+  <div class="flex h-full min-w-0 items-center">
     <div
-      v-for="(tab, index) in tabs"
-      :key="tab.id"
-      role="tab"
-      tabindex="0"
-      :data-reorderable-tab-id="tab.id"
-      :aria-selected="active === tab.id"
-      :aria-posinset="index + 1"
-      :aria-setsize="tabs.length"
-      :data-tooltip="
-        tab.tooltip?.map(row => `${row.label}：${row.value}`).join('\n')
-      "
-      :data-tooltip-details="
-        tab.tooltip ? JSON.stringify(tab.tooltip) : undefined
-      "
-      :title="
-        t(
-          splitDraggable
-            ? '{value0} · 拖到内容区边缘分屏；拖动或 Alt + ←/→ 排序'
-            : '{value0} · 右键操作，中键关闭；拖动或 Alt + ←/→ 排序',
-          {
-            value0: tab.label,
-          }
-        )
-      "
-      :style="
-        active === tab.id
-          ? { borderBottomColor: tab.accent || 'var(--color-accent)' }
-          : undefined
-      "
-      :class="
-        cn(
-          'tab-item group flex h-full shrink-0 items-center gap-2 rounded-t-lg border-b-2 px-3 text-xs transition-colors duration-150 motion-reduce:transition-none',
-          active === tab.id
-            ? 'bg-card text-txt border-transparent'
-            : 'text-txt-3 hover:bg-panel hover:text-txt-2 border-transparent',
-          reorder.draggedId.value === tab.id && 'tab-item-dragging',
-          reorder.targetId.value === tab.id &&
-            reorder.targetPosition.value === 'before' &&
-            'tab-drop-before',
-          reorder.targetId.value === tab.id &&
-            reorder.targetPosition.value === 'after' &&
-            'tab-drop-after'
-        )
-      "
-      @click="activateTab(tab.id)"
-      @keydown="handleTabKeydown($event, tab.id)"
-      @pointerdown="reorder.start($event, tab.id)"
-      @contextmenu="menu.show($event, tab.id)"
-      @mousedown.middle.prevent
-      @auxclick.middle.stop.prevent="closeFromPointer(tab.id)"
+      ref="tabList"
+      role="tablist"
+      :aria-label="t('打开的标签')"
+      class="scroll-none h-full min-w-0 overflow-x-auto"
+      @wheel="scrollTabs"
     >
-      <StatusDot
-        v-if="tab.dot"
-        :tone="tab.dot"
-        :size="6"
-        :glow="tab.dot !== 'txt-3'"
-      />
-      <AppIcon
-        v-else-if="tab.icon"
-        :name="tab.icon"
-        :size="tab.iconSize ?? 13"
-        :class="tab.iconClass"
-      />
-      <span class="whitespace-nowrap">{{ tab.label }}</span>
-
-      <!-- 常态半隐，hover 才显形：一排标签全挂着叉号太吵 -->
-      <button
-        v-if="tab.closable"
-        type="button"
-        data-tab-action
-        class="hover:bg-hover -mr-1 grid size-4 shrink-0 place-items-center rounded opacity-0 transition-opacity group-focus-within:opacity-60 group-hover:opacity-60 hover:opacity-100!"
-        :title="t('关闭 {value0}', { value0: tab.label })"
-        @click.stop="emit('close', tab.id)"
+      <!-- 关闭按钮嵌在标签里，所以外层用 div 而不是 button：button 不能嵌套 -->
+      <!-- 增删与排序带位移过渡：新增从窄到宽淡入，关闭宽度收缩淡出，相邻标签随之平移；
+         减少动画时全部瞬时完成 -->
+      <TransitionGroup
+        ref="tabTrack"
+        tag="div"
+        class="tab-track flex h-full w-max items-center gap-0.5"
+        enter-active-class="overflow-hidden motion-safe:transition-[opacity,max-width,padding,translate] motion-safe:duration-180 motion-safe:ease-out motion-reduce:transition-none"
+        enter-from-class="max-w-0 px-0! opacity-0 translate-y-1"
+        enter-to-class="max-w-96"
+        leave-active-class="overflow-hidden motion-safe:transition-[opacity,max-width,padding] motion-safe:duration-150 motion-safe:ease-in motion-reduce:transition-none"
+        leave-from-class="max-w-96"
+        leave-to-class="max-w-0 px-0! opacity-0"
+        move-class="motion-safe:transition-[translate,transform] motion-safe:duration-200 motion-safe:ease-out motion-reduce:transition-none"
       >
-        <AppIcon
-          name="lucide:x"
-          :size="12"
-        />
-      </button>
+        <div
+          v-for="(tab, index) in tabs"
+          :key="tab.id"
+          role="tab"
+          tabindex="0"
+          :data-reorderable-tab-id="tab.id"
+          :aria-selected="active === tab.id"
+          :aria-posinset="index + 1"
+          :aria-setsize="tabs.length"
+          :data-tooltip="
+            tab.tooltip?.map(row => `${row.label}：${row.value}`).join('\n')
+          "
+          :data-tooltip-details="
+            tab.tooltip ? JSON.stringify(tab.tooltip) : undefined
+          "
+          :title="
+            t(
+              splitDraggable
+                ? '{value0} · 拖到内容区边缘分屏；拖动或 Alt + ←/→ 排序'
+                : '{value0} · 右键操作，中键关闭；拖动或 Alt + ←/→ 排序',
+              {
+                value0: tab.label,
+              }
+            )
+          "
+          :style="
+            active === tab.id
+              ? { borderBottomColor: tab.accent || 'var(--color-accent)' }
+              : undefined
+          "
+          :class="
+            cn(
+              'tab-item group flex h-full shrink-0 items-center gap-2 rounded-t-lg border-b-2 px-3 text-xs transition-colors duration-150 motion-reduce:transition-none',
+              active === tab.id
+                ? 'bg-card text-txt border-transparent'
+                : 'text-txt-3 hover:bg-panel hover:text-txt-2 border-transparent',
+              reorder.draggedId.value === tab.id && 'tab-item-dragging',
+              reorder.targetId.value === tab.id &&
+                reorder.targetPosition.value === 'before' &&
+                'tab-drop-before',
+              reorder.targetId.value === tab.id &&
+                reorder.targetPosition.value === 'after' &&
+                'tab-drop-after'
+            )
+          "
+          @click="activateTab(tab.id)"
+          @keydown="handleTabKeydown($event, tab.id)"
+          @pointerdown="reorder.start($event, tab.id)"
+          @contextmenu="menu.show($event, tab.id)"
+          @mousedown.middle.prevent
+          @auxclick.middle.stop.prevent="closeFromPointer(tab.id)"
+        >
+          <StatusDot
+            v-if="tab.dot"
+            :tone="tab.dot"
+            :size="6"
+            :glow="tab.dot !== 'txt-3'"
+          />
+          <AppIcon
+            v-else-if="tab.icon"
+            :name="tab.icon"
+            :size="tab.iconSize ?? 13"
+            :class="tab.iconClass"
+          />
+          <span class="whitespace-nowrap">{{ tab.label }}</span>
+
+          <!-- 常态半隐，hover 才显形：一排标签全挂着叉号太吵 -->
+          <button
+            v-if="tab.closable"
+            type="button"
+            data-tab-action
+            class="hover:bg-hover -mr-1 grid size-4 shrink-0 place-items-center rounded opacity-0 transition-opacity group-focus-within:opacity-60 group-hover:opacity-60 hover:opacity-100!"
+            :title="t('关闭 {value0}', { value0: tab.label })"
+            @click.stop="emit('close', tab.id)"
+          >
+            <AppIcon
+              name="lucide:x"
+              :size="12"
+            />
+          </button>
+        </div>
+      </TransitionGroup>
     </div>
-    </TransitionGroup>
 
     <button
       v-if="addable"
