@@ -172,6 +172,7 @@
     &[data-category='data'] {
       --tile: linear-gradient(#ffb544, #ff8500);
     }
+    &[data-category='codex-mcp'],
     &[data-category='security'] {
       --tile: linear-gradient(#6f8dff, #3a52e0);
     }

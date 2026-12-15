@@ -328,6 +328,255 @@ test('同步设置不显示网址或登录表单，头像弹窗负责注册和�
   }
 })
 
+test('个人卡片只显示服务主机，预览裁切后经确认才更新共享头像', async () => {
+  const file = 'src/components/workspace/AccountProfile.vue'
+  const boundary = dataModule(`
+    import { reactive } from ${JSON.stringify(import.meta.resolve('vue'))}
+    export const calls = [], errors = []
+    export const toast = { success() {}, warning: e => errors.push(e), error: e => errors.push(e) }
+    export const cloud = reactive({
+      session: { server: 'https://abc@example.org:8443/path?detail=private', user: { username: 'alice' } },
+      status: 'synced',
+      async refreshAvatar() { calls.push('read') },
+      async saveAvatar(png) { calls.push(png) },
+      async logout() { calls.push('logout') }
+    })
+    export const useCloudStore = () => cloud
+  `)
+  const profileLoad = sourceLoader(
+    { '@/stores/cloud': boundary, '@/composables/useToast': boundary },
+    [file, 'src/components/ui/AppButton.vue']
+  )
+  const { calls, errors, cloud } = await import(boundary)
+  const { default: Profile } = await profileLoad(file)
+  const props = reactive({ initial: 'A', avatar: 'data:image/png;base64,old' })
+  const root = node('root')
+  const app = renderer.createApp({ render: () => h(Profile, props) })
+  const all = el => [el, ...el.children.flatMap(all)]
+  const button = label =>
+    all(root).find(el => el.type === 'button' && visible(el).includes(label))
+  const photo = () => all(root).find(el => el.type === 'img')?.props.src
+  i18n.global.locale.value = 'zh-CN'
+  app.use(i18n).mount(root)
+  try {
+    assert.match(visible(root), /alice.*example\.org:8443.*连接已同步/)
+    assert.doesNotMatch(visible(root), /https:|abc@|path|private/)
+    const input = all(root).find(el => el.type === 'input')
+    input.files = [{ type: 'image/svg+xml' }]
+    await input.props.onChange()
+    input.files = [{ type: 'image/png', size: 10 * 1024 * 1024 + 1 }]
+    await input.props.onChange()
+    assert.deepEqual(errors, [
+      '请选择 PNG、JPG 或 WebP 图片',
+      '请选择不超过 10 MB 的图片',
+    ])
+    let crop
+    const bitmap = { width: 900, height: 600, close() {} }
+    globalThis.createImageBitmap = async () => bitmap
+    globalThis.document = {
+      createElement: () => ({
+        getContext: () => ({
+          drawImage: (...args) => {
+            crop = args
+          },
+        }),
+        toDataURL: type => `data:${type};base64,new`,
+      }),
+    }
+    input.files = [{ type: 'image/jpeg', size: 2000 }]
+    await input.props.onChange()
+    await nextTick()
+    assert.deepEqual(crop, [bitmap, 150, 0, 600, 600, 0, 0, 256, 256])
+    assert.equal(photo(), 'data:image/png;base64,new')
+    assert.deepEqual(calls, ['read'])
+    button('取消').props.onClick()
+    await nextTick()
+    assert.equal(photo(), props.avatar)
+    await input.props.onChange()
+    await nextTick()
+    await button('保存头像').props.onClick()
+    await nextTick()
+    button('移除头像').props.onClick()
+    await nextTick()
+    assert.equal(photo(), undefined)
+    assert.deepEqual(calls, ['read', 'new'])
+    await button('确认移除').props.onClick()
+    cloud.status = 'syncing'
+    await nextTick()
+    assert.equal(button('退出登录').props.disabled, true)
+    cloud.status = 'idle'
+    i18n.global.locale.value = 'en-US'
+    await nextTick()
+    assert.match(visible(root), /Change photo.*Remove photo/)
+    await button('Sign out').props.onClick()
+    assert.deepEqual(calls, ['read', 'new', null, 'logout'])
+  } finally {
+    app.unmount()
+    delete globalThis.document
+    delete globalThis.createImageBitmap
+    i18n.global.locale.value = 'zh-CN'
+  }
+})
+
+test('Codex MCP 按会话和目标独立授权，只有点击复制才取配置', async () => {
+  const file = 'src/pages/settings/components/codex-mcp-panel.vue'
+  const boundary = dataModule(`
+    export const calls = [], copied = [], notices = []
+    export const toast = { success: text => notices.push(text), error: text => notices.push(text) }
+    export const copyText = async text => copied.push(text)
+    export const errorMessage = error => error.message
+    export const IS_TAURI = true
+    export const formatDateTime = () => '12:00'
+    export const skinRuntime = {layout:'twilight'}
+    export const late = Promise.withResolvers()
+    export async function invoke(command, args) {
+      calls.push([command, args])
+      if (command === 'codex_mcp_status') return {
+        grants: [],
+        ssh: [{ id:'ssh1', host:'demo', username:'alice', port:22 }],
+        databases: ['old', 'current', 'readonly'].map(sessionId => ({
+          sessionId, database:'sales', endpoint:sessionId, kind:'mysql', readOnly:sessionId==='readonly'
+        }))
+      }
+      if (command === 'codex_mcp_grant') return { id:args.target.sessionId, ...args }
+      if (command === 'codex_mcp_config') return 'sensitive-config'
+      if (command === 'codex_mcp_tables') {
+        if (args.sessionId==='old') return late.promise
+        return [{schema:'a',name:'logs'}, {schema:'b',name:'logs'}]
+      }
+    }
+  `)
+  const host = tag =>
+    dataModule(`
+    import { h } from ${JSON.stringify(import.meta.resolve('vue'))}
+    export default (props, {slots}) => h('${tag}', props, slots.default?.())
+  `)
+  const loadPanel = sourceLoader(
+    {
+      ...Object.fromEntries(
+        [
+          '@tauri-apps/api/core',
+          '@/composables/useToast',
+          '@/api/ssh',
+          '@/utils/window',
+          '@/utils/skin-state',
+          '@/utils/clipboard',
+          '@/utils/time',
+        ].map(key => [key, boundary])
+      ),
+      '@/components/ui/AppSelect.vue': host('select'),
+      '@/components/ui/AppInput.vue': host('path'),
+      '@/components/ui/AppCheckbox.vue': host('permission'),
+      '@/components/ui/AppSegmentGroup.vue': host('segments'),
+    },
+    [file, 'src/components/ui/AppButton.vue']
+  )
+  const { calls, copied, notices, late } = await import(boundary)
+  const { default: Panel } = await loadPanel(file)
+  const root = node('root')
+  const app = renderer.createApp(Panel)
+  const all = el => [el, ...el.children.flatMap(all)]
+  const find = type => all(root).filter(el => el.type === type)
+  const button = label => find('button').find(el => visible(el).includes(label))
+  const change = async (el, value) => {
+    el.props['onUpdate:modelValue'](value)
+    await nextTick()
+  }
+  const click = async label => {
+    const el = button(label)
+    assert.ok(el && !el.props.disabled, label)
+    await el.props.onClick()
+    await nextTick()
+  }
+  const checks = () => find('permission').map(el => el.props.modelValue)
+  const none = [false, false, false, false]
+  i18n.global.locale.value = 'zh-CN'
+  app.use(i18n).mount(root)
+  try {
+    await Promise.resolve()
+    await nextTick()
+    assert.deepEqual(calls, [['codex_mcp_status', undefined]])
+    assert.deepEqual(checks(), none)
+    assert.ok(find('permission').every(el => el.props.disabled))
+    await change(find('select')[0], 'ssh1')
+    for (const root of ['/', '/dev', '/sys/fs', '/proc', '/data/../etc']) {
+      await change(find('path')[0], root)
+      assert.ok(find('permission').every(el => el.props.disabled))
+    }
+    await change(find('path')[0], '/data')
+    await change(find('permission')[0], true)
+    await change(find('path')[0], '/srv/')
+    assert.deepEqual(checks(), none)
+    assert.ok(button('开通授权').props.disabled)
+    await change(find('permission')[2], true)
+    await click('开通授权')
+    assert.deepEqual(calls.at(-1), [
+      'codex_mcp_grant',
+      {
+        target: { kind: 'ssh', sessionId: 'ssh1', root: '/srv' },
+        permissions: {
+          read: false,
+          create: false,
+          update: true,
+          delete: false,
+        },
+      },
+    ])
+    assert.deepEqual(checks(), none)
+    assert.equal(copied.length, 0)
+    await click('复制配置')
+    assert.deepEqual(copied, ['sensitive-config'])
+    assert.doesNotMatch(visible(root) + notices.join(' '), /sensitive-config/)
+    find('div').find(el =>
+      el.props.class?.includes('settings-rows')
+    ).scrollIntoView = () => {}
+    await click('修改权限')
+    assert.deepEqual(checks(), [false, false, true, false])
+    await change(find('permission')[0], true)
+    await click('保存权限')
+    assert.equal(calls.at(-1)[1].permissions.read, true)
+    await click('数据库表')
+    await change(find('select')[0], 'old')
+    await change(find('select')[0], 'current')
+    late.resolve([{ schema: 'wrong', name: 'stale' }])
+    await late.promise
+    await nextTick()
+    const tables = () => find('select')[1].props.options
+    assert.deepEqual(
+      tables().map(item => item.label),
+      ['a.logs', 'b.logs']
+    )
+    await change(find('select')[1], tables()[0].value)
+    await change(find('permission')[3], true)
+    await change(find('select')[1], tables()[1].value)
+    assert.deepEqual(checks(), none)
+    await change(find('permission')[1], true)
+    await click('开通授权')
+    assert.deepEqual(calls.at(-1)[1].target, {
+      kind: 'database',
+      sessionId: 'current',
+      database: 'sales',
+      schema: 'b',
+      table: 'logs',
+    })
+    assert.equal(find('li').length, 2)
+    await change(find('select')[0], 'readonly')
+    await nextTick()
+    await change(find('select')[1], tables()[0].value)
+    assert.deepEqual(
+      find('permission').map(el => el.props.disabled),
+      [false, true, true, true]
+    )
+    await click('撤销授权')
+    assert.deepEqual(calls.at(-1), ['codex_mcp_revoke', { id: 'current' }])
+    await click('全部停用')
+    assert.equal(calls.at(-1)[0], 'codex_mcp_stop')
+    assert.equal(find('li').length, 0)
+  } finally {
+    app.unmount()
+  }
+})
+
 test('agent composer pastes images, leaves text paste native, previews images and respects disabled or reading state', async () => {
   const { default: Composer } = await load(components[3])
   const { readAgentAttachment } = await load('src/utils/agent-attachments.ts')

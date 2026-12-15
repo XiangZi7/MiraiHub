@@ -44,6 +44,8 @@ export const en: Record<string, string> = {
   命令片段: 'Snippets',
   '命令片段已复制，可粘贴到终端': 'Snippet copied, paste it into a terminal',
   复制失败: 'Copy failed',
+  '复制 SSH 地址': 'Copy SSH address',
+  'SSH 地址已复制': 'SSH address copied',
   插入终端: 'Insert into terminal',
   '插入到终端（不会自动执行）':
     'Insert into terminal (will not run automatically)',

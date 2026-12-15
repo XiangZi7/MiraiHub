@@ -1,0 +1,244 @@
+use super::*;
+use crate::db::{manager::DatabasePool, models::DatabaseConfig};
+use reqwest::{Client, StatusCode};
+use serde_json::{json, Value};
+use tauri::test::{mock_builder, mock_context, noop_assets};
+
+/// 每项权限只出现同一类目标的对应工具，未授权的写入不能通过手工构造工具名执行。
+#[test]
+fn permissions_are_independent() {
+    for mask in 0..16 {
+        let permissions = Permissions {
+            read: mask & 1 != 0,
+            create: mask & 2 != 0,
+            update: mask & 4 != 0,
+            delete: mask & 8 != 0,
+        };
+        let mut grant = Grant {
+            id: "sample".into(),
+            revision: 0,
+            target: Target::Ssh {
+                session_id: "s".into(),
+                root: "/example".into(),
+            },
+            permissions,
+        };
+        for kind in ["ssh", "db"] {
+            let names = grant.allowed().collect::<Vec<_>>();
+            for (bit, suffix) in ["read", "create", "update", "delete"].iter().enumerate() {
+                let name = format!("{kind}_{suffix}");
+                assert_eq!(names.contains(&name.as_str()), mask & (1 << bit) != 0);
+            }
+            assert_eq!(
+                names.contains(&"ssh_list"),
+                kind == "ssh" && permissions.read
+            );
+            for name in names {
+                assert!(name.starts_with(kind));
+                assert_eq!(
+                    grant.definition(name)["inputSchema"]["additionalProperties"],
+                    false
+                );
+            }
+            grant.target = Target::Database {
+                session_id: "d".into(),
+                database: "main".into(),
+                schema: "main".into(),
+                table: "items".into(),
+            };
+        }
+    }
+}
+
+/// 真实 HTTP 客户端与临时 SQLite 验证授权、权限变动、撤销与会话关闭，不读写用户数据。
+#[tokio::test]
+async fn loopback_scopes_each_token_and_rechecks_every_call() {
+    let app = mock_builder()
+        .manage(Service::default())
+        .manage(DatabaseManager::new())
+        .build(mock_context(noop_assets()))
+        .unwrap();
+    let app = app.handle();
+    let service = app.state::<Service>();
+    assert!(service.0.lock().await.listener.is_none());
+    let manager = app.state::<DatabaseManager>();
+    let folder = tempfile::tempdir().unwrap();
+    let config: DatabaseConfig = serde_json::from_value(json!({
+        "kind":"sqlite","host":folder.path().join("db.sqlite"),"port":0,"username":""
+    }))
+    .unwrap();
+    let session_id = manager.connect(config).await.unwrap().session_id;
+    let DatabasePool::Sqlite(pool) = manager.pool(&session_id).await.unwrap() else {
+        unreachable!()
+    };
+    sqlx::raw_sql("CREATE TABLE items(id INTEGER PRIMARY KEY, name TEXT); CREATE TABLE other(id INTEGER PRIMARY KEY); INSERT INTO items VALUES (1, 'one');")
+        .execute(&pool).await.unwrap();
+    let table = |name: &str| Target::Database {
+        session_id: session_id.clone(),
+        database: "main".into(),
+        schema: "main".into(),
+        table: name.into(),
+    };
+    assert!(service
+        .grant(app, table("items"), Permissions::default())
+        .await
+        .is_err());
+    assert!(service.0.lock().await.listener.is_none());
+    let read = Permissions {
+        read: true,
+        ..Default::default()
+    };
+    let grant = service.grant(app, table("items"), read).await.unwrap();
+    let second = service.grant(app, table("other"), read).await.unwrap();
+    let (url, token, token2) = {
+        let registry = service.0.lock().await;
+        let config = registry.config(&grant.id).unwrap();
+        let url = format!(
+            "http://127.0.0.1:{}/mcp",
+            registry.listener.as_ref().unwrap().port
+        );
+        let token = registry.entries[0].token.clone();
+        assert!(config.contains(&url) && config.contains(&token));
+        assert!(!serde_json::to_string(&grant).unwrap().contains(&token));
+        (url, token, registry.entries[1].token.clone())
+    };
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let client = Client::builder().no_proxy().build().unwrap();
+    let post = |token: &str, method: &str, params: Value| {
+        client
+            .post(&url)
+            .bearer_auth(token)
+            .json(&json!({"jsonrpc":"2.0","id":1,"method":method,"params":params}))
+    };
+    let list = || post(&token, "tools/list", json!({}));
+    assert_eq!(
+        post("invalid", "tools/list", json!({}))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        list()
+            .header("origin", "https://example.test")
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        list()
+            .header("host", "example.test")
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        list()
+            .header("mcp-protocol-version", "invalid")
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        client.get(&url).send().await.unwrap().status(),
+        StatusCode::METHOD_NOT_ALLOWED
+    );
+    let init: Value = post(
+        &token,
+        "initialize",
+        json!({"protocolVersion":"2025-06-18"}),
+    )
+    .send()
+    .await
+    .unwrap()
+    .json()
+    .await
+    .unwrap();
+    assert_eq!(init["result"]["protocolVersion"], "2025-06-18");
+    let notification = json!({"jsonrpc":"2.0","method":"notifications/initialized"});
+    assert_eq!(
+        client
+            .post(&url)
+            .bearer_auth(&token)
+            .json(&notification)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::ACCEPTED
+    );
+    let tools: Value = list().send().await.unwrap().json().await.unwrap();
+    assert_eq!(tools["result"]["tools"].as_array().unwrap().len(), 1);
+    assert_eq!(tools["result"]["tools"][0]["name"], "db_read");
+    let call = async |name: &str, args: Value| -> Value {
+        let v: Value = post(&token, "tools/call", json!({"name":name,"arguments":args}))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        v["result"].clone()
+    };
+    let row = json!({"values":{"id":2,"name":"two"}});
+    assert_eq!(call("db_create", row.clone()).await["isError"], true);
+    assert_eq!(
+        call("db_delete", json!({"key":{"id":1}})).await["isError"],
+        true
+    );
+    assert_eq!(call("ssh_read", json!({"path":"x"})).await["isError"], true);
+    assert_eq!(
+        call("db_read", json!({"table":"other"})).await["isError"],
+        true
+    );
+    assert!(call("db_read", json!({})).await["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .contains("one"));
+    let only_create = Permissions {
+        create: true,
+        ..Default::default()
+    };
+    let changed = service
+        .grant(app, table("items"), only_create)
+        .await
+        .unwrap();
+    assert_eq!(grant.id, changed.id);
+    assert_eq!(call("db_read", json!({})).await["isError"], true);
+    assert_eq!(
+        call("db_create", row).await["content"][0]["text"],
+        "{\"affectedRows\":1}"
+    );
+    let other: Value = post(
+        &token2,
+        "tools/call",
+        json!({"name":"db_read","arguments":{}}),
+    )
+    .send()
+    .await
+    .unwrap()
+    .json()
+    .await
+    .unwrap();
+    assert!(!other["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .contains("two"));
+    service.0.lock().await.remove(&grant.id);
+    assert_eq!(
+        list().send().await.unwrap().status(),
+        StatusCode::UNAUTHORIZED
+    );
+    assert!(service.0.lock().await.config(&second.id).is_ok());
+    manager.disconnect(&session_id).await.unwrap();
+    assert!(service.authorize(app, token2.as_bytes()).await.is_none());
+    service.prune(app).await;
+    assert!(service.0.lock().await.listener.is_none());
+}

@@ -19,12 +19,20 @@ watch([() => props.sessionId, () => props.active], () =>
   details.value?.hidePopover()
 )
 const detailsPosition = shallowRef({ left: '0px', top: '0px' })
-/** 在监控入口下方打开详情，靠近右边缘时让浮层留在窗口内。 */
+const detailsWidth = 340
+/** 宽栏跟随点击的指标，键盘打开时靠近展开箭头。界面缩放后也保留窗口边距。 */
 function positionDetails(event: MouseEvent): void {
-  const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
+  const trigger = event.currentTarget as HTMLElement
+  const rect = trigger.getBoundingClientRect()
+  const scale = rect.width / trigger.offsetWidth || 1
+  const right = Math.min(rect.right, window.innerWidth - 8) / scale
+  const left =
+    twilight.value && event.detail
+      ? Math.min(event.clientX / scale - detailsWidth / 2, right - detailsWidth)
+      : right - detailsWidth
   detailsPosition.value = {
-    left: `${Math.max(8, Math.min(rect.right - 340, window.innerWidth - 348))}px`,
-    top: `${rect.bottom + 8}px`,
+    left: `${Math.max(8, left)}px`,
+    top: `${rect.bottom / scale + 8}px`,
   }
 }
 const { stats, loading, error, refresh } = useSystemStats(
@@ -44,18 +52,19 @@ const systemInfo = computed(() => {
   ].join('\n')
 })
 /** 给进度条限定填充范围并区分负载，详情和复制仍使用完整的指标值。 */
-function metricGauge(main: string, sub: string, percent: number) {
+function metricGauge(label: string, detail: string, percent: number) {
   return {
-    main,
-    sub,
-    width: `${Math.min(100, Math.max(3, percent))}%`,
+    label,
+    detail,
+    percent: `${percent.toFixed(0)}%`,
+    width: `${Math.min(100, Math.max(0, percent))}%`,
     tone:
       percent >= 85 ? 'bg-danger' : percent >= 65 ? 'bg-orange' : 'bg-success',
   }
 }
 
 /** 内存与磁盘采用同一刻度，已用和总量单位一致时只保留末尾的单位。 */
-function usage(used: number, total: number) {
+function usage(label: string, used: number, total: number) {
   const current = splitKb(used)
   const capacity = splitKb(total)
   const main =
@@ -65,7 +74,11 @@ function usage(used: number, total: number) {
   const sub = `${capacity.value} ${capacity.unit}`
   return {
     value: `${main}/${sub}`,
-    gauge: metricGauge(main, `/ ${sub}`, total > 0 ? (used / total) * 100 : 0),
+    gauge: metricGauge(
+      label,
+      `${main} / ${sub}`,
+      total > 0 ? (used / total) * 100 : 0
+    ),
   }
 }
 /** 监控栏和详情弹窗复用同一份会话快照。 */
@@ -76,19 +89,19 @@ const metrics = computed(() => {
   const cores = twilight.value
     ? t('{count} 核', { count: cpu.cores })
     : `${cpu.cores}C`
-  const diskUsage = usage(disk.usedKb, disk.totalKb)
+  const diskUsage = usage(t('Disk'), disk.usedKb, disk.totalKb)
   return [
     {
       id: 'cpu',
       icon: 'lucide:cpu',
-      gauge: metricGauge(`${cpu.usage.toFixed(0)}%`, cores, cpu.usage),
+      gauge: metricGauge('CPU', cores, cpu.usage),
       value: `${cpu.usage.toFixed(0)}% (${cores})`,
       title: `CPU · ${t('{value0} 核 · 负载 {value1}', { value0: cpu.cores, value1: cpu.load[0].toFixed(2) })}`,
     },
     {
       id: 'memory',
       icon: 'lucide:memory-stick',
-      ...usage(memory.usedKb, memory.totalKb),
+      ...usage(t('Memory'), memory.usedKb, memory.totalKb),
       title: `${t('Memory')} · ${percent(memory.usedKb, memory.totalKb)}`,
     },
     {
@@ -120,14 +133,20 @@ const metrics = computed(() => {
     },
   ]
 })
-// 暮光将上下行合成一列，运行时间放在末尾。详情和复制始终包含全部指标。
-const barMetrics = computed(() =>
-  twilight.value ? metrics.value.filter(metric => metric.gauge) : metrics.value
+// 暮光顶栏只压缩展示，详情和复制始终包含全部指标。
+const gauges = computed(() =>
+  metrics.value.filter(metric => metric.gauge !== undefined)
 )
 const rates = computed(() =>
   metrics.value.filter(
     metric => metric.id === 'download' || metric.id === 'upload'
   )
+)
+/** 紧凑模式仍为读屏和复制提供完整数值，去掉运行时间提示里重复的系统信息。 */
+const metricSummary = computed(() =>
+  metrics.value
+    .map(metric => `${metric.title.split('\n')[0]}: ${metric.value}`)
+    .join('\n')
 )
 /** 超过阈值的指标描述，为空表示一切正常 */
 const alerts = computed(() => serverAlerts(stats.value))
@@ -146,14 +165,7 @@ function analyzeAlerts(): void {
 // 复制系统信息与当前指标。
 async function copyInfo(): Promise<void> {
   try {
-    await copyText(
-      [
-        systemInfo.value,
-        ...metrics.value.map(
-          metric => `${metric.title.split('\n')[0]}: ${metric.value}`
-        ),
-      ].join('\n')
-    )
+    await copyText(`${systemInfo.value}\n${metricSummary.value}`)
     toast.success(t('服务器信息已复制'))
   } catch (error) {
     toast.error({ title: t('复制服务器信息失败'), description: String(error) })
@@ -166,91 +178,111 @@ async function copyInfo(): Promise<void> {
     class="server-status-bar"
     :class="{ 'twilight-status-bar': twilight }"
   >
-    <div
-      v-if="stats && !error"
-      class="server-metrics"
-      :aria-label="t('服务器指标')"
-      :tabindex="twilight ? undefined : 0"
-    >
-      <span
-        v-for="metric in barMetrics"
-        :key="metric.id"
-        class="server-metric"
-        :data-metric="metric.id"
-        :title="metric.title"
-        :aria-label="`${metric.title}: ${metric.value}`"
+    <template v-if="stats && !error">
+      <div
+        v-if="!twilight"
+        class="server-metrics"
+        :aria-label="t('服务器指标')"
+        tabindex="0"
       >
-        <AppIcon
-          :name="metric.icon"
-          :size="twilight ? 14 : 13"
-          :class="metric.tone"
-        />
         <span
-          v-if="twilight && metric.gauge"
-          class="server-gauge"
-        >
-          <span class="server-gauge-value">
-            <strong>{{ metric.gauge.main }}</strong>
-            <span>{{ metric.gauge.sub }}</span>
-          </span>
-          <span
-            class="server-gauge-track"
-            aria-hidden="true"
-          >
-            <span
-              :class="metric.gauge.tone"
-              :style="{ width: metric.gauge.width }"
-            />
-          </span>
-        </span>
-        <span v-else>{{ metric.value }}</span>
-      </span>
-      <template v-if="twilight">
-        <span class="server-metric server-rates">
-          <span
-            v-for="rate in rates"
-            :key="rate.id"
-            :data-metric="rate.id"
-            :title="rate.title"
-            :aria-label="`${rate.title}: ${rate.value}`"
-          >
-            <AppIcon
-              :name="rate.icon"
-              :size="10"
-              :class="rate.tone"
-            />
-            {{ rate.value }}
-          </span>
-        </span>
-        <span
-          class="server-metric server-uptime"
-          data-metric="uptime"
-          :title="`${t('Uptime')}\n${systemInfo}`"
+          v-for="metric in metrics"
+          :key="metric.id"
+          class="server-metric"
+          :data-metric="metric.id"
+          :title="metric.title"
+          :aria-label="`${metric.title}: ${metric.value}`"
         >
           <AppIcon
-            name="lucide:clock"
+            :name="metric.icon"
             :size="13"
+            :class="metric.tone"
           />
-          {{
-            t('已运行 {duration}', { duration: formatUptime(stats.uptimeSecs) })
-          }}
+          <span>{{ metric.value }}</span>
         </span>
-      </template>
-    </div>
-    <button
-      v-if="stats && !error"
-      type="button"
-      class="metrics-details-trigger"
-      :popovertarget="detailsId"
-      :title="t('服务器指标')"
-      :aria-label="t('服务器指标')"
-      @click="positionDetails"
-    >
-      <AppIcon
-        name="lucide:chevron-down"
-        :size="12"
-      />
-    </button>
+      </div>
+      <!-- 暮光整组读数都能打开详情，缩小时仍保留监控入口。 -->
+      <button
+        type="button"
+        class="metrics-details-trigger"
+        :popovertarget="detailsId"
+        :title="t('服务器指标')"
+        :aria-label="t('服务器指标')"
+        :aria-description="twilight ? metricSummary : undefined"
+        @click="positionDetails"
+      >
+        <template v-if="twilight">
+          <span
+            v-for="metric in gauges"
+            :key="metric.id"
+            class="server-gauge"
+            :data-metric="metric.id"
+            :title="`${metric.title}\n${metric.value}`"
+          >
+            <span class="server-gauge-heading">
+              <AppIcon
+                :name="metric.icon"
+                :size="14"
+              />
+              <span>{{ metric.gauge.label }}</span>
+              <span class="server-gauge-detail ml-auto">{{
+                metric.gauge.detail
+              }}</span>
+            </span>
+            <span class="server-gauge-value">
+              <span class="server-gauge-track">
+                <span
+                  :class="metric.gauge.tone"
+                  :style="{ width: metric.gauge.width }"
+                />
+              </span>
+              <strong>{{ metric.gauge.percent }}</strong>
+            </span>
+          </span>
+          <span class="server-rates">
+            <span
+              v-for="rate in rates"
+              :key="rate.id"
+              :data-metric="rate.id"
+              :title="rate.title"
+            >
+              <AppIcon
+                :name="rate.icon"
+                :size="13"
+                :class="rate.tone"
+              />
+              {{ rate.value }}
+            </span>
+          </span>
+          <span
+            class="server-uptime"
+            data-metric="uptime"
+            :title="`${t('Uptime')}\n${systemInfo}`"
+          >
+            <span class="flex items-center gap-1.5">
+              <AppIcon
+                name="lucide:clock"
+                :size="13"
+              />
+              {{ t('Uptime') }}
+            </span>
+            <span class="text-txt font-medium">{{
+              formatUptime(stats.uptimeSecs)
+            }}</span>
+          </span>
+          <AppIcon
+            class="metrics-compact-icon"
+            name="lucide:activity"
+            :size="16"
+          />
+        </template>
+        <AppIcon
+          name="lucide:chevron-down"
+          class="metrics-chevron"
+          :size="twilight ? 14 : 12"
+        />
+      </button>
+    </template>
     <button
       v-if="!twilight && stats && !error && alerts.length"
       type="button"
@@ -367,9 +399,9 @@ async function copyInfo(): Promise<void> {
 .metrics-details {
   position: fixed;
   margin: 0;
-  width: 340px;
-  max-width: calc(100vw - 16px);
-  max-height: 70vh;
+  width: v-bind("detailsWidth + 'px'");
+  max-width: calc(100vw / var(--preview-zoom, 1) - 16px);
+  max-height: calc(70vh / var(--preview-zoom, 1));
   overflow-y: auto;
   padding: 14px;
   border: 1px solid var(--color-line);
@@ -428,93 +460,164 @@ async function copyInfo(): Promise<void> {
 .twilight-status-bar {
   container: server-status / inline-size;
 }
-.twilight-status-bar .server-metrics {
-  flex: 1;
-  flex-wrap: wrap;
-  align-content: start;
-  gap: 0;
-  height: 36px;
-  overflow: clip;
-  padding: 0;
+.twilight-status-bar .metrics-details {
+  font-size: 12px;
+  color: var(--label-2);
+  overflow-wrap: anywhere;
 }
-/* 分隔符和指标都占完整一行的高度，放不下的卡片整块换到不可见行，详情仍可展开。 */
-.twilight-status-bar .server-metrics::before {
-  content: '';
-  flex: none;
-  width: 1px;
-  height: 36px;
-  margin-right: 4px;
-  background: linear-gradient(var(--sep), var(--sep)) center / 1px 20px
-    no-repeat;
+.twilight-status-bar .metrics-detail-row > :last-child {
+  color: var(--label);
+  text-align: right;
 }
-.twilight-status-bar .server-metric {
-  height: 36px;
-  gap: 8px;
-  padding-inline: 8px;
+.twilight-status-bar .metrics-details-trigger {
+  display: flex;
+  width: fit-content;
+  max-width: 100%;
+  height: 40px;
+  padding: 0 8px;
+  gap: clamp(12px, 3cqw, 26px);
   border-radius: 8px;
-  color: var(--label-3);
-  font-size: 10.5px;
-  line-height: 14px;
-  transition: background-color 150ms;
+  font-size: 11.5px;
+  line-height: 15px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: var(--label-2);
 }
-.twilight-status-bar .server-metric:hover {
+.twilight-status-bar .metrics-details-trigger:hover,
+.twilight-status-bar:has(:popover-open) .metrics-details-trigger {
   background: var(--fill-1);
 }
-.server-gauge {
-  display: grid;
-  gap: 5px;
+.metrics-details-trigger:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 1px;
 }
-.server-gauge-value {
+.twilight-status-bar:has(:popover-open) .metrics-chevron {
+  transform: rotate(180deg);
+}
+.server-gauge,
+.server-rates,
+.server-uptime {
+  display: grid;
+  min-width: 0;
+  gap: 3px;
+  text-align: left;
+}
+.server-gauge {
+  width: 176px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.server-gauge[data-metric='cpu'] {
+  width: 118px;
+}
+.server-gauge-heading,
+.server-gauge-value,
+.server-rates > span {
   display: flex;
-  align-items: baseline;
-  gap: 4px;
+  align-items: center;
+  gap: 6px;
+}
+.server-gauge-heading,
+.server-gauge-value strong,
+.server-rates {
+  color: var(--label);
+}
+.server-gauge-heading {
+  /* 不同量级的已用量和容量可能同时带单位，放不下时整段收进详情。 */
+  flex-wrap: wrap;
+  height: 15px;
+  overflow: clip;
+  font-size: 12px;
+  font-weight: 500;
+}
+.server-gauge-heading svg,
+.server-gauge-detail {
+  color: var(--label-2);
+}
+.server-gauge-detail {
+  font-size: 11.5px;
+  font-weight: 400;
 }
 .server-gauge-value strong {
-  color: var(--label);
+  min-width: 3.75ch;
+  text-align: right;
   font-size: 12px;
   font-weight: 600;
-  line-height: 16px;
 }
 .server-gauge-track {
-  width: 64px;
-  height: 3px;
+  flex: 1;
+  height: 4px;
   border-radius: 99px;
-  background: var(--fill-2);
+  background: var(--fill-3);
 }
 .server-gauge-track > span {
   display: block;
   height: 100%;
   border-radius: inherit;
-  transition: width 700ms cubic-bezier(0.32, 0.72, 0, 1);
 }
-.twilight-status-bar .server-rates {
-  flex-direction: column;
-  align-items: start;
-  justify-content: center;
-  gap: 3px;
-  line-height: 1;
-  color: var(--label-2);
-}
-.server-rates > span {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-.twilight-status-bar .server-uptime {
-  gap: 6px;
-  font-size: 11px;
-  color: var(--label-2);
-}
-.server-uptime svg {
-  color: var(--label-3);
-}
-@container server-status (width < 132px) {
-  .twilight-status-bar .server-metrics {
-    visibility: hidden;
+@media (prefers-reduced-motion: no-preference) {
+  .server-gauge-track > span {
+    transition: width 400ms ease;
   }
+}
+.server-rates {
+  flex: none;
+  width: 115px;
+  padding-left: 20px;
+  border-left: 1px solid var(--sep-strong);
+}
+.server-uptime {
+  flex: none;
+  min-width: 82px;
+}
+.metrics-compact-icon {
+  display: none;
+}
+@container server-status (width < 720px) {
+  .server-uptime {
+    display: none;
+  }
+}
+@container server-status (width < 590px) {
+  .server-rates {
+    display: none;
+  }
+}
+@container server-status (width < 460px) {
+  .server-gauge-detail {
+    display: none;
+  }
+  .server-gauge,
+  .server-gauge[data-metric='cpu'] {
+    width: 100px;
+  }
+}
+@container server-status (width < 310px) {
+  .server-gauge-heading svg,
+  .server-gauge-track {
+    display: none;
+  }
+  .server-gauge-value strong {
+    text-align: left;
+  }
+  .server-gauge-heading {
+    font-size: 11px;
+  }
+}
+@container server-status (width < 195px) {
+  .server-gauge,
+  .metrics-chevron,
   .metrics-loading span,
   .metrics-error span {
     display: none;
+  }
+  .metrics-compact-icon {
+    display: block;
+  }
+  .twilight-status-bar .metrics-details-trigger {
+    width: 28px;
+    height: 28px;
+    justify-content: center;
+    padding: 0;
   }
 }
 </style>

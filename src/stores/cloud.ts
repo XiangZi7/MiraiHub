@@ -2,7 +2,7 @@ import { emitTo, listen } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { useDebounceFn, useEventListener, useIntervalFn } from '@vueuse/core'
 import { defineStore } from 'pinia'
-import { onScopeDispose, shallowRef } from 'vue'
+import { onScopeDispose, shallowRef, watch } from 'vue'
 import * as cloud from '@/api/cloud'
 import { subscribe } from '@/api/connections'
 import { toast } from '@/composables/useToast'
@@ -18,6 +18,7 @@ import {
 import { IS_TAURI } from '@/utils/window'
 
 type Status = 'idle' | 'syncing' | 'synced' | 'conflict' | 'error'
+type AccountChange = Status | 'avatar'
 const SERVER_KEY = 'miraihub.cloud-server.v1'
 const ACCOUNT_EVENT = 'miraihub://cloud-account-changed'
 let pending = Promise.resolve()
@@ -36,6 +37,9 @@ async function exclusive(action: () => Promise<void>): Promise<void> {
 export const useCloudStore = defineStore('cloud', () => {
   const windowLabel = IS_TAURI ? getCurrentWindow().label : ''
   const session = shallowRef<cloud.CloudSession | null>(null)
+  const avatar = shallowRef<string | null>(null)
+  let avatarRevision = 0
+  let nextAvatarRefresh = 0
   const server = shallowRef(localStorage.getItem(SERVER_KEY) ?? '')
   const status = shallowRef<Status>('idle')
   const lastSyncedAt = shallowRef(0)
@@ -54,12 +58,55 @@ export const useCloudStore = defineStore('cloud', () => {
       lastSyncedAt.value = last.lastSyncedAt
   }
 
-  /** 事件只传状态。另一个窗口自行向系统读取身份，不传递登录信息或连接内容。 */
-  function notifyAccount(): void {
+  /** 事件只传变动类型或同步状态，接收窗口自行读取身份与头像。 */
+  function notifyAccount(change: AccountChange = status.value): void {
     if (!IS_TAURI) return
     const target = windowLabel === 'main' ? 'settings' : 'main'
-    void emitTo(target, ACCOUNT_EVENT, status.value).catch(() => {
+    void emitTo(target, ACCOUNT_EVENT, change).catch(() => {
       // 目标窗口尚未打开时，首次进入仍会主动读取。
+    })
+  }
+
+  /** 打开账号气泡时检查 XieMemon 上的最新头像，短时间反复悬停只读取一次。 */
+  async function refreshAvatar(force = false): Promise<void> {
+    const account = session.value
+    if (!IS_TAURI || !account || (!force && Date.now() < nextAvatarRefresh))
+      return
+    nextAvatarRefresh = Date.now() + 5000
+    const revision = ++avatarRevision
+    try {
+      const image = await cloud.avatar(account)
+      if (revision === avatarRevision) avatar.value = image
+    } catch {
+      // 断网或旧版服务器没有头像接口时保留当前图片或首字母，不影响连接同步。
+    }
+  }
+
+  // 登录、恢复和跨窗口切换账号时隔离旧图片，定时检查同一账号不重复下载。
+  watch(
+    [() => session.value?.server, () => session.value?.user.id],
+    () => {
+      avatarRevision++
+      avatar.value = null
+      void refreshAvatar(true)
+    },
+    { flush: 'sync' }
+  )
+
+  /** 与切换账号互斥，保存成功后丢弃旧的读取结果并通知另一窗口刷新。 */
+  function saveAvatar(png: string | null): Promise<void> {
+    const account = session.value
+    return exclusive(async () => {
+      if (
+        !account ||
+        session.value?.server !== account.server ||
+        session.value.user.id !== account.user.id
+      )
+        throw new Error(i18n.global.t('登录已更改，请重新检查账号'))
+      const image = await cloud.saveAvatar(account, png)
+      avatarRevision++
+      avatar.value = image
+      notifyAccount('avatar')
     })
   }
 
@@ -229,8 +276,13 @@ export const useCloudStore = defineStore('cloud', () => {
 
   if (IS_TAURI) {
     let disposed = false
-    const subscription = listen<Status>(ACCOUNT_EVENT, event => {
+    // 头像变化只刷新图片，不重置另一个窗口的同步状态或待确认的冲突。
+    const subscription = listen<AccountChange>(ACCOUNT_EVENT, event => {
       if (disposed) return
+      if (event.payload === 'avatar') {
+        void refreshAvatar(true)
+        return
+      }
       void readSession(event.payload).catch(() => {
         status.value = 'error'
       })
@@ -271,12 +323,15 @@ export const useCloudStore = defineStore('cloud', () => {
 
   return {
     session,
+    avatar,
     server,
     status,
     lastSyncedAt,
     conflict,
     initialize,
     refreshSession,
+    refreshAvatar,
+    saveAvatar,
     saveServer,
     login,
     logout,

@@ -12,6 +12,14 @@ export const SETTINGS_PAGES: readonly SettingsPage[] = [
     groups: [],
   },
   {
+    id: 'codex-mcp',
+    label: 'Codex MCP',
+    title: 'Codex MCP',
+    description: '管理 Codex 对 SSH 文件和数据库表的访问权限。',
+    icon: 'lucide:plug-zap',
+    groups: [],
+  },
+  {
     id: 'general',
     label: '通用',
     title: '通用设置',

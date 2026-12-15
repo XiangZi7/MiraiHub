@@ -52,6 +52,7 @@ function fixture(t) {
   globalThis.cloudNotices = []
   const state = {
     account: null,
+    avatars: new Map(),
     content: null,
     etag: null,
     uploads: 0,
@@ -77,6 +78,18 @@ function fixture(t) {
     }
     assert.equal(args.userId, state.account.user.id)
     if (state.offline) throw { kind: 'network' }
+    if (command === 'cloud_avatar' || command === 'cloud_save_avatar') {
+      assert.equal(args.server, state.account.server)
+      const owner = JSON.stringify([args.server, args.userId])
+      if (state.avatarError) throw state.avatarError
+      if (command === 'cloud_save_avatar') {
+        state.avatars.set(owner, args.png)
+        return args.png
+      }
+      const image = state.avatars.get(owner) ?? null
+      await state.duringAvatarRead?.()
+      return image
+    }
     if (state.expired) {
       state.account = null
       throw { kind: 'auth' }
@@ -248,6 +261,64 @@ test('opening the avatar preserves sync results and pending conflicts for the sa
   await state.store.refreshSession()
   assert.equal(state.store.session, null)
   assert.equal(state.store.conflict, null)
+})
+
+test('XieMemon avatar changes reach both windows without syncing connections or sharing image data in events', async t => {
+  const state = fixture(t)
+  const main = state.open('main')
+  const owner = JSON.stringify([server, 'alice'])
+  state.avatars.set(owner, 'initial')
+  await state.login()
+  await setImmediate()
+  assert.equal(main.avatar, 'initial')
+  assert.equal(state.store.avatar, 'initial')
+  state.calls.length = 0
+  await main.saveAvatar('new')
+  await setImmediate()
+  assert.equal(state.store.avatar, 'new')
+  assert.equal(main.avatar, 'new')
+  assert.equal(state.avatars.get(owner), 'new')
+  assert.deepEqual(globalThis.cloudNotices.at(-1), {
+    label: 'settings',
+    payload: 'avatar',
+  })
+  assert.deepEqual(state.calls, ['cloud_save_avatar', 'cloud_avatar'])
+  state.avatars.set(owner, 'updated-elsewhere')
+  await main.refreshAvatar(true)
+  assert.equal(main.avatar, 'updated-elsewhere')
+  await state.store.saveAvatar(null)
+  await setImmediate()
+  assert.equal(main.avatar, null)
+  assert.equal(state.store.avatar, null)
+})
+
+test('avatar service failures and late responses cannot replace a saved image or carry it across accounts', async t => {
+  const state = fixture(t)
+  state.avatarError = { kind: 'network' }
+  await state.login()
+  assert.equal(state.store.avatar, null)
+  assert.equal(state.store.status, 'synced')
+  await assert.rejects(state.store.saveAvatar('rejected'), state.avatarError)
+  state.avatarError = null
+  await state.store.saveAvatar('first')
+  const stale = Promise.withResolvers()
+  state.duringAvatarRead = () => stale.promise
+  const reading = state.store.refreshAvatar(true)
+  await state.store.saveAvatar('second')
+  stale.resolve()
+  await reading
+  assert.equal(state.store.avatar, 'second')
+  const previous = Promise.withResolvers()
+  state.duringAvatarRead = () => previous.promise
+  const pending = state.store.refreshAvatar(true)
+  await state.store.logout()
+  assert.equal(state.store.avatar, null)
+  await assert.rejects(state.store.saveAvatar('signed-out'))
+  state.duringAvatarRead = undefined
+  await state.login('bob')
+  previous.resolve()
+  await pending
+  assert.equal(state.store.avatar, null)
 })
 
 test('a device with password storage disabled never restores credentials or overwrites the cloud copy', async t => {

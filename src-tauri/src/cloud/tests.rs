@@ -1,4 +1,5 @@
 use super::*;
+use base64::{engine::general_purpose::STANDARD, Engine};
 
 /// 使用虚构身份构造本机测试文件，不读写桌面程序的真实会话。
 fn example_session() -> Session {
@@ -86,6 +87,20 @@ fn public_session_has_no_secret_fields() {
     );
 }
 
+/// 上传前就拒绝无效编码、超限内容及尺寸不符的图片。
+#[tokio::test]
+async fn rejects_invalid_avatars_before_sending() {
+    let session = example_session();
+    for png in [
+        "not base64".to_string(),
+        "A".repeat(384 * 1024 / 3 * 4 + 4),
+        STANDARD.encode(include_bytes!("../../icons/32x32.png")),
+    ] {
+        let error = session.avatar(AvatarAction::Upload(png)).await.unwrap_err();
+        assert!(matches!(error.kind, ErrorKind::InvalidInput));
+    }
+}
+
 /// 在 Windows 临时目录里实测 DPAPI 重启恢复与会话失效，避免其他平台测试触发钥匙串提示。
 #[cfg(windows)]
 #[tokio::test]
@@ -104,6 +119,15 @@ async fn protected_session_survives_restart_and_clears_only_on_auth_failure() ->
     let wrong = with_session(&file, "another-user", |_| async { Ok(()) }).await;
     assert!(matches!(wrong.unwrap_err().kind, ErrorKind::Auth));
     let id = &session.account.user.id;
+    assert!(avatar_session(&file, "https://other.example", id)
+        .await
+        .is_err());
+    assert!(avatar_session(&file, &session.account.server, "other")
+        .await
+        .is_err());
+    assert!(avatar_session(&file, &session.account.server, id)
+        .await
+        .is_ok());
     for kind in [ErrorKind::Network, ErrorKind::Conflict, ErrorKind::Auth] {
         let result = with_session(&file, id, |_| async {
             Err::<(), _>(AppError::new(kind, "测试"))
@@ -184,6 +208,14 @@ async fn fastapi_session_and_encrypted_snapshot_round_trip() -> AppResult<()> {
     let sample = r#"{"connections":[{"kind":"docker","name":"测试"}]}"#;
     let first = session.upload(None, sample).await?;
     let other = login(false).await?;
+    // 两个独立会话通过 XieMemon 账号头像接口共享图片，连接快照版本保持不变。
+    assert!(session.avatar(AvatarAction::Read).await?.is_none());
+    let png = STANDARD.encode(include_bytes!("../../icons/128x128@2x.png"));
+    let saved = session.avatar(AvatarAction::Upload(png)).await?;
+    assert!(saved.is_some());
+    assert_eq!(other.avatar(AvatarAction::Read).await?, saved);
+    assert!(other.avatar(AvatarAction::Remove).await?.is_none());
+    assert!(session.avatar(AvatarAction::Read).await?.is_none());
     assert_eq!(other.head().await?.as_deref(), Some(first.as_str()));
     assert_eq!(other.download(&first).await?, sample);
     let second = other.upload(Some(&first), sample).await?;

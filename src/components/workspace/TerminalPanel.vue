@@ -20,6 +20,8 @@ import { useSshTerminal } from '@/composables/useSshTerminal'
 import { useSshShellCompletion } from '@/composables/useSshShellCompletion'
 import { useSettings } from '@/composables/useSettings'
 import { useTerminalColors } from '@/composables/useTerminalColors'
+import { toast } from '@/composables/useToast'
+import { copyText } from '@/utils/clipboard'
 import { skinRuntime } from '@/utils/skin-state'
 import { listDirectory } from '@/api/ssh'
 import { pasteTerminalPaths } from '@/composables/useTerminalInsert'
@@ -336,12 +338,55 @@ const statusMeta = computed(() => {
   }
 })
 
-/** 标题栏展示的目标 */
-const endpoint = computed(() => {
-  if (!props.config) return t('未选择服务器')
+const twilight = computed(() => skinRuntime.layout === 'twilight')
 
-  return props.title || `${props.config.username}@${props.config.host}`
+/** IPv6 与端口同时出现时保留方括号，避免地址末段被误读成端口。 */
+const host = computed(() => {
+  const value = props.config?.host ?? ''
+  return value.includes(':') && !value.startsWith('[') ? `[${value}]` : value
 })
+
+/** 显示和复制使用同一登录地址，省略默认 SSH 端口。 */
+const address = computed(() => {
+  const config = props.config
+  if (!config) return ''
+  const port = config.port === 22 ? '' : `:${config.port}`
+  return `${config.username}@${host.value}${port}`
+})
+
+/** 在顶栏直接复制完整地址，不受屏幕上文字截断的影响。 */
+async function copyAddress(): Promise<void> {
+  try {
+    await copyText(address.value)
+    toast.success(t('SSH 地址已复制'))
+  } catch {
+    toast.error(t('复制失败，请检查剪贴板权限'))
+  }
+}
+
+/** 连接名被截断时，悬停仍可核对完整的目标地址与端口。 */
+const endpointTitle = computed(() => {
+  const { config, title } = props
+  if (!config) return
+  const full = `${config.username}@${host.value}:${config.port}`
+  return twilight.value && title ? `${title}\n${full}` : full
+})
+
+/** 没有自定义连接名时直接展示登录地址。 */
+const endpoint = computed(() =>
+  props.config
+    ? props.title || `${props.config.username}@${props.config.host}`
+    : t('未选择服务器')
+)
+
+// 有别名时分行显示地址，否则把 SSH 标识保留在主行，避免重复地址。
+const showAddress = computed(
+  () =>
+    twilight.value &&
+    !!props.title &&
+    !!address.value &&
+    endpoint.value !== address.value
+)
 
 /**
  * 挂载并连接。
@@ -596,27 +641,75 @@ defineExpose({
     <!-- 会话工具条：展示连接状态、监控信息、布局和终端操作。 -->
     <div class="terminal-header ssh-terminal-header">
       <span
-        v-if="status !== 'connecting'"
-        :title="statusMeta.text"
-        :aria-label="statusMeta.text"
-        role="status"
-        :class="[
-          'flex shrink-0 items-center gap-1.5 text-[11px]',
-          statusMeta.tone,
-        ]"
+        v-if="twilight"
+        class="ssh-symbol bg-accent/15 text-accent hidden size-8 shrink-0 place-items-center rounded-[9px]"
+        aria-hidden="true"
       >
-        <StatusDot
-          :tone="statusMeta.dot"
-          :size="6"
-          :glow="status === 'connected'"
+        <AppIcon
+          name="lucide:terminal"
+          :size="19"
         />
-        <span class="terminal-state-label">{{ statusMeta.text }}</span>
       </span>
-
-      <span
-        class="terminal-kind border-line bg-card text-txt-2 shrink-0 rounded border px-1.5 py-0.5 text-[10px] font-medium"
-      >
-        SSH
+      <span :class="twilight ? 'ssh-identity' : 'contents'">
+        <span
+          :class="twilight ? 'flex min-w-0 items-center gap-2' : 'contents'"
+        >
+          <span
+            v-if="status !== 'connecting'"
+            :title="statusMeta.text"
+            :aria-label="statusMeta.text"
+            role="status"
+            :class="[
+              'flex shrink-0 items-center gap-1.5 text-[11px]',
+              statusMeta.tone,
+            ]"
+          >
+            <StatusDot
+              :tone="statusMeta.dot"
+              :size="6"
+              :glow="status === 'connected'"
+            />
+            <span class="terminal-state-label">{{ statusMeta.text }}</span>
+          </span>
+          <span
+            v-if="!showAddress"
+            class="terminal-kind border-line bg-card text-txt-2 shrink-0 rounded border px-1.5 py-0.5 text-[10px] font-medium"
+            >SSH</span
+          >
+          <span
+            class="terminal-endpoint text-txt-2 max-w-36 min-w-0 shrink truncate text-[11px]"
+            :title="endpointTitle"
+            >{{ endpoint }}</span
+          >
+        </span>
+        <button
+          v-if="showAddress && config"
+          type="button"
+          class="terminal-address group text-txt-2 focus-visible:outline-accent flex min-w-0 cursor-pointer items-center gap-1 overflow-hidden rounded-sm text-xs leading-4 focus-visible:outline-2"
+          :title="`${t('复制 SSH 地址')}\n${address}`"
+          :aria-label="`${t('复制 SSH 地址')} ${address}`"
+          @click="copyAddress"
+        >
+          <span class="ssh-user flex max-w-1/3 shrink-0 items-center gap-1">
+            <span class="truncate">{{ config.username }}</span>
+            <span
+              class="text-txt-3"
+              aria-hidden="true"
+              >@</span
+            >
+          </span>
+          <span class="ssh-host min-w-0 truncate font-medium">{{ host }}</span>
+          <span
+            v-if="config.port !== 22"
+            class="ssh-port ml-0.5 shrink-0"
+            >{{ config.port }}</span
+          >
+          <AppIcon
+            name="lucide:copy"
+            :size="12"
+            class="ssh-copy text-accent ml-0.5 opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100"
+          />
+        </button>
       </span>
 
       <span
@@ -629,22 +722,6 @@ defineExpose({
           :size="11"
         />{{ t('广播') }}
       </span>
-
-      <span
-        class="terminal-endpoint text-txt-2 max-w-36 min-w-0 shrink truncate text-[11px]"
-        :title="
-          config
-            ? `${config.username}@${config.host}:${config.port}`
-            : undefined
-        "
-      >
-        {{ endpoint }}
-      </span>
-      <span
-        v-if="skinRuntime.layout === 'twilight' && config && title"
-        class="terminal-address hidden truncate font-mono"
-        >{{ config.username }}@{{ config.host }}</span
-      >
 
       <div class="terminal-metrics min-w-0 flex-1">
         <slot name="metrics"><div class="flex-1" /></slot>

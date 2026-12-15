@@ -104,6 +104,7 @@ export type SettingsPageId =
   | 'cloud'
   | 'backup'
   | 'ai'
+  | 'codex-mcp'
   | 'general'
   | 'appearance'
   | 'skin'

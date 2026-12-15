@@ -5,6 +5,7 @@
 
 mod backup;
 mod browse;
+pub(crate) mod codex;
 mod ddl_exec;
 pub mod commands;
 pub mod error;

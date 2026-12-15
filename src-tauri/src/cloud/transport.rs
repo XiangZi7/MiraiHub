@@ -1,6 +1,7 @@
 //! 复用 XieMemon 自托管账号，连接快照走独立路径。响应体、认证头、请求 URL 均不进入错误消息。
 use super::{crypto, Session, User};
 use crate::error::{AppError, AppResult, ErrorKind};
+use base64::{engine::general_purpose::STANDARD, Engine};
 use reqwest::{
     header::{CONTENT_TYPE, ETAG, IF_MATCH, IF_NONE_MATCH},
     redirect, Client, Method, RequestBuilder, Response, StatusCode, Url,
@@ -15,6 +16,21 @@ pub(super) struct Login {
     pub user: User,
     pub token: String,
     pub expires_at: i64,
+}
+
+const AVATAR_LIMIT: usize = 384 * 1024;
+
+pub(super) enum AvatarAction {
+    Read,
+    Upload(String),
+    Remove,
+}
+
+/// XieMemon 只收发 256 × 256 PNG，校验签名、IHDR 尺寸和结束块，完整解码由服务端执行。
+fn valid_avatar(bytes: &[u8]) -> bool {
+    bytes.len() <= AVATAR_LIMIT
+        && bytes.starts_with(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\x01\0\0\0\x01\0")
+        && bytes.ends_with(b"\0\0\0\0IEND\xaeB\x60\x82")
 }
 
 /// 规范化服务基地址，允许子路径，仅本机回环地址可使用 HTTP。
@@ -183,6 +199,57 @@ fn conflict() -> AppError {
 }
 
 impl Session {
+    /// 使用账号服务的共享头像接口，保存后展示服务端重新编码的图片。
+    pub(super) async fn avatar(&self, action: AvatarAction) -> AppResult<Option<String>> {
+        let server = &self.account.server;
+        let url = format!("{server}/api/v1/auth/avatar");
+        let client = client(server)?;
+        let invalid = || AppError::invalid_input("头像无效，请换一张图片");
+        let unavailable = || AppError::network("头像服务暂不可用，请稍后重试");
+        let request = match &action {
+            AvatarAction::Read => client.get(url),
+            AvatarAction::Remove => client.delete(url),
+            AvatarAction::Upload(png) => {
+                if png.len() > AVATAR_LIMIT.div_ceil(3) * 4 {
+                    return Err(invalid());
+                }
+                let bytes = STANDARD.decode(png).map_err(|_| invalid())?;
+                if !valid_avatar(&bytes) {
+                    return Err(invalid());
+                }
+                client
+                    .put(url)
+                    .header(CONTENT_TYPE, "image/png")
+                    .body(bytes)
+            }
+        };
+        let response = request
+            .bearer_auth(&self.token)
+            .send()
+            .await
+            .map_err(|_| unavailable())?;
+        match response.status() {
+            StatusCode::NO_CONTENT if !matches!(action, AvatarAction::Upload(_)) => Ok(None),
+            StatusCode::OK if !matches!(action, AvatarAction::Remove) => {
+                let bytes = read_limited(response, AVATAR_LIMIT).await?;
+                if !valid_avatar(&bytes) {
+                    return Err(unavailable());
+                }
+                Ok(Some(STANDARD.encode(bytes)))
+            }
+            StatusCode::UNAUTHORIZED => {
+                Err(AppError::new(ErrorKind::Auth, "登录已失效，请重新登录"))
+            }
+            StatusCode::NOT_FOUND | StatusCode::METHOD_NOT_ALLOWED => {
+                Err(AppError::network("当前服务器尚未支持头像，请更新服务端"))
+            }
+            StatusCode::PAYLOAD_TOO_LARGE
+            | StatusCode::UNSUPPORTED_MEDIA_TYPE
+            | StatusCode::UNPROCESSABLE_ENTITY => Err(invalid()),
+            _ => Err(unavailable()),
+        }
+    }
+
     /// 使用同一份受系统保护的基地址和令牌，调用方不能单独更换请求目标。
     fn request(&self, method: Method) -> AppResult<RequestBuilder> {
         let server = &self.account.server;

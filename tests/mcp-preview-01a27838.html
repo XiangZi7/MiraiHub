@@ -1,0 +1,40 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="UTF-8"><link rel="icon" href="data:,"></head>
+<body><div id="app"></div><script type="module">
+import {mockIPC, mockWindows} from '@tauri-apps/api/mocks'
+import {createApp,h} from 'vue'
+import {createPinia} from 'pinia'
+import {addCollection} from '@iconify/vue'
+import icons from 'virtual:mirai-icons'
+import '@fontsource/inter/latin-400.css'
+import '@fontsource/inter/latin-500.css'
+import '@fontsource/inter/latin-600.css'
+import '/src/assets/styles/main.css'
+mockWindows('settings')
+const grants=[]
+const databases=[{sessionId:'db-qa-001',kind:'sqlite',database:'main',endpoint:'test.sqlite',environment:'development',readOnly:false},{sessionId:'db-readonly',kind:'postgresql',database:'analytics',endpoint:'reader@demo:5432',environment:'production',readOnly:true}]
+const ssh=[{id:'qa',username:'root',host:'198.51.100.239',port:11168,connectedAt:Date.now()}]
+window.commands=[]
+Object.defineProperty(navigator,'clipboard',{value:{writeText: async text=>window.copied=text}})
+mockIPC((name,args)=>{
+ window.commands.push(name)
+ if(name==='codex_mcp_status')return {databases,ssh,grants:[...grants]}
+ if(name==='codex_mcp_tables')return [{schema:'main',name:'items'},{schema:'main',name:'archive'}]
+ if(name==='codex_mcp_grant'){
+   const grant={...args,id:args.target.kind}
+   grants.push(grant)
+   return grant
+ }
+ if(name==='codex_mcp_config')return '[mcp_servers.demo] # sample-only'
+ if(name==='codex_mcp_stop')grants.length=0
+},{shouldMockEvents:true})
+const {registerBuiltinSkin}=await import('/src/utils/skin-registry.ts')
+const {applySkin}=await import('/src/utils/skin-runtime.ts')
+const {DEFAULT_SETTINGS}=await import('/src/types/settings.ts')
+registerBuiltinSkin({id:'twilight',colorScheme:'auto',css:await (await fetch('/skins/twilight/skin.css')).text()})
+const {i18n}=await import('/src/i18n/index.ts')
+window.theme=(skinTheme='twilight',colorMode='dark',lang='zh-CN')=>{applySkin({...DEFAULT_SETTINGS,skinTheme,colorMode},{animate:false});i18n.global.locale.value=lang}
+window.theme()
+addCollection(icons)
+const {default:Panel}=await import('/src/pages/settings/components/codex-mcp-panel.vue')
+createApp({render:()=>h('div',{class:'settings-window dialog-window flex h-full flex-col',style:'background:var(--color-canvas)'},h('div',{class:'settings-content flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden'},h(Panel)))}).use(createPinia()).use(i18n).mount('#app')
+</script></body></html>

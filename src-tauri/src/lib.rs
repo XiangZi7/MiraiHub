@@ -15,6 +15,7 @@ pub mod agent;
 pub mod app;
 pub mod backup;
 mod cloud;
+mod codex_mcp;
 pub mod db;
 pub mod docker;
 pub mod error;

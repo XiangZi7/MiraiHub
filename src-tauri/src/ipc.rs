@@ -29,9 +29,18 @@ pub fn handler() -> impl Fn(Invoke<Wry>) -> bool + Send + Sync + 'static {
         crate::cloud::cloud_session,
         crate::cloud::cloud_login,
         crate::cloud::cloud_logout,
+        crate::cloud::cloud_avatar,
+        crate::cloud::cloud_save_avatar,
         crate::cloud::cloud_head,
         crate::cloud::cloud_download,
         crate::cloud::cloud_upload,
+        // ---------- 本机 Codex MCP 授权 ----------
+        crate::codex_mcp::codex_mcp_status,
+        crate::codex_mcp::codex_mcp_tables,
+        crate::codex_mcp::codex_mcp_grant,
+        crate::codex_mcp::codex_mcp_config,
+        crate::codex_mcp::codex_mcp_revoke,
+        crate::codex_mcp::codex_mcp_stop,
         // ---------- Docker ----------
         docker::docker_test,
         docker::docker_containers,

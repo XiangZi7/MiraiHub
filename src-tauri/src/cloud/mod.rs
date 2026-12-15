@@ -15,6 +15,7 @@ use std::{
 };
 use tauri::{Manager, WebviewWindow};
 use tokio::sync::Mutex;
+use transport::AvatarAction;
 
 // 读写会话和使用该会话发送请求共用一把锁，避免旧请求在切换账号后清除新会话。
 static ACCOUNT_LOCK: Mutex<()> = Mutex::const_new(());
@@ -170,6 +171,45 @@ pub async fn cloud_logout(window: WebviewWindow) -> AppResult<()> {
         }
     }
     Err(AppError::network("已从本机退出，未能确认云端会话已撤销"))
+}
+
+/// 头像操作只使用系统保存的会话。界面传来的服务地址和用户 ID 用于拦截切换账号前的操作。
+async fn avatar_session(path: &Path, server: &str, user_id: &str) -> AppResult<Session> {
+    load(path)
+        .await?
+        .filter(|session| session.account.server == server && session.account.user.id == user_id)
+        .ok_or_else(|| AppError::new(ErrorKind::Auth, "登录已更改，请重新检查账号"))
+}
+
+/// 头像读取不改变登录状态，取出凭据即释放锁，避免慢请求阻塞连接同步和退出。
+#[tauri::command]
+pub async fn cloud_avatar(
+    window: WebviewWindow,
+    server: String,
+    user_id: String,
+) -> AppResult<Option<String>> {
+    let path = session_path(&window)?;
+    let session = {
+        let _guard = ACCOUNT_LOCK.lock().await;
+        avatar_session(&path, &server, &user_id).await?
+    };
+    session.avatar(AvatarAction::Read).await
+}
+
+/// 上传头像或恢复默认头像，写入期间防止其他窗口切换账号。
+#[tauri::command]
+pub async fn cloud_save_avatar(
+    window: WebviewWindow,
+    server: String,
+    user_id: String,
+    png: Option<String>,
+) -> AppResult<Option<String>> {
+    let path = session_path(&window)?;
+    let _guard = ACCOUNT_LOCK.lock().await;
+    let session = avatar_session(&path, &server, &user_id).await?;
+    session
+        .avatar(png.map_or(AvatarAction::Remove, AvatarAction::Upload))
+        .await
 }
 
 /// 每次同步先核对发起操作的账号。只有服务端明确返回 401 才清理本机登录。

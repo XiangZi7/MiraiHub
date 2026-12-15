@@ -45,6 +45,9 @@ const { t } = useI18n()
 const AiSettingsPanel = defineAsyncComponent(
   () => import('@/pages/settings/components/ai-settings-panel.vue')
 )
+const CodexMcpPanel = defineAsyncComponent(
+  () => import('@/pages/settings/components/codex-mcp-panel.vue')
+)
 const CloudSettingsPanel = defineAsyncComponent(
   () => import('@/pages/settings/components/cloud-settings-panel.vue')
 )
@@ -233,9 +236,9 @@ function applySettings(): void {
   toast.success(t('设置已应用'))
 }
 
-/** 账号与备份在面板内直接操作，AI 单独保存，其余分类提交当前设置草稿。 */
+/** 独立面板的操作立即生效，AI 单独保存，其余分类提交当前设置草稿。 */
 function submit(): void {
-  if (activePageId.value === 'backup' || activePageId.value === 'cloud') return
+  if (['backup', 'cloud', 'codex-mcp'].includes(activePageId.value)) return
   if (activePageId.value === 'ai') {
     void aiPanel.value?.save()
     return
@@ -329,10 +332,13 @@ useEventListener(window, 'keydown', (event: KeyboardEvent) => {
       <div
         class="settings-content flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
       >
+        <!-- AI 设置面板：管理应用内模型与外部 MCP 工具。 -->
         <AiSettingsPanel
           v-if="activePageId === 'ai'"
           ref="aiPanel"
         />
+        <!-- Codex 授权面板：单独管理允许外部客户端访问的目录与表。 -->
+        <CodexMcpPanel v-else-if="activePageId === 'codex-mcp'" />
         <!-- 账号与同步面板：独立管理桌面会话和连接同步冲突。 -->
         <CloudSettingsPanel v-else-if="activePageId === 'cloud'" />
         <ConnectionBackupPanel v-else-if="activePageId === 'backup'" />
@@ -352,7 +358,7 @@ useEventListener(window, 'keydown', (event: KeyboardEvent) => {
         />
 
         <footer
-          v-if="!['ai', 'backup', 'cloud'].includes(activePageId)"
+          v-if="!['ai', 'backup', 'cloud', 'codex-mcp'].includes(activePageId)"
           class="settings-footer"
         >
           <!-- 设置底栏：恢复所有常规选项的初始值。 -->

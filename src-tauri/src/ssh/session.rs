@@ -430,6 +430,11 @@ impl SshSession {
         Ok(())
     }
 
+    /// 给固定文件工具单独开无 PTY 的通道，路径和文本由调用方经标准输入传递。
+    pub(crate) async fn open_exec_channel(&self) -> SshResult<russh::Channel<Msg>> {
+        Ok(self.handle.lock().await.channel_open_session().await?)
+    }
+
     /// 执行单条命令，等它跑完并收集全部输出；超过 [`DEFAULT_EXEC_TIMEOUT`] 视为失败。
     ///
     /// 走独立 channel，不影响交互式 shell。

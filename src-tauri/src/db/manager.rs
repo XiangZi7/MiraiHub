@@ -53,7 +53,8 @@ impl DatabasePool {
         }
     }
 
-    async fn connect(config: &DatabaseConfig) -> DatabaseResult<Self> {
+    /// 会话和 MCP 独立连接共用驱动配置、只读选项及连接超时。
+    pub(super) async fn connect(config: &DatabaseConfig) -> DatabaseResult<Self> {
         validate_config(config)?;
 
         let timeout_secs = config.timeout_secs.max(1);
@@ -193,6 +194,21 @@ struct SessionEntry {
     /// 当前活动库。MySQL 允许为空（未选库）。
     database: String,
     server_version: String,
+}
+
+impl SessionEntry {
+    /// 仅向桌面窗口返回会话概要，不暴露密码、隧道配置或连接池。
+    fn summary(&self, id: &str) -> DatabaseSession {
+        DatabaseSession {
+            session_id: id.to_owned(),
+            kind: self.config.kind,
+            endpoint: self.config.endpoint(),
+            database: self.database.clone(),
+            server_version: self.server_version.clone(),
+            environment: self.config.environment,
+            read_only: self.config.read_only,
+        }
+    }
 }
 
 async fn connect_mysql(config: &DatabaseConfig) -> Result<MySqlPool, sqlx::Error> {
@@ -574,21 +590,36 @@ impl DatabaseManager {
         Ok((config, entry.revision))
     }
 
+    /// 切库会递增版本，即使切回同名库也不能沿用原有 MCP 授权。
+    pub(crate) async fn codex_revision(&self, id: &str, database: &str) -> Option<u64> {
+        self.sessions
+            .read()
+            .await
+            .get(id)
+            .filter(|entry| !database.is_empty() && entry.database == database)
+            .map(|entry| entry.revision)
+    }
+
+    /// 设置窗口只可选择当前已有活动库的会话。
+    pub(crate) async fn codex_sessions(&self) -> Vec<DatabaseSession> {
+        let sessions = self.sessions.read().await;
+        let mut choices: Vec<_> = sessions
+            .iter()
+            .filter(|(_, entry)| !entry.database.is_empty())
+            .map(|(id, entry)| entry.summary(id))
+            .collect();
+        choices.sort_by(|a, b| a.session_id.cmp(&b.session_id));
+        choices
+    }
+
+    /// 查询指定连接的当前状态，供工作区和授权界面使用。
     pub async fn describe_session(&self, id: &str) -> DatabaseResult<DatabaseSession> {
         let sessions = self.sessions.read().await;
         let entry = sessions
             .get(id)
             .ok_or_else(|| DatabaseError::SessionNotFound(id.to_owned()))?;
 
-        Ok(DatabaseSession {
-            session_id: id.to_owned(),
-            kind: entry.config.kind,
-            endpoint: entry.config.endpoint(),
-            database: entry.database.clone(),
-            server_version: entry.server_version.clone(),
-            environment: entry.config.environment,
-            read_only: entry.config.read_only,
-        })
+        Ok(entry.summary(id))
     }
 
     /// 用目标库重建活动连接池，避免 `USE` 只影响池内的一条连接。

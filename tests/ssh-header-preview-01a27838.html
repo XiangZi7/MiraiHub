@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head><link rel="icon" href="data:,">
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1"
+    />
+    <title>SSH workspace layout preview</title>
+  </head>
+  <body>
+    <div id="app"></div>
+    <script type="module">
+      document.documentElement.dataset.skinScheme =
+        new URLSearchParams(location.search).get('scheme') === 'light'
+          ? 'light'
+          : 'dark'
+      import { mockIPC, mockWindows } from '@tauri-apps/api/mocks'
+      mockWindows('main')
+      import '@fontsource/inter/latin-400.css'
+      import '@fontsource/inter/latin-500.css'
+      import '@fontsource/inter/latin-600.css'
+      const params=new URLSearchParams(location.search)
+      const big=params.has('big')
+      const {registerBuiltinSkin} = await import('/src/utils/skin-registry.ts')
+      const {applySkin} = await import('/src/utils/skin-runtime.ts')
+      const {DEFAULT_SETTINGS} = await import('/src/types/settings.ts')
+      registerBuiltinSkin({id:'twilight',colorScheme:'auto',css:await (await fetch('/skins/twilight/skin.css')).text()})
+      window.setSkin = (skinTheme='twilight',colorMode='dark') => applySkin({...DEFAULT_SETTINGS,skinTheme,colorMode}, {animate:false})
+      let sequence = 0
+      mockIPC(
+        (command, args) => {
+          if (command === 'ssh_connect') return 'preview-' + ++sequence
+          if(command === 'ssh_system_stats' && params.has('load')) return new Promise(()=>{})
+          if(command === 'ssh_system_stats' && params.has('err')) throw new Error('preview')
+          if (command === 'ssh_system_stats')
+            return {
+              hostname: 'debian',
+              os: 'Debian GNU/Linux 13',
+              kernel: '6.12',
+              arch: 'x86_64',
+              uptimeSecs: big?99900000:1216800,
+              onlineUsers: 1,
+              cpu: {
+                usage: big?100:6,
+                cores: big?128:2,
+                model: 'AMD EPYC',
+                load: [0.42, 0.2, 0.1],
+              },
+              memory: {
+                usedKb: big?1024*1023.7:3114000,
+                totalKb: big?1024*1024*1023:3984588,
+                swapTotalKb: 0,
+                swapUsedKb: 0,
+              },
+              disk: { usedKb: big?1024*1024*1023:44774195, totalKb: big?1024*1024*1024*1010:52428800 },
+              network: { rxBytesPerSec: big?1024*1023.4:378, txBytesPerSec: big?1024*1024*1023.5:4506 },
+            }
+          if (command === 'ssh_list_directory')
+            return { path: args.path || '/root', entries: [] }
+          if (command === 'ai_get_config')
+            return {
+              activeId: 'preview',
+              profiles: [
+                {
+                  id: 'preview',
+                  name: 'Preview',
+                  model: 'preview-model',
+                  enabled: true,
+                  baseUrl: 'https://example.invalid',
+                },
+              ],
+            }
+          if (command === 'ai_list_conversations') return []
+          if (command === 'settings_load') return {}
+        },
+        { shouldMockEvents: true }
+      )
+      const [
+        { createApp, h, ref },
+        { createPinia },
+        { i18n },
+        { addCollection },
+        { default: icons },
+        { MIRAI_ICONS },
+        { default: databaseIcons },
+        { default: Workspace },
+        { default: Sidebar },
+      ] = await Promise.all([
+        import('vue'),
+        import('pinia'),
+        import('/src/i18n/index.ts'),
+        import('@iconify/vue'),
+        import('virtual:mirai-icons'),
+        import('/src/constants/icons.ts'),
+        import('/src/constants/database-icons.json'),
+        import('/src/pages/servers/components/ssh-terminal-workspace.vue'),
+        import('/src/components/workspace/SidebarProjects.vue'),
+      ])
+      await import('/src/assets/styles/main.css')
+      addCollection(icons)
+      addCollection(MIRAI_ICONS)
+      addCollection(databaseIcons)
+      window.setSkin(params.get('skin')||'twilight',params.get('scheme')||'dark')
+      i18n.global.locale.value = params.get('lang')||'zh-CN'
+      const config = {
+        host: big?'my-long-domain-staging-west-123456.example.test':'198.51.100.239',
+        port: big?2222:11168,
+        username: 'root',
+        auth: { type: 'password', password: '' },
+        timeoutSecs: 10,
+        keepaliveSecs: 30,
+      }
+      const items = ['mysql', 'redis', 'postgresql'].map((kind, index) => ({
+        id: kind,
+        kind,
+        name:
+          kind === 'mysql'
+            ? '生产数据库'
+            : kind === 'redis'
+              ? '缓存服务'
+              : '分析数据库',
+        host: '10.2.0.252',
+        port: [3306, 6379, 5432][index],
+        username: 'root',
+        tags: [],
+        tagColor: 'gray',
+        settings: {},
+        group: '',
+        createdAt: 1,
+        lastUsedAt: 1,
+      }))
+      const active=ref(true)
+      const pinia=createPinia()
+      const {useWorkspaceLayoutStore}=await import('/src/stores/workspace-layout.ts')
+      useWorkspaceLayoutStore(pinia).machineOpen=false
+      createApp({
+        setup() {
+          return () =>
+            h(
+              'div',
+              {
+                style:
+                  'height:100vh;display:flex;background:var(--mat-content, var(--color-canvas))',
+              },
+              [
+                h('aside', { style: 'display:none' }, [
+                  h(Sidebar, {
+                    label: 'Databases',
+                    kind: 'database',
+                    groups: [
+                      {
+                        id: 'preview',
+                        name: 'Ungrouped',
+                        virtual: true,
+                        items,
+                      },
+                    ],
+                    loaded: true,
+                    connectedIds: new Set(['redis']),
+                    openIds: new Set(['redis']),
+                  }),
+                ]),
+                h(Workspace, {
+                  config,
+                  connectionId: 'ssh',
+                  title: big?'一台用于测试的超长服务器名称 · 生产数据库（华南一区）':'我独自乐队',connection:{kind:'ssh'},
+                  active: active.value,
+                }),
+              ]
+            )
+        },
+      })
+        .use(pinia)
+        .use(i18n)
+        .mount('#app')
+    </script>
+  </body>
+</html>

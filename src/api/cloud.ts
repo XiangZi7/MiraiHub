@@ -37,6 +37,20 @@ export function logout() {
   return invoke<void>('cloud_logout')
 }
 
+/** 用本机保存的登录令牌读取 XieMemon 头像，默认头像返回空值。 */
+export function avatar({ server, user }: CloudSession) {
+  return invoke<string | null>('cloud_avatar', { server, userId: user.id })
+}
+
+/** 保存 256 × 256 PNG 的 Base64 内容，传 null 恢复默认头像。 */
+export function saveAvatar({ server, user }: CloudSession, png: string | null) {
+  return invoke<string | null>('cloud_save_avatar', {
+    server,
+    userId: user.id,
+    png,
+  })
+}
+
 /** 只检查当前账号的远端版本，未上传过数据时返回空值。 */
 export function head(userId: string) {
   return invoke<string | null>('cloud_head', { userId })

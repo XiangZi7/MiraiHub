@@ -6,6 +6,20 @@ export const en: Record<string, string> = {
   '管理同步服务器和连接同步状态。':
     'Manage the sync server and review connection sync status.',
   我的账号: 'My account',
+  上传头像: 'Upload photo',
+  更换头像: 'Change photo',
+  移除头像: 'Remove photo',
+  保存头像: 'Save photo',
+  确认移除: 'Remove photo',
+  头像已更新: 'Profile photo updated',
+  '此头像与 XieMemon 共用': 'This photo is shared with XieMemon',
+  'XieMemon 中的头像也会移除': 'This also removes your photo in XieMemon.',
+  '请选择不超过 10 MB 的图片': 'Choose an image up to 10 MB',
+  '头像无效，请换一张图片': 'Invalid photo. Choose another image.',
+  '当前服务器尚未支持头像，请更新服务端':
+    'Update the server to enable profile photos.',
+  '头像服务暂不可用，请稍后重试':
+    'Profile photos are unavailable. Try again later.',
   登录账号: 'Sign in',
   未登录: 'Signed out',
   同步服务器: 'Sync server',

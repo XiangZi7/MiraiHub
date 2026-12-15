@@ -96,6 +96,7 @@ fn register_state(builder: Builder<Wry>) -> Builder<Wry> {
     builder
         .manage(agent::AgentManager::default())
         .manage(agent::mcp::Pool::default())
+        .manage(crate::codex_mcp::Service::default())
         .manage(ssh::editor::EditorManager::default())
         .manage(platform::remote_editor::RemoteEditorWindows::default())
         .manage(crate::docker::follow::LogWindows::default())
@@ -246,6 +247,7 @@ fn on_run_event(app: &AppHandle, event: RunEvent) {
         let databases = app.state::<db::DatabaseManager>();
         let redis = app.state::<redis_db::RedisManager>();
         tauri::async_runtime::block_on(async {
+            app.state::<crate::codex_mcp::Service>().stop().await;
             // 隧道、批量任务和传输都跑在 SSH 会话上，先收尾它们再断会话；
             // 数据库与 Redis 互不相关，和第一批一起并行关闭。
             tokio::join!(

@@ -73,6 +73,51 @@
     font-weight: 600;
   }
 
+  /* 两行共用同一条左边线，长别名只截断文字，状态与右侧操作保持可见。 */
+  .ssh-identity {
+    display: grid;
+    gap: 3px;
+    min-width: 0;
+    max-width: clamp(202px, 34%, 320px);
+    line-height: 16px;
+
+    .terminal-endpoint {
+      order: -1;
+      flex: 0 1 auto;
+      max-width: none;
+    }
+
+    [role='status'] {
+      gap: 5px;
+      padding-inline: 6px;
+      border-radius: 6px;
+      background: color-mix(in srgb, currentColor 12%, transparent);
+      font-size: 10.5px;
+      font-weight: 500;
+      white-space: nowrap;
+    }
+
+    .terminal-kind {
+      padding: 0 4px;
+      border-radius: 4px;
+      font-size: 10px;
+    }
+
+    .ssh-host {
+      color: color-mix(in srgb, var(--label) 74%, var(--label-2));
+    }
+    .ssh-port {
+      padding-inline: 5px;
+      border-radius: 4px;
+      background: var(--fill-2);
+      font-size: 11px;
+      line-height: 15px;
+    }
+    .terminal-address:hover .ssh-host {
+      color: var(--accent);
+    }
+  }
+
   .terminal-actions {
     gap: 4px;
   }
@@ -150,7 +195,7 @@
   }
 
   .terminal-metrics {
-    min-width: 20px;
+    min-width: 28px;
   }
 
   /* 只在 Vue 进出场期间做宽度过渡，拖动面板边界时保持跟手。 */
@@ -162,11 +207,36 @@
   }
 
   @container terminal (min-width: 1024px) {
-    .terminal-address {
-      display: inline-block;
-      max-width: 17%;
-      color: var(--label-3);
-      font-size: 10.5px;
+    .ssh-symbol {
+      display: grid;
+    }
+  }
+
+  @container terminal (min-width: 720px) {
+    .ssh-terminal-header {
+      gap: 12px;
+      padding-inline: 16px 10px;
+    }
+    .ssh-terminal-header:has(.twilight-status-bar) .ssh-identity {
+      padding-right: 20px;
+      border-right: 1px solid var(--sep-strong);
+    }
+    .ssh-terminal-header .terminal-actions {
+      padding-left: 10px;
+      border-left: 1px solid var(--sep);
+    }
+  }
+
+  @container terminal (width < 720px) {
+    .ssh-copy {
+      display: none;
+    }
+    .ssh-identity .terminal-state-label {
+      display: none;
+    }
+    .ssh-identity [role='status'] {
+      padding: 0;
+      background: none;
     }
   }
 
@@ -187,6 +257,12 @@
     }
     .terminal-mount {
       inset: 8px;
+    }
+    .ssh-terminal-header:has(.terminal-panel-toggle) .terminal-metrics {
+      display: flex;
+    }
+    .ssh-terminal-header:not(:has(.terminal-panel-toggle)) .ssh-user {
+      display: none;
     }
   }
 
