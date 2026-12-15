@@ -58,22 +58,36 @@
 | 功能 | 支持 |
 | --- | --- |
 | 🖥️ [SSH 终端](docs/ssh-operations.md) | 跳板机、端口转发、分屏、命令与路径补全、搜索、录制与回放 |
+| 🔐 SSH 配置备份 | 勾选连接导出、加密备份密码和私钥文件、导入前预览 |
 | ⌨️ 本地终端 | 本地 Shell、终端搜索、文件面板 |
 | 🪟 Windows 远程桌面 | RDP 全屏与分辨率设置、双向文本和文件剪贴板 |
-| 📂 [文件管理](docs/ssh-operations.md#文件上传与下载) | SFTP 双栏、上传下载、目录同步、远端文件行内重命名、本地拖放与跨 SSH 复制 |
-| 🐳 Docker | 容器启停与重启、Compose 分组、健康与资源详情、日志筛选 |
+| 📂 [文件管理](docs/ssh-operations.md#文件上传与下载) | SFTP 双栏、上传下载、目录同步、行内与批量重命名、远程回收站、本地拖放与跨 SSH 复制 |
+| 🐳 Docker | 容器启停与重启、Compose 分组、异常筛选、端口映射、健康检查与资源详情、实时日志筛选 |
 | 📈 [服务器监控](docs/ssh-operations.md) | CPU、内存、磁盘与网络 |
 | 🗄️ [数据库](docs/database.md) | MySQL、MariaDB、TiDB、PostgreSQL、SQLite，支持 SQL 编辑、数据编辑、表结构设计和 ER 图 |
+| 🧩 JSON 编辑 | 折叠预览、语法校验、添加或批量导入字段说明、广告配置概览与开关编辑 |
 | 🔑 [Redis](docs/redis.md) | 键值编辑、命令面板、实例状态、慢日志、大键扫描、发布与订阅 |
-| ☁️ [账号与同步](docs/connection-sync.md) | 使用自托管 XieMemon 账号，在设备间加密同步 SSH、数据库和 Docker 连接 |
+| ☁️ [账号与同步](docs/connection-sync.md) | 使用自托管账号，跨设备加密同步 SSH、数据库、Redis 和 Docker 连接及分组、标签和排序 |
 | 🤖 [AI Agent](docs/ai-agent.md) | 终端与数据库助手、SQL 生成与改写、自定义模型 |
-| 🎨 [外观与主题](docs/theme-skins.md) | 深浅色、皮肤、界面与终端字体、[界面语言](docs/languages.md) |
+| 🎨 [外观与主题](docs/theme-skins.md) | 深浅色跟随系统、暮光玻璃、自定义皮肤与配色、界面与终端字体、[界面语言](docs/languages.md) |
 
 <a name="screenshots"></a>
 
 ## 🖼️ 界面预览
 
 <table>
+  <tr>
+    <td align="center" width="50%" valign="top"><strong>暮光玻璃 · SSH 终端（深色）</strong><br /><a href="docs/images/twilight-ssh-dark.png"><img src="docs/images/twilight-ssh-dark.png" width="100%" alt="暮光玻璃 · SSH 终端（深色）与远端文件面板" /></a></td>
+    <td align="center" width="50%" valign="top"><strong>暮光玻璃 · SSH 终端（浅色）</strong><br /><a href="docs/images/twilight-ssh-light.png"><img src="docs/images/twilight-ssh-light.png" width="100%" alt="暮光玻璃 · SSH 终端（浅色）与远端文件面板" /></a></td>
+  </tr>
+  <tr>
+    <td align="center" width="50%" valign="top"><strong>暮光玻璃 · Docker 容器详情（深色）</strong><br /><a href="docs/images/twilight-docker-dark.png"><img src="docs/images/twilight-docker-dark.png" width="100%" alt="暮光玻璃 · Docker 容器详情（深色）" /></a></td>
+    <td align="center" width="50%" valign="top"><strong>暮光玻璃 · Docker 容器分组（浅色）</strong><br /><a href="docs/images/twilight-docker-light.png"><img src="docs/images/twilight-docker-light.png" width="100%" alt="暮光玻璃 · Docker 容器分组（浅色）" /></a></td>
+  </tr>
+  <tr>
+    <td align="center" width="50%" valign="top"><strong>暮光玻璃 · SQL 查询（深色）</strong><br /><a href="docs/images/twilight-database-dark.png"><img src="docs/images/twilight-database-dark.png" width="100%" alt="暮光玻璃 · SQL 查询（深色）" /></a></td>
+    <td align="center" width="50%" valign="top"><strong>暮光玻璃 · SQL 查询（浅色）</strong><br /><a href="docs/images/twilight-database-light.png"><img src="docs/images/twilight-database-light.png" width="100%" alt="暮光玻璃 · SQL 查询（浅色）" /></a></td>
+  </tr>
   <tr>
     <td align="center" width="50%" valign="top"><strong>SSH 终端与远端文件</strong><br /><a href="docs/images/feature-ssh-dark.png"><img src="docs/images/feature-ssh-dark.png" width="100%" alt="SSH 终端与远端文件" /></a></td>
     <td align="center" width="50%" valign="top"><strong>本地与远端双栏文件</strong><br /><a href="docs/images/feature-files-light.png"><img src="docs/images/feature-files-light.png" width="100%" alt="本地与远端双栏文件" /></a></td>

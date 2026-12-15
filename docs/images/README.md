@@ -2,6 +2,16 @@
 
 中英文 README 共用本目录素材。
 
+## 2026-12-15 暮光玻璃
+
+六张截图均由 MiraiHub v4.0.34 的 Windows 桌面演示实例通过 WebView2 导出，尺寸为 1560 × 900。连接和订单均为示例数据。
+
+| 文件 | 内容与数据 |
+| --- | --- |
+| `twilight-ssh-dark.png` / `twilight-ssh-light.png` | SSH 终端与远端文件面板，连接本地只读 SSH 演示服务。目录来自示例项目，日志和服务器指标为预设数据 |
+| `twilight-docker-dark.png` / `twilight-docker-light.png` | 深色容器详情与浅色 Compose 分组，数据来自本地只读 Docker API 演示服务 |
+| `twilight-database-dark.png` / `twilight-database-light.png` | 同一条 SQL 查询的深浅色对照，展示本地只读 SQLite 示例库中的 14 笔订单 |
+
 ## 2026-11-27 新增截图
 
 以下截图来自当前仓库的 Windows 桌面开发版，在独立演示配置中通过 WebView2 抓取。
