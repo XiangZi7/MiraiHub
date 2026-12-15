@@ -1,6 +1,10 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n'
-import { computed, reactive } from 'vue'
+import { computed, reactive, shallowRef, watch } from 'vue'
+import * as mcp from '@/api/codex-mcp'
+import { errorMessage } from '@/api/ssh'
+import { translateNativeMessage } from '@/i18n/native'
+import SshMcpDialog from '@/components/workspace/SshMcpDialog.vue'
 import TabBar, { type TabItem } from '@/components/ui/TabBar.vue'
 import AppConfirmDialog from '@/components/ui/AppConfirmDialog.vue'
 import type { ContextMenuItem } from '@/types/context-menu'
@@ -41,6 +45,102 @@ const emit = defineEmits<{
 }>()
 const state = reactive({ closingIds: [] as string[], warning: '' })
 const databaseTabs = useDatabaseWorkspaceTabs()
+const access = shallowRef<{
+  sessionId: string
+  grant?: mcp.Grant
+  limited: boolean
+}>()
+const editor = shallowRef<{
+  id: string
+  sessionId: string
+  grant?: mcp.Grant
+  limited: boolean
+}>()
+let request = 0
+
+/** 始终跟随右键选中的标签。重连、关闭或移动标签时丢弃旧会话的授权草稿。 */
+const selected = computed(() => {
+  const current = editor.value
+  if (!current) return
+  return props.tabs.find(
+    tab =>
+      tab.id === current.id &&
+      tab.sessionId === current.sessionId &&
+      tab.status === 'connected' &&
+      tab.connection.kind === 'ssh'
+  )
+})
+watch(selected, tab => {
+  if (!tab) editor.value = undefined
+})
+
+/** 只在打开 SSH 菜单时读取授权，不从主机名猜测会话，也不轮询或读取令牌。 */
+async function syncAccess(id: string, open = false): Promise<void> {
+  const version = ++request
+  const tab = props.tabs.find(item => item.id === id)
+  if (
+    !tab ||
+    tab.connection.kind !== 'ssh' ||
+    !tab.sessionId ||
+    tab.status !== 'connected'
+  )
+    return
+  const { sessionId } = tab
+  if (access.value?.sessionId !== sessionId) access.value = undefined
+  try {
+    const { grants } = await mcp.status()
+    if (
+      version !== request ||
+      !props.tabs.some(
+        item =>
+          item.id === id &&
+          item.sessionId === sessionId &&
+          item.status === 'connected'
+      )
+    )
+      return
+    const related = grants.filter(
+      ({ target }) => target.kind === 'ssh' && target.sessionId === sessionId
+    )
+    const grant = related.find(
+      ({ target }) => target.kind === 'ssh' && target.root === '/'
+    )
+    access.value = {
+      sessionId,
+      grant,
+      limited: related.length > (grant ? 1 : 0),
+    }
+    if (open) editor.value = { id, ...access.value }
+  } catch (error) {
+    if (version !== request) return
+    access.value = undefined
+    if (open) toast.error(translateNativeMessage(errorMessage(error)))
+  }
+}
+
+/** 快捷入口只代表当前会话的全路径授权，单独开放的目录在设置中管理。 */
+function mcpItem(tab: WorkspaceViewTab): ContextMenuItem {
+  const current =
+    access.value?.sessionId === tab.sessionId ? access.value : undefined
+  const offline = tab.status !== 'connected' || !tab.sessionId
+  return {
+    id: 'codex-mcp',
+    label: 'Codex MCP',
+    icon: 'lucide:shield-check',
+    iconTone: current?.grant ? 'success' : 'violet',
+    shortcut: offline
+      ? t('未连接')
+      : !current
+        ? undefined
+        : current.grant
+          ? t('已开启')
+          : current.limited
+            ? t('仅部分目录')
+            : t('未开启'),
+    disabled: offline,
+  }
+}
+
 const items = computed<TabItem[]>(() =>
   props.tabs.map(tab => ({
     id: tab.id,
@@ -150,6 +250,7 @@ function contextItems(id: string): ContextMenuItem[] {
             icon: 'lucide:columns-2',
           },
           { id: 'files', label: t('打开远端文件'), icon: 'lucide:folder-open' },
+          mcpItem(tab),
         ]
       : local
         ? [
@@ -187,6 +288,10 @@ async function action(id: string, action: string): Promise<void> {
     !contextItems(id).some(item => item.id === action && !item.disabled)
   )
     return
+  if (action === 'codex-mcp') {
+    await syncAccess(id, true)
+    return
+  }
   if (action === 'edit') {
     openConnectionWindow(
       isConnectionFormKind(tab.connection.kind)
@@ -280,9 +385,27 @@ function confirmClose(): void {
     @close-many="requestClose"
     @reorder="(from, to) => emit('reorder', from, to)"
     @context-action="action"
+    @context-open="syncAccess"
     @tab-drag-move="emit('tabDragMove', $event)"
     @tab-drop="emit('tabDrop', $event)"
     @tab-drag-end="emit('tabDragEnd')"
+  />
+  <SshMcpDialog
+    v-if="editor && selected"
+    :key="editor.sessionId"
+    :session-id="editor.sessionId"
+    :name="selected.connection.name"
+    :address="`${selected.connection.username}@${selected.connection.host}:${selected.connection.port}`"
+    :initial="editor.grant"
+    :limited="editor.limited"
+    @changed="
+      access = {
+        sessionId: editor.sessionId,
+        grant: $event,
+        limited: editor.limited,
+      }
+    "
+    @close="editor = undefined"
   />
   <AppConfirmDialog
     :open="!!state.closingIds.length"

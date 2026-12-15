@@ -13,8 +13,9 @@ const TEXT_LIMIT: usize = 256 * 1024;
 const LIST_LIMIT: usize = 200;
 // 允许 JSON 将引号、反斜杠与换行转义为两个字节。
 const WIRE_LIMIT: usize = TEXT_LIMIT * 2 + 16 * 1024;
+const STDERR_LIMIT: usize = 16 * 1024;
 
-/// 路径组件必须是单个普通名称，拒绝绝对路径、空组件和跨平台分隔符。
+/// 路径组件必须是单个普通名称，拒绝空组件和跨平台分隔符。
 fn valid_name(name: &str) -> bool {
     !matches!(name, "" | "." | "..")
         && name.len() <= 255
@@ -22,16 +23,23 @@ fn valid_name(name: &str) -> bool {
         && !name.chars().any(char::is_control)
 }
 
-/// 授权仅接受明确的普通目录，远端脚本还会逐层核对目录类型。
+fn restricted(path: &str) -> bool {
+    matches!(path.split('/').next(), Some("proc" | "dev" | "sys"))
+}
+
+/// 仅精确的 / 代表整台机器，空路径和重复分隔符不能隐式扩大授权。
 fn checked_root(root: &str) -> AppResult<&str> {
+    if root == "/" {
+        return Ok(root);
+    }
     let root = root.strip_suffix('/').unwrap_or(root);
     if root.len() > 4096
         || !root.starts_with('/')
         || !root[1..].split('/').all(valid_name)
-        || matches!(root.split('/').nth(1), Some("proc" | "dev" | "sys"))
+        || restricted(&root[1..])
     {
         return Err(AppError::invalid_input(
-            "请指定 SSH 普通目录的绝对路径，不能授权根目录或设备目录",
+            "请指定 SSH 绝对路径，不能授权 /proc、/sys 或 /dev",
         ));
     }
     Ok(root)
@@ -52,8 +60,8 @@ fn check_text(content: &str) -> AppResult<()> {
 }
 
 /// 工具名与路径分别校验，不允许调用者附带授权目录、会话或额外操作。
-fn arguments<'a>(tool: &str, args: &'a Value) -> AppResult<(&'a str, &'a str)> {
-    let invalid = || AppError::invalid_input("SSH 文件工具参数无效，请使用授权目录内的相对路径");
+fn arguments<'a>(root: &str, tool: &str, args: &'a Value) -> AppResult<(&'a str, &'a str)> {
+    let invalid = || AppError::invalid_input("SSH 文件工具参数无效，请使用授权范围内的路径");
     let write = match tool {
         "ssh_list" | "ssh_read" | "ssh_delete" => false,
         "ssh_create" | "ssh_update" => true,
@@ -69,7 +77,18 @@ fn arguments<'a>(tool: &str, args: &'a Value) -> AppResult<(&'a str, &'a str)> {
     let path = match args.get("path") {
         None if tool == "ssh_list" => "",
         Some(Value::String(path)) if tool == "ssh_list" && matches!(path.as_str(), "" | ".") => "",
-        Some(Value::String(path)) if path.len() <= 4096 && path.split('/').all(valid_name) => path,
+        Some(Value::String(path)) if tool == "ssh_list" && root == "/" && path == "/" => "/",
+        Some(Value::String(path)) if path.len() <= 4096 => {
+            let relative = if root == "/" {
+                path.strip_prefix('/').unwrap_or(path)
+            } else {
+                path.as_str()
+            };
+            if !relative.split('/').all(valid_name) || (root == "/" && restricted(relative)) {
+                return Err(invalid());
+            }
+            path.as_str()
+        }
         _ => return Err(invalid()),
     };
     let content = if write {
@@ -122,11 +141,16 @@ async fn execute(
             .map_err(|_| unavailable())?;
         channel.eof().await.map_err(|_| unavailable())?;
         let mut output = Vec::new();
+        let mut stderr_left = STDERR_LIMIT;
         let mut success = false;
         while let Some(message) = channel.wait().await {
             match message {
                 ChannelMsg::Data { data } if data.len() <= WIRE_LIMIT - output.len() => {
                     output.extend_from_slice(&data);
+                }
+                // shell 启动警告不代表脚本失败。只计量、不保存或转发 stderr。
+                ChannelMsg::ExtendedData { data, ext: 1 } if data.len() <= stderr_left => {
+                    stderr_left -= data.len();
                 }
                 ChannelMsg::ExitStatus { exit_status: 0 } => success = true,
                 ChannelMsg::Close => break,
@@ -204,7 +228,7 @@ pub(super) async fn call(
     tool: &str,
     args: Value,
 ) -> AppResult<Value> {
-    let (path, content) = arguments(tool, &args)?;
+    let (path, content) = arguments(root, tool, &args)?;
     let output = execute(manager, session_id, root, tool, path, content).await?;
     reply(tool, path, &output)
 }
@@ -219,7 +243,6 @@ mod tests {
         assert_eq!(checked_root("/srv/项目/").unwrap(), "/srv/项目");
         for root in [
             "",
-            "/",
             "//",
             "~",
             "srv",
@@ -235,13 +258,46 @@ mod tests {
             "../data", "/file", "x//file", "a/.", "a/../b", "a\\b", "C:/file", "a\nb", "x/",
         ] {
             assert!(
-                arguments("ssh_list", &json!({"path":path})).is_err(),
+                arguments("/srv", "ssh_list", &json!({"path":path})).is_err(),
                 "{path}"
             );
         }
-        assert_eq!(arguments("ssh_list", &json!({})).unwrap(), ("", ""));
-        assert!(arguments("ssh_read", &json!({"path":"."})).is_err());
-        assert!(arguments("ssh_read", &json!({"path":"文档/说明.txt"})).is_ok());
+        assert_eq!(arguments("/srv", "ssh_list", &json!({})).unwrap(), ("", ""));
+        assert!(arguments("/srv", "ssh_read", &json!({"path":"."})).is_err());
+        assert!(arguments("/srv", "ssh_read", &json!({"path":"文档/说明.txt"})).is_ok());
+    }
+
+    #[test]
+    fn machine_grant_accepts_absolute_paths_but_excludes_special_directories() {
+        assert_eq!(checked_root("/").unwrap(), "/");
+        for path in ["", ".", "/"] {
+            let args = json!({"path":path});
+            assert!(arguments("/", "ssh_list", &args).is_ok());
+            assert!(arguments("/", "ssh_read", &args).is_err());
+        }
+        assert!(arguments("/srv", "ssh_list", &json!({"path":"/"})).is_err());
+        for path in ["/data/资料.txt", "home/file", "/process", "home/dev/file"] {
+            let args = json!({"path":path});
+            assert_eq!(arguments("/", "ssh_read", &args).unwrap().0, path);
+        }
+        for path in [
+            "/proc",
+            "proc/self",
+            "/dev/null",
+            "sys",
+            "/sys/kernel",
+            "//home",
+            "/./data",
+            "../file",
+            "/home/../file",
+            "data//file",
+            "/data/",
+            "/home\\file",
+        ] {
+            let args = json!({"path":path});
+            assert!(arguments("/", "ssh_list", &args).is_err(), "{path}");
+            assert!(arguments("/", "ssh_delete", &args).is_err(), "{path}");
+        }
     }
 
     /// 各工具严格区分允许的输入，文本上限按字节计算。
@@ -253,11 +309,11 @@ mod tests {
             json!({"path":"abc","content":""}),
             json!({"path":null}),
         ] {
-            assert!(arguments("ssh_delete", &args).is_err());
+            assert!(arguments("/srv", "ssh_delete", &args).is_err());
         }
-        assert!(arguments("validate", &json!({})).is_err());
-        assert!(arguments("ssh_create", &json!({"path":"file"})).is_err());
-        assert!(arguments("ssh_update", &json!({"path":"file","content":"a\0b"})).is_err());
+        assert!(arguments("/", "validate", &json!({})).is_err());
+        assert!(arguments("/", "ssh_create", &json!({"path":"file"})).is_err());
+        assert!(arguments("/", "ssh_update", &json!({"path":"file","content":"a\0b"})).is_err());
         assert!(check_text(&"a".repeat(TEXT_LIMIT)).is_ok());
         assert!(check_text(&"字".repeat(TEXT_LIMIT / 3 + 1)).is_err());
     }

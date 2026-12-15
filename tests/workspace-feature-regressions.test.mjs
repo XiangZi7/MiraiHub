@@ -142,6 +142,70 @@ const connection = (id, name) => ({
   updatedAt: 1,
 })
 
+test('SSH 快捷授权绑定右键标签，重连后不继承旧会话的权限或弹窗', async t => {
+  const file = 'src/components/workspace/WorkspaceTabBar.vue'
+  const host = tag =>
+    dataModule(
+      `import { h } from ${vue}; export default props => h('${tag}',props)`
+    )
+  const boundary = dataModule(`
+    export const grants = [
+      {id:'one',target:{kind:'ssh',sessionId:'active',root:'/'}},
+      {id:'dir',target:{kind:'ssh',sessionId:'other',root:'/srv'}}
+    ]
+    export const status = async () => ({grants})
+  `)
+  const loadTabs = sourceLoader(
+    {
+      '@/api/codex-mcp': boundary,
+      '@/components/ui/TabBar.vue': host('tabs'),
+      '@/components/workspace/SshMcpDialog.vue': host('grant'),
+    },
+    [file]
+  )
+  const { grants } = await import(boundary)
+  const { default: Tabs } = await loadTabs(file)
+  const tabs = reactive(
+    ['active', 'other', 'offline', 'local'].map(id => ({
+      id,
+      connection: {
+        ...connection(id, id),
+        kind: id === 'local' ? 'local' : 'ssh',
+      },
+      status: id === 'offline' ? 'disconnected' : 'connected',
+      sessionId: id === 'offline' ? '' : id,
+    }))
+  )
+  const root = mount(
+    {
+      render: () => h(Tabs, { tabs, active: 'active', closeWarning: () => '' }),
+    },
+    t
+  )
+  const nav = all(root).find(el => el.type === 'tabs').props
+  const dialog = () => all(root).find(el => el.type === 'grant')?.props
+  const menu = id =>
+    nav['context-items'](id).find(item => item.id === 'codex-mcp')
+  assert.equal(menu('local'), undefined)
+  assert.equal(menu('offline').disabled, true)
+  await nav.onContextOpen('other')
+  assert.equal(menu('other').shortcut, '仅部分目录')
+  await nav.onContextAction('other', 'codex-mcp')
+  await nextTick()
+  assert.equal(dialog()['session-id'], 'other')
+  assert.equal(dialog().initial, undefined)
+  assert.equal(dialog().limited, true)
+  tabs[1].sessionId = 'reconnected'
+  await nextTick()
+  assert.equal(dialog(), undefined)
+  await nav.onContextOpen('other')
+  assert.equal(menu('other').shortcut, '未开启')
+  await nav.onContextAction('active', 'codex-mcp')
+  await nextTick()
+  assert.equal(menu('active').shortcut, '已开启')
+  assert.equal(dialog().initial.id, grants[0].id)
+})
+
 test('关闭分屏按钮收起所在分组并保留全部标签和会话', async t => {
   const tabs = ['ssh', 'db'].map(id => ({
     id,

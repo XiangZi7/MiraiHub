@@ -422,6 +422,8 @@ test('Codex MCP 按会话和目标独立授权，只有点击复制才取配置'
   const file = 'src/pages/settings/components/codex-mcp-panel.vue'
   const boundary = dataModule(`
     export const calls = [], copied = [], notices = []
+    export const grants = [], listeners = {}
+    export const useEventListener = (event, handler) => {listeners[event] = handler}
     export const toast = { success: text => notices.push(text), error: text => notices.push(text) }
     export const copyText = async text => copied.push(text)
     export const errorMessage = error => error.message
@@ -432,13 +434,21 @@ test('Codex MCP 按会话和目标独立授权，只有点击复制才取配置'
     export async function invoke(command, args) {
       calls.push([command, args])
       if (command === 'codex_mcp_status') return {
-        grants: [],
+        grants: structuredClone(grants),
         ssh: [{ id:'ssh1', host:'demo', username:'alice', port:22 }],
         databases: ['old', 'current', 'readonly'].map(sessionId => ({
           sessionId, database:'sales', endpoint:sessionId, kind:'mysql', readOnly:sessionId==='readonly'
         }))
       }
-      if (command === 'codex_mcp_grant') return { id:args.target.sessionId, ...args }
+      if (command === 'codex_mcp_grant') {
+        const item = { id:args.target.sessionId, target:args.target, permissions:args.permissions }
+        const existing = grants.findIndex(entry => entry.id === item.id)
+        if (existing >= 0) grants.splice(existing, 1)
+        grants.unshift(item)
+        return item
+      }
+      if (command === 'codex_mcp_revoke') grants.splice(grants.findIndex(item => item.id === args.id), 1)
+      if (command === 'codex_mcp_stop') grants.splice(0)
       if (command === 'codex_mcp_config') return 'sensitive-config'
       if (command === 'codex_mcp_tables') {
         if (args.sessionId==='old') return late.promise
@@ -456,6 +466,7 @@ test('Codex MCP 按会话和目标独立授权，只有点击复制才取配置'
       ...Object.fromEntries(
         [
           '@tauri-apps/api/core',
+          '@vueuse/core',
           '@/composables/useToast',
           '@/api/ssh',
           '@/utils/window',
@@ -471,7 +482,9 @@ test('Codex MCP 按会话和目标独立授权，只有点击复制才取配置'
     },
     [file, 'src/components/ui/AppButton.vue']
   )
-  const { calls, copied, notices, late } = await import(boundary)
+  const { calls, copied, notices, late, grants, listeners } = await import(
+    boundary
+  )
   const { default: Panel } = await loadPanel(file)
   const root = node('root')
   const app = renderer.createApp(Panel)
@@ -489,6 +502,11 @@ test('Codex MCP 按会话和目标独立授权，只有点击复制才取配置'
     await nextTick()
   }
   const checks = () => find('permission').map(el => el.props.modelValue)
+  const focus = async () => {
+    await listeners.focus()
+    await nextTick()
+    assert.equal(calls.at(-1)[0], 'codex_mcp_status')
+  }
   const none = [false, false, false, false]
   i18n.global.locale.value = 'zh-CN'
   app.use(i18n).mount(root)
@@ -499,6 +517,33 @@ test('Codex MCP 按会话和目标独立授权，只有点击复制才取配置'
     assert.deepEqual(checks(), none)
     assert.ok(find('permission').every(el => el.props.disabled))
     await change(find('select')[0], 'ssh1')
+    assert.equal(find('path').length, 0)
+    assert.equal(find('select')[1].props.modelValue, 'all')
+    assert.deepEqual(checks(), none)
+    assert.ok(button('开通授权').props.disabled)
+    await change(find('permission')[0], true)
+    await focus()
+    assert.deepEqual(checks(), [true, false, false, false])
+    await click('开通授权')
+    assert.deepEqual(calls.at(-1), [
+      'codex_mcp_grant',
+      {
+        target: { kind: 'ssh', sessionId: 'ssh1', root: '/' },
+        permissions: {
+          read: true,
+          create: false,
+          update: false,
+          delete: false,
+        },
+      },
+    ])
+    assert.match(visible(find('li')[0]), /全部路径/)
+    await click('撤销授权')
+    await change(find('select')[0], 'ssh1')
+    await change(find('permission')[0], true)
+    await change(find('select')[1], 'directory')
+    assert.deepEqual(checks(), none)
+    assert.ok(find('permission').every(el => el.props.disabled))
     for (const root of ['/', '/dev', '/sys/fs', '/proc', '/data/../etc']) {
       await change(find('path')[0], root)
       assert.ok(find('permission').every(el => el.props.disabled))
@@ -527,14 +572,26 @@ test('Codex MCP 按会话和目标独立授权，只有点击复制才取配置'
     await click('复制配置')
     assert.deepEqual(copied, ['sensitive-config'])
     assert.doesNotMatch(visible(root) + notices.join(' '), /sensitive-config/)
+    const beforePrompt = calls.length
+    await click('复制提示词')
+    assert.equal(calls.length, beforePrompt)
+    assert.match(copied.at(-1), /ssh1/)
+    assert.match(copied.at(-1), /修改文件/)
+    assert.doesNotMatch(
+      copied.at(-1),
+      /sensitive-config|读取文件|删除文件|alice|demo|srv/
+    )
     find('div').find(el =>
       el.props.class?.includes('settings-rows')
     ).scrollIntoView = () => {}
     await click('修改权限')
     assert.deepEqual(checks(), [false, false, true, false])
     await change(find('permission')[0], true)
+    await focus()
+    assert.deepEqual(checks(), [true, false, true, false])
     await click('保存权限')
     assert.equal(calls.at(-1)[1].permissions.read, true)
+    assert.equal(calls.at(-1)[1].expectedId, 'ssh1')
     await click('数据库表')
     await change(find('select')[0], 'old')
     await change(find('select')[0], 'current')
@@ -551,6 +608,18 @@ test('Codex MCP 按会话和目标独立授权，只有点击复制才取配置'
     await change(find('select')[1], tables()[1].value)
     assert.deepEqual(checks(), none)
     await change(find('permission')[1], true)
+    const remote = {
+      id: 'from-main',
+      target: { kind: 'ssh', sessionId: 'ssh1', root: '/' },
+      permissions: { read: true, create: false, update: false, delete: false },
+    }
+    grants.push(remote)
+    await focus()
+    assert.match(visible(find('li')[1]), /全部路径/)
+    assert.equal(find('select')[1].props.modelValue, tables()[1].value)
+    assert.deepEqual(checks(), [false, true, false, false])
+    grants.pop()
+    await focus()
     await click('开通授权')
     assert.deepEqual(calls.at(-1)[1].target, {
       kind: 'database',
@@ -569,6 +638,12 @@ test('Codex MCP 按会话和目标独立授权，只有点击复制才取配置'
     )
     await click('撤销授权')
     assert.deepEqual(calls.at(-1), ['codex_mcp_revoke', { id: 'current' }])
+    await click('修改权限')
+    await change(find('permission')[1], true)
+    grants[0] = { ...grants[0], id: 'reissued' }
+    await focus()
+    assert.equal(button('保存权限'), undefined)
+    assert.deepEqual(checks(), none)
     await click('全部停用')
     assert.equal(calls.at(-1)[0], 'codex_mcp_stop')
     assert.equal(find('li').length, 0)

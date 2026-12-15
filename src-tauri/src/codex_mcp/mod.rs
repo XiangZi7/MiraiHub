@@ -86,12 +86,17 @@ fn expired() -> AppError {
 }
 
 impl Target {
+    /// 标签菜单只能管理当前 SSH 会话的全路径授权。
+    fn machine(&self) -> bool {
+        matches!(self, Self::Ssh { root, .. } if root == "/")
+    }
+
     /// 每个请求复核会话。即使切回同名数据库也不能沿用之前的授权。
     async fn revision<R: Runtime>(&self, app: &AppHandle<R>) -> Option<u64> {
         match self {
             Self::Ssh { session_id, .. } => {
-                app.state::<SessionManager>().get(session_id).await.ok()?;
-                Some(0)
+                let session = app.state::<SessionManager>().get(session_id).await.ok()?;
+                (!session.is_closed().await).then_some(0)
             }
             Self::Database {
                 session_id,
@@ -105,7 +110,7 @@ impl Target {
         }
     }
 
-    /// 仅设置界面能够建立授权。外部工具参数中没有选择会话、表或目录的字段。
+    /// 外部工具参数中没有选择会话、表或目录的字段。
     async fn validate<R: Runtime>(&mut self, app: &AppHandle<R>, p: Permissions) -> AppResult<u64> {
         if !(p.read || p.create || p.update || p.delete) {
             return Err(AppError::invalid_input("请至少选择一项 MCP 权限"));
@@ -113,7 +118,9 @@ impl Target {
         let revision = self.revision(app).await.ok_or_else(expired)?;
         match self {
             Self::Ssh { session_id, root } => {
-                *root = root.trim_end_matches('/').to_owned();
+                if root != "/" {
+                    *root = root.trim_end_matches('/').to_owned();
+                }
                 files::validate(&app.state::<SessionManager>(), session_id, root).await?;
             }
             Self::Database {
@@ -151,6 +158,18 @@ fn random_id<const N: usize>() -> AppResult<String> {
 }
 
 impl Registry {
+    /// 右键入口不会拿到单独授权的目录或数据库令牌。
+    fn check_access(&self, label: &str, id: &str) -> AppResult<()> {
+        if self.entries.iter().any(|e| {
+            e.grant.id == id
+                && (label == "settings" || (label == "main" && e.grant.target.machine()))
+        }) {
+            Ok(())
+        } else {
+            Err(expired())
+        }
+    }
+
     fn remove(&mut self, id: &str) {
         self.generation += 1;
         self.entries.retain(|entry| entry.grant.id != id);
@@ -167,12 +186,8 @@ impl Registry {
             .find(|e| e.grant.id == id)
             .ok_or_else(expired)?;
         let port = self.listener.as_ref().ok_or_else(expired)?.port;
-        let kind = match entry.grant.target {
-            Target::Ssh { .. } => "ssh",
-            Target::Database { .. } => "db",
-        };
         let token = &entry.token;
-        Ok(format!("[mcp_servers.miraihub_{kind}_{id}]\nurl = \"http://127.0.0.1:{port}/mcp\"\nhttp_headers = {{ Authorization = \"Bearer {token}\" }}\n"))
+        Ok(format!("[mcp_servers.{id}]\nurl = \"http://127.0.0.1:{port}/mcp\"\nhttp_headers = {{ Authorization = \"Bearer {token}\" }}\n"))
     }
 
     fn authenticate(&self, token: &[u8]) -> Option<&Entry> {
@@ -196,6 +211,7 @@ impl Service {
         app: &AppHandle<R>,
         mut target: Target,
         permissions: Permissions,
+        expected_id: Option<&str>,
     ) -> AppResult<Grant> {
         let generation = self.0.lock().await.generation;
         let revision = target.validate(app, permissions).await?;
@@ -209,14 +225,26 @@ impl Service {
             .find(|e| e.grant.target == target)
         {
             if existing.grant.revision == revision {
+                // 两个窗口可能同时编辑。新建操作不覆盖已有授权，旧编辑器也不能更新重建的目标。
+                if expected_id != Some(existing.grant.id.as_str()) {
+                    return Err(expired());
+                }
                 existing.grant.permissions = permissions;
                 return Ok(existing.grant.clone());
             }
             let old = existing.grant.id.clone();
             registry.remove(&old);
         }
+        if expected_id.is_some() {
+            return Err(expired());
+        }
+        // 公开标识和配置中的服务名共用同一来源，提示词可以精确选择目标而无需令牌。
+        let kind = match target {
+            Target::Ssh { .. } => "ssh",
+            Target::Database { .. } => "db",
+        };
         let grant = Grant {
-            id: random_id::<9>()?,
+            id: format!("miraihub_{kind}_{}", random_id::<9>()?),
             target,
             permissions,
             revision,
@@ -274,9 +302,9 @@ impl Service {
     }
 }
 
-/// 只接受设置窗口的管理命令，远端编辑器、日志窗口和 MCP 客户端都不能自行提权。
-fn settings(window: &WebviewWindow) -> AppResult<&AppHandle> {
-    if window.label() != "settings" {
+/// 仅主窗口的 SSH 快捷入口与设置窗口可管理授权，其余窗口无管理权限。
+fn management(window: &WebviewWindow, allow_main: bool) -> AppResult<&AppHandle> {
+    if window.label() != "settings" && !(allow_main && window.label() == "main") {
         return Err(AppError::invalid_input("请在设置窗口管理 Codex MCP"));
     }
     Ok(window.app_handle())
@@ -291,7 +319,8 @@ pub(crate) struct Status {
 
 #[tauri::command]
 pub(crate) async fn codex_mcp_status(window: WebviewWindow) -> AppResult<Status> {
-    let app = settings(&window)?;
+    let app = management(&window, true)?;
+    let main = window.label() == "main";
     let service = app.state::<Service>();
     service.prune(app).await;
     let grants = service
@@ -300,8 +329,16 @@ pub(crate) async fn codex_mcp_status(window: WebviewWindow) -> AppResult<Status>
         .await
         .entries
         .iter()
+        .filter(|entry| !main || matches!(entry.grant.target, Target::Ssh { .. }))
         .map(|e| e.grant.clone())
         .collect();
+    if main {
+        return Ok(Status {
+            ssh: vec![],
+            databases: vec![],
+            grants,
+        });
+    }
     Ok(Status {
         ssh: app.state::<SessionManager>().list().await,
         databases: app.state::<DatabaseManager>().codex_sessions().await,
@@ -315,7 +352,7 @@ pub(crate) async fn codex_mcp_tables(
     session_id: String,
     database: String,
 ) -> AppResult<Vec<db::codex::Table>> {
-    let app = settings(&window)?;
+    let app = management(&window, false)?;
     db::codex::tables(&app.state::<DatabaseManager>(), &session_id, &database).await
 }
 
@@ -324,33 +361,36 @@ pub(crate) async fn codex_mcp_grant(
     window: WebviewWindow,
     target: Target,
     permissions: Permissions,
+    expected_id: Option<String>,
 ) -> AppResult<Grant> {
-    let app = settings(&window)?;
-    app.state::<Service>().grant(app, target, permissions).await
+    let app = management(&window, target.machine())?;
+    app.state::<Service>()
+        .grant(app, target, permissions, expected_id.as_deref())
+        .await
 }
 
 #[tauri::command]
 pub(crate) async fn codex_mcp_config(window: WebviewWindow, id: String) -> AppResult<String> {
-    let app = settings(&window)?;
+    let app = management(&window, true)?;
     let service = app.state::<Service>();
     service.prune(app).await;
-    let result = service.0.lock().await.config(&id);
-    result
+    let registry = service.0.lock().await;
+    registry.check_access(window.label(), &id)?;
+    registry.config(&id)
 }
 
 #[tauri::command]
 pub(crate) async fn codex_mcp_revoke(window: WebviewWindow, id: String) -> AppResult<()> {
-    settings(&window)?
-        .state::<Service>()
-        .0
-        .lock()
-        .await
-        .remove(&id);
+    let app = management(&window, true)?;
+    let service = app.state::<Service>();
+    let mut registry = service.0.lock().await;
+    registry.check_access(window.label(), &id)?;
+    registry.remove(&id);
     Ok(())
 }
 
 #[tauri::command]
 pub(crate) async fn codex_mcp_stop(window: WebviewWindow) -> AppResult<()> {
-    settings(&window)?.state::<Service>().stop().await;
+    management(&window, false)?.state::<Service>().stop().await;
     Ok(())
 }

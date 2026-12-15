@@ -39,9 +39,17 @@ export function tables(sessionId: string, database: string) {
   return invoke<Table[]>('codex_mcp_tables', { sessionId, database })
 }
 
-/** 针对一个指定目标创建授权，或替换其全部权限。 */
-export function grant(target: Target, permissions: Permissions) {
-  return invoke<Grant>('codex_mcp_grant', { target, permissions })
+/** 修改时校验原授权 ID，避免重新开通已在其他窗口撤销的授权。 */
+export function grant(
+  target: Target,
+  permissions: Permissions,
+  expectedId?: string
+) {
+  return invoke<Grant>('codex_mcp_grant', {
+    target,
+    permissions,
+    ...(expectedId !== undefined && { expectedId }),
+  })
 }
 
 /** 用户主动复制时才请求包含该授权令牌的 Codex TOML 配置。 */

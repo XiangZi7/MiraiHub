@@ -38,7 +38,12 @@ impl Grant {
     }
 
     pub(super) fn definition(&self, name: &str) -> Value {
-        let path = json!({"type":"string","description":"Relative path within the granted directory. No links or parent segments."});
+        let path_hint = if self.target.machine() {
+            "Absolute SSH path or path relative to /. Excludes /proc, /dev, /sys, links and parent segments."
+        } else {
+            "Relative path within the granted directory. No links or parent segments."
+        };
+        let path = json!({"type":"string","description":path_hint});
         let content = json!({"type":"string","description":"Complete UTF-8 text, up to 256 KiB."});
         let values = json!({"type":"object","description":"Column names mapped to scalar values or null.","minProperties":1});
         let key = json!({"type":"object","description":"All primary key columns with non-null values.","minProperties":1});

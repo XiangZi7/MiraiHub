@@ -47,6 +47,123 @@
     border-color: var(--sep);
   }
 
+  /* 与暮光菜单共用浮层模糊和边缘高光。只调暗一次背景，保留终端透过玻璃的色彩。 */
+  .ssh-mcp-dialog {
+    background: rgb(0 0 0 / 22%);
+    padding: clamp(12px, 3vw, 24px);
+
+    .overlay-surface {
+      max-width: 424px;
+      border: 0;
+      border-radius: 16px;
+      background: var(--mat-elevated);
+      box-shadow:
+        inset 0 0 0 1px var(--rim-mid),
+        inset 0 1px var(--rim-top),
+        inset 0 -1px var(--rim-end),
+        var(--shadow-pop);
+    }
+
+    .overlay-surface > header {
+      align-items: center;
+      padding-block: 8px;
+      padding-right: 10px;
+
+      h2 {
+        font-weight: 600;
+      }
+    }
+
+    .mcp-machine-icon {
+      border-radius: 9px;
+      background: color-mix(in srgb, var(--accent) 15%, transparent);
+    }
+
+    .mcp-state {
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: color-mix(in srgb, currentColor 12%, transparent);
+      font-weight: 500;
+    }
+
+    .mcp-permissions {
+      gap: 10px;
+      border-color: var(--sep);
+      border-radius: 10px;
+      background: var(--fill-1);
+    }
+
+    .mcp-options {
+      display: grid;
+      grid-template-columns: repeat(4, auto);
+      gap: 8px;
+      margin-inline: -4px;
+
+      @media (max-width: 444px) {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+
+      .app-checkbox {
+        padding: 4px;
+        border-radius: 6px;
+
+        &:hover {
+          background: var(--fill-2);
+        }
+        &:has(:checked) .text-txt-2 {
+          color: var(--label);
+        }
+      }
+    }
+
+    .mcp-notes {
+      color: color-mix(in srgb, var(--label-2) 75%, var(--label));
+      font-size: 11.5px;
+      line-height: 18px;
+      text-wrap: pretty;
+
+      code {
+        padding: 1px 4px;
+        border-radius: 4px;
+        background: var(--fill-1);
+        color: var(--label);
+        font-size: 11px;
+      }
+    }
+
+    footer {
+      background: var(--row-alt);
+    }
+
+    .mcp-revoke {
+      margin-left: -6px;
+      border-color: transparent;
+      background: transparent;
+      box-shadow: none;
+      color: color-mix(in srgb, var(--sys-red) 78%, var(--label));
+
+      &:hover:not(:disabled) {
+        background: color-mix(in srgb, var(--sys-red) 12%, transparent);
+      }
+    }
+  }
+
+  /* 使用主题的玻璃强度和强调色。纯色、低动态模式不采样终端原文。 */
+  &:not(.material-solid, .reduce-motion) .ssh-mcp-dialog .overlay-surface {
+    background:
+      linear-gradient(180deg, var(--glass-highlight), transparent 30%),
+      linear-gradient(
+        145deg,
+        color-mix(in srgb, var(--accent) 10%, transparent),
+        transparent 60%
+      ),
+      color-mix(in srgb, var(--mat-window) 62%, var(--mat-elevated));
+  }
+
+  &:is(.material-solid, .reduce-motion) .ssh-mcp-dialog .overlay-surface {
+    background: oklch(from var(--mat-elevated) l c h);
+  }
+
   .terminal-header > [role='status'] {
     font-size: 11px;
     height: 22px;

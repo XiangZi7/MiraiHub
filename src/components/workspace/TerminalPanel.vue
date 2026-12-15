@@ -690,7 +690,9 @@ defineExpose({
           :aria-label="`${t('复制 SSH 地址')} ${address}`"
           @click="copyAddress"
         >
-          <span class="ssh-user flex max-w-1/3 shrink-0 items-center gap-1">
+          <span
+            class="ssh-user flex max-w-[max(64px,33%)] shrink-0 items-center gap-1"
+          >
             <span class="truncate">{{ config.username }}</span>
             <span
               class="text-txt-3"

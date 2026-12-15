@@ -1,5 +1,6 @@
 """由 SSH 独立通道运行。脚本固定，工具、目录、相对路径及正文只从 stdin 读取。"""
 
+import fcntl
 import json
 import os
 import stat
@@ -8,6 +9,7 @@ import sys
 LIMIT = 256 * 1024
 DIR = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 FILE = os.O_NONBLOCK | os.O_NOFOLLOW
+BLOCKED = ("proc", "sys", "dev")
 
 
 # 仅接受普通路径分量，列表里也不展示无法安全回传的名称。
@@ -21,7 +23,7 @@ def valid(name):
     )
 
 
-# 每层只从上一目录句柄打开一个分量，禁止跟随链接或进入其他文件系统。
+# 逐层打开目录且禁止跟随链接。指定目录授权还要固定授权目录的设备号。
 def descend(fd, parts, device=None):
     for part in parts:
         if not valid(part):
@@ -36,18 +38,26 @@ def descend(fd, parts, device=None):
 
 # 普通文件必须只有一个名字，避免越过授权边界读写其他位置的硬链接。
 def regular(info, device):
-    return stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_dev == device
+    return (
+        stat.S_ISREG(info.st_mode)
+        and info.st_nlink == 1
+        and (device is None or info.st_dev == device)
+    )
 
 
 # 第 201 项只用来判断截断，避免把整个目录装入内存。
-def listing(fd, device):
+def listing(fd, device, machine_root=False):
     items = []
     with os.scandir(fd) as entries:
         for entry in entries:
-            if not valid(entry.name):
+            if not valid(entry.name) or (machine_root and entry.name in BLOCKED):
                 continue
-            info = entry.stat(follow_symlinks=False)
-            if stat.S_ISDIR(info.st_mode) and info.st_dev == device:
+            try:
+                info = entry.stat(follow_symlinks=False)
+            except FileNotFoundError:
+                # 目录扫描期间外部程序可能已移走该文件。
+                continue
+            if stat.S_ISDIR(info.st_mode) and (device is None or info.st_dev == device):
                 items.append((entry.name, None))
             elif regular(info, device):
                 items.append((entry.name, info.st_size))
@@ -132,20 +142,30 @@ def existing(parent, name, tool, data, device):
 
 # 每个通道只接收一次请求，进程退出时内核会关闭所有剩余句柄。
 def run(tool, root, path, content):
-    if not root.startswith("/") or root.split("/")[1] in ("proc", "sys", "dev"):
+    if not root.startswith("/") or root.split("/")[1] in BLOCKED:
         raise ValueError
     if os.scandir not in os.supports_fd or os.stat not in os.supports_follow_symlinks:
         raise ValueError
-    parent = descend(os.open("/", DIR), root[1:].split("/"))
+    machine = root == "/"
+    parent = descend(os.open("/", DIR), [] if machine else root[1:].split("/"))
     if tool == "validate":
         return True
-    device = os.fstat(parent).st_dev
-    parts = path.split("/") if path else []
-    if tool == "ssh_list":
-        return listing(descend(parent, parts, device), device)
-    if not parts or not valid(parts[-1]):
+    # 整机授权可以访问独立挂载的普通目录。仅移除一个前导斜杠，拒绝空分量。
+    device = None if machine else os.fstat(parent).st_dev
+    if tool == "ssh_list" and (path in ("", ".") or (machine and path == "/")):
+        parts = []
+    else:
+        parts = (path[1:] if machine and path.startswith("/") else path).split("/")
+    if machine and parts and parts[0] in BLOCKED:
         raise ValueError
-    parent = descend(parent, parts[:-1], device)
+    if tool != "ssh_list" and (not parts or not valid(parts[-1])):
+        raise ValueError
+    parent = descend(parent, parts if tool == "ssh_list" else parts[:-1], device)
+    # 不同 SSH 通道共享目录锁，读写冲突时立即失败。进程退出后自动释放。
+    lock = fcntl.LOCK_SH if tool in ("ssh_list", "ssh_read") else fcntl.LOCK_EX
+    fcntl.flock(parent, lock | fcntl.LOCK_NB)
+    if tool == "ssh_list":
+        return listing(parent, device, machine and not parts)
     data = content.encode("utf-8")
     text(data)
     if tool == "ssh_create":

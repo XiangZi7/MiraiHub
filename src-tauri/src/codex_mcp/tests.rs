@@ -4,6 +4,36 @@ use reqwest::{Client, StatusCode};
 use serde_json::{json, Value};
 use tauri::test::{mock_builder, mock_context, noop_assets};
 
+/// 主窗口可以管理整机权限，但不能借公开 ID 取出目录或数据库配置。
+#[test]
+fn tab_access_only_manages_machine_grants() {
+    let mut registry = Registry::default();
+    for root in ["/", "//", "", "/srv"] {
+        let grant = Grant {
+            id: root.into(),
+            target: Target::Ssh {
+                session_id: "sample".into(),
+                root: root.into(),
+            },
+            permissions: Permissions {
+                read: true,
+                ..Default::default()
+            },
+            revision: 0,
+        };
+        let path = grant.definition("ssh_read")["inputSchema"]["properties"]["path"]["description"]
+            .clone();
+        assert_eq!(path.as_str().unwrap().contains("Absolute"), root == "/");
+        registry.entries.push(Entry {
+            grant,
+            token: "test".into(),
+        });
+        assert_eq!(registry.check_access("main", root).is_ok(), root == "/");
+        assert!(registry.check_access("editor", root).is_err());
+        assert!(registry.check_access("settings", root).is_ok());
+    }
+}
+
 /// 每项权限只出现同一类目标的对应工具，未授权的写入不能通过手工构造工具名执行。
 #[test]
 fn permissions_are_independent() {
@@ -80,7 +110,7 @@ async fn loopback_scopes_each_token_and_rechecks_every_call() {
         table: name.into(),
     };
     assert!(service
-        .grant(app, table("items"), Permissions::default())
+        .grant(app, table("items"), Permissions::default(), None)
         .await
         .is_err());
     assert!(service.0.lock().await.listener.is_none());
@@ -88,16 +118,27 @@ async fn loopback_scopes_each_token_and_rechecks_every_call() {
         read: true,
         ..Default::default()
     };
-    let grant = service.grant(app, table("items"), read).await.unwrap();
-    let second = service.grant(app, table("other"), read).await.unwrap();
+    let grant = service
+        .grant(app, table("items"), read, None)
+        .await
+        .unwrap();
+    let second = service
+        .grant(app, table("other"), read, None)
+        .await
+        .unwrap();
     let (url, token, token2) = {
         let registry = service.0.lock().await;
+        assert!(registry.check_access("main", &grant.id).is_err());
+        assert!(registry.check_access("settings", &grant.id).is_ok());
         let config = registry.config(&grant.id).unwrap();
         let url = format!(
             "http://127.0.0.1:{}/mcp",
             registry.listener.as_ref().unwrap().port
         );
         let token = registry.entries[0].token.clone();
+        assert!(grant.id.starts_with("miraihub_db_"));
+        assert!(config.starts_with(&format!("[mcp_servers.{}]\n", grant.id)));
+        assert!(registry.authenticate(grant.id.as_bytes()).is_none());
         assert!(config.contains(&url) && config.contains(&token));
         assert!(!serde_json::to_string(&grant).unwrap().contains(&token));
         (url, token, registry.entries[1].token.clone())
@@ -206,8 +247,16 @@ async fn loopback_scopes_each_token_and_rechecks_every_call() {
         create: true,
         ..Default::default()
     };
+    assert!(service
+        .grant(app, table("items"), only_create, None)
+        .await
+        .is_err());
+    assert!(service
+        .grant(app, table("items"), only_create, Some(&second.id))
+        .await
+        .is_err());
     let changed = service
-        .grant(app, table("items"), only_create)
+        .grant(app, table("items"), only_create, Some(&grant.id))
         .await
         .unwrap();
     assert_eq!(grant.id, changed.id);
@@ -232,6 +281,10 @@ async fn loopback_scopes_each_token_and_rechecks_every_call() {
         .unwrap()
         .contains("two"));
     service.0.lock().await.remove(&grant.id);
+    assert!(service
+        .grant(app, table("items"), read, Some(&grant.id))
+        .await
+        .is_err());
     assert_eq!(
         list().send().await.unwrap().status(),
         StatusCode::UNAUTHORIZED

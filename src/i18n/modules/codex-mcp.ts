@@ -6,8 +6,8 @@ export const en: Record<string, string> = {
   会话授权: 'Session access',
   '已授权 {count} 个目标': 'Active targets: {count}',
   全部停用: 'Disable all',
-  '仅授权所选目录或表。断开连接或重启 MiraiHub 后，需要重新授权并复制新配置。':
-    'Access covers only the selected directory or table. After disconnecting or restarting MiraiHub, grant access again and copy the new configuration.',
+  '仅开放勾选的操作。断开连接或重启 MiraiHub 后，需要重新授权并复制新配置。':
+    'Only checked actions are allowed. After disconnecting or restarting MiraiHub, grant access again and copy the new configuration.',
   '请在 MiraiHub 桌面应用中管理 Codex 授权。':
     'Manage Codex access in the MiraiHub desktop app.',
   无法读取会话和授权: 'Could not load sessions and grants',
@@ -22,10 +22,15 @@ export const en: Record<string, string> = {
   '请先在主窗口连接并打开数据库，然后刷新。':
     'Open a database connection in the main window, then refresh.',
   远端目录: 'Remote directory',
-  '请输入绝对路径，不能授权根目录、/proc、/sys 或 /dev。':
-    'Enter an absolute path outside /proc, /sys and /dev. The root directory is not allowed.',
-  '远端需为 Linux 并安装 Python 3。仅支持不超过 256 KiB 的 UTF-8 文本文件，不支持符号链接和硬链接。':
-    'Requires Linux and Python 3 on the server. UTF-8 text files up to 256 KiB only. Symbolic and hard links are excluded.',
+  文件范围: 'File access',
+  全部路径: 'All paths',
+  仅指定目录: 'One directory',
+  '覆盖此 SSH 账号可访问的普通文件，可能包含敏感配置。/proc、/sys 和 /dev 除外。':
+    'Access includes regular files available to this SSH account, potentially including sensitive configuration. Paths under /proc, /sys and /dev are excluded.',
+  '请输入子目录的绝对路径，不能位于 /proc、/sys 或 /dev 下。':
+    'Enter an absolute subdirectory path outside /proc, /sys and /dev.',
+  '需 Linux 和 Python 3.7+。仅支持 256 KiB 以内的 UTF-8 文本，不支持符号链接和硬链接。':
+    'Requires Linux and Python 3.7+ on the server. UTF-8 text files up to 256 KiB only. Symbolic and hard links are excluded.',
   选择数据表: 'Select a table',
   '修改和删除数据行需要表有主键。':
     'Updating or deleting rows requires a primary key.',
@@ -43,11 +48,20 @@ export const en: Record<string, string> = {
   保存权限: 'Save permissions',
   已授权目标: 'Active grants',
   复制配置: 'Copy config',
+  复制提示词: 'Copy prompt',
+  '配置含访问令牌，仅用于本机配置文件':
+    'Contains an access token. Use only in your local config file.',
+  '复制不含令牌的提示词，粘贴到 Codex 后补充任务':
+    'Copy a prompt without a token, then add your task in Codex.',
+  '请只使用 MiraiHub 的 MCP 服务 {server}（已授权{actions}）。请帮我':
+    'Use only the MiraiHub MCP server {server} (allowed actions include {actions}). Please ',
+  '提示词已复制，粘贴到 Codex 后补充具体任务':
+    'Prompt copied. Paste it into Codex and add your task.',
   撤销授权: 'Revoke',
-  '将每个目标的 TOML 配置添加到 ~/.codex/config.toml。配置含访问令牌，请勿粘贴到聊天中。':
-    'Add the TOML for each target to ~/.codex/config.toml. It contains an access token. Keep it out of chat.',
-  '权限更改立即生效。撤销或停用只阻止新操作，已发出的请求不会回滚。':
-    'Permission changes take effect immediately. Revoking or disabling access blocks new operations. Requests already sent are not rolled back.',
+  '将配置添加到 ~/.codex/config.toml 并重新加载 MCP。配置含令牌，聊天时请用「复制提示词」。':
+    'Add the config to ~/.codex/config.toml and reload MCP. It contains a token. Use “Copy prompt” for chat.',
+  '修改权限会同步影响已复制的配置。撤销或停用只阻止新操作，已发出的请求不会回滚。':
+    'Permission changes also apply to copied configurations. Revoking or disabling access blocks new operations. Requests already sent are not rolled back.',
   已开通授权: 'Access granted',
   权限已更新: 'Permissions updated',
   授权已撤销: 'Access revoked',
@@ -65,18 +79,31 @@ export const en: Record<string, string> = {
     'This connection is read-only. Write access is unavailable.',
   请选择当前数据库中的普通表: 'Choose a regular table in the active database.',
   更新或删除需要表具有主键: 'Updates and deletions require a primary key.',
+  '仅支持可回滚事务的 MySQL 数据表写入':
+    'MySQL writes require a table engine with transaction support.',
   '数据库操作失败，请检查连接和表权限':
     'Database operation failed. Check your connection and table permissions.',
   数据库操作参数无效: 'Invalid database operation arguments.',
   必须提供完整且非空的主键: 'Provide the complete, non-null primary key.',
   '结果过大，请减少读取行数或缩小筛选范围':
     'The result is too large. Reduce the limit or narrow the filter.',
-  '请指定 SSH 普通目录的绝对路径，不能授权根目录或设备目录':
-    'Enter an absolute SSH directory path. Root and device directories are excluded.',
+  '请指定 SSH 绝对路径，不能授权 /proc、/sys 或 /dev':
+    'Use an absolute SSH path outside /proc, /sys and /dev.',
   '仅支持不超过 256 KiB 的 UTF-8 文本':
     'Only UTF-8 text up to 256 KiB is supported.',
-  'SSH 文件工具参数无效，请使用授权目录内的相对路径':
-    'Invalid SSH file arguments. Use a path relative to the granted directory.',
+  'SSH 文件工具参数无效，请使用授权范围内的路径':
+    'Invalid SSH file arguments. Use a path within the grant.',
+  已开启: 'Enabled',
+  未开启: 'Off',
+  仅部分目录: 'Some folders',
+  '该账号能访问的文本文件可能含密钥，SSH 断开后授权失效。':
+    'Text files accessible to this account may contain secrets. Access expires when SSH disconnects.',
+  '将配置写入 {path} 后重新加载 MCP。':
+    'Add the config to {path} and reload MCP.',
+  '配置含令牌，聊天时请用「复制提示词」。':
+    'The config contains a token. Use “Copy prompt” for chat.',
+  '单独授权的目录仍然有效，可在设置中管理。':
+    'Separate folder grants remain active. Manage them in Settings.',
   'SSH 文件操作未完成，请检查会话、目录权限、文件类型及远端 Python 3 环境':
     'File operation failed. Check the SSH session, directory permissions, file type and remote Python 3 installation.',
 }

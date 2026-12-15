@@ -48,6 +48,7 @@ const emit = defineEmits<{
   close: [id: string]
   closeMany: [ids: string[]]
   contextAction: [id: string, action: string]
+  contextOpen: [id: string]
   /** 请求父组件将标签从一个索引移动到另一个索引 */
   reorder: [fromIndex: number, toIndex: number]
   tabDragMove: [drag: TabDragEvent]
@@ -131,9 +132,15 @@ function activateTab(id: string): void {
   active.value = id
 }
 
+/** 鼠标和键盘打开菜单时，父组件可按需同步当前标签的操作状态。 */
+function openMenu(event: MouseEvent | KeyboardEvent, id: string): void {
+  emit('contextOpen', id)
+  menu.show(event, id)
+}
+
 function handleTabKeydown(event: KeyboardEvent, id: string): void {
   if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
-    menu.show(event, id)
+    openMenu(event, id)
     return
   }
   if ((event.target as HTMLElement).closest('[data-tab-action]')) return
@@ -251,7 +258,7 @@ function handleTabKeydown(event: KeyboardEvent, id: string): void {
           @click="activateTab(tab.id)"
           @keydown="handleTabKeydown($event, tab.id)"
           @pointerdown="reorder.start($event, tab.id)"
-          @contextmenu="menu.show($event, tab.id)"
+          @contextmenu="openMenu($event, tab.id)"
           @mousedown.middle.prevent
           @auxclick.middle.stop.prevent="closeFromPointer(tab.id)"
         >

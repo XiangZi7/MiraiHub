@@ -11,6 +11,7 @@ use futures_util::TryStreamExt;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
+use sqlx::Row;
 
 const INACTIVE: &str = "数据库会话已关闭或已切换数据库";
 const INVALID_TABLE: &str = "请选择当前数据库中的普通表";
@@ -18,6 +19,34 @@ const INVALID_ARGS: &str = "数据库操作参数无效";
 const INVALID_KEY: &str = "必须提供完整且非空的主键";
 const FAILED: &str = "数据库操作失败，请检查连接和表权限";
 const PAGE_BYTES: usize = 256 * 1024;
+const TOO_LARGE: &str = "结果过大，请减少读取行数或缩小筛选范围";
+
+/// 按实际 JSON 转义后的字节数计量，不为检查大小再分配一份结果。
+#[derive(Default)]
+struct PageSize(usize);
+
+impl std::io::Write for PageSize {
+    /// 计入每个 JSON 片段，超出页预算时立即中止序列化。
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0 += bytes.len();
+        if self.0 > PAGE_BYTES {
+            return Err(std::io::Error::other(TOO_LARGE));
+        }
+        Ok(bytes.len())
+    }
+
+    /// 计数器没有待写缓存。
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl PageSize {
+    /// 支持逐行累计以及包含表头、主键和分页标志的最终结果复核。
+    fn check(&mut self, item: &impl Serialize) -> AppResult<()> {
+        serde_json::to_writer(self, item).map_err(|_| AppError::invalid_input(TOO_LARGE))
+    }
+}
 
 #[derive(Serialize)]
 pub(crate) struct Table {
@@ -99,6 +128,7 @@ impl<'a> Session<'a> {
             let options = SqliteConnectOptions::new()
                 .filename(config.host.trim())
                 .read_only(config.read_only)
+                .row_buffer_size(1)
                 .foreign_keys(true);
             DatabasePool::Sqlite(
                 SqlitePoolOptions::new()
@@ -166,6 +196,7 @@ impl<'a> Session<'a> {
         &self,
         schema: &str,
         table: &str,
+        write: bool,
         needs_key: bool,
     ) -> AppResult<Vec<DatabaseColumn>> {
         if !self
@@ -175,6 +206,27 @@ impl<'a> Session<'a> {
             .any(|item| item.schema == schema && item.name == table)
         {
             return Err(AppError::invalid_input(INVALID_TABLE));
+        }
+        // MySQL 的普通表不一定支持事务，只有引擎明确支持回滚时才能授权或执行写入。
+        if let (true, DatabasePool::Mysql(pool)) = (write, &self.pool) {
+            let transactional: i64 = sqlx::query_scalar(
+                "SELECT CAST(COUNT(*) AS SIGNED)
+                 FROM information_schema.tables t
+                 JOIN information_schema.engines e ON e.engine = t.engine
+                 WHERE CAST(t.table_schema AS BINARY) = CAST(? AS BINARY)
+                 AND CAST(t.table_name AS BINARY) = CAST(? AS BINARY)
+                 AND t.table_type = 'BASE TABLE' AND e.transactions = 'YES'",
+            )
+            .bind(schema)
+            .bind(table)
+            .fetch_one(pool)
+            .await
+            .map_err(failed)?;
+            if transactional != 1 {
+                return Err(AppError::invalid_input(
+                    "仅支持可回滚事务的 MySQL 数据表写入",
+                ));
+            }
         }
         let columns = metadata::describe_object(&self.pool, schema, table)
             .await
@@ -252,7 +304,7 @@ impl<'a> Session<'a> {
         statement.push_str(&format!(" LIMIT {} OFFSET {offset}", limit + 1));
         let mut rows = Vec::new();
         let mut has_more = false;
-        let mut size = 0;
+        let mut size = PageSize::default();
         macro_rules! fetch {
             ($pool:expr, $decode:path) => {{
                 let mut query = sqlx::query(&statement);
@@ -265,13 +317,21 @@ impl<'a> Session<'a> {
                         has_more = true;
                         break;
                     }
-                    let cells = $decode(&row);
-                    size += serde_json::to_vec(&cells).map_err(failed)?.len();
-                    if size > PAGE_BYTES {
-                        return Err(AppError::invalid_input(
-                            "结果过大，请减少读取行数或缩小筛选范围",
-                        ));
+                    // 直接借用驱动中的字节，不先复制超大文本、解析 JSON 或展开 Base64。
+                    let mut raw_bytes = 0;
+                    for index in 0..row.len() {
+                        if let Some(bytes) = row
+                            .try_get_unchecked::<Option<&[u8]>, _>(index)
+                            .map_err(failed)?
+                        {
+                            raw_bytes += bytes.len();
+                            if raw_bytes > PAGE_BYTES {
+                                return Err(AppError::invalid_input(TOO_LARGE));
+                            }
+                        }
                     }
+                    let cells = $decode(&row);
+                    size.check(&cells)?;
                     rows.push(cells);
                 }
             }};
@@ -282,7 +342,9 @@ impl<'a> Session<'a> {
             DatabasePool::Sqlite(pool) => fetch!(pool, query::decode_sqlite_row),
         }
         self.check().await?;
-        Ok(json!({"columns":names, "primaryKey":primary, "rows":rows, "hasMore":has_more}))
+        let page = json!({"columns":names, "primaryKey":primary, "rows":rows, "hasMore":has_more});
+        PageSize::default().check(&page)?;
+        Ok(page)
     }
 
     /// 只执行参数化的单行改动。多行命中、会话断开或版本变化时不提交。
@@ -374,14 +436,14 @@ pub(crate) async fn validate(
     needs_key: bool,
 ) -> AppResult<()> {
     let session = Session::open(manager, session_id, database, write).await?;
-    session.columns(schema, table, needs_key).await?;
+    session.columns(schema, table, write, needs_key).await?;
     Ok(())
 }
 
 /// 上层已按工具名核对授权。本层逐项校验该工具允许的参数，禁止更换目标及传入 SQL。
 pub(crate) async fn call(
     manager: &DatabaseManager,
-    session_id: &str,
+    (session_id, expected_revision): (&str, u64),
     database: &str,
     schema: &str,
     table: &str,
@@ -396,8 +458,11 @@ pub(crate) async fn call(
     let write = !matches!(request, Request::DbRead { .. });
     let needs_key = matches!(request, Request::DbDelete { .. } | Request::DbUpdate { .. });
     let session = Session::open(manager, session_id, database, write).await?;
+    if session.revision != expected_revision {
+        return Err(AppError::invalid_input(INACTIVE));
+    }
     let kind = session.pool.kind();
-    let columns = session.columns(schema, table, needs_key).await?;
+    let columns = session.columns(schema, table, write, needs_key).await?;
     let primary: Vec<_> = columns
         .iter()
         .filter(|column| column.primary_key)
@@ -482,7 +547,8 @@ mod tests {
             names.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(),
             ["items", "no_key"]
         );
-        let run = async |tool, args| call(&manager, &id, "main", "main", "items", tool, args).await;
+        let run =
+            async |tool, args| call(&manager, (&id, 0), "main", "main", "items", tool, args).await;
         let text = "'; DELETE FROM items; --";
         let changed = json!({"affectedRows":1});
         assert_eq!(
@@ -550,15 +616,49 @@ mod tests {
             2
         );
         pending.rollback().await.unwrap();
+        manager.shutdown().await;
+    }
+
+    /// 大字段须在解码前拦截，JSON 转义和表头造成的超限也不能提交给客户端。
+    #[tokio::test]
+    async fn bounds_binary_rows_escaped_values_and_complete_page() {
+        let (_dir, manager, _, id) = fixture().await;
+        let DatabasePool::Sqlite(pool) = manager.pool(&id).await.unwrap() else {
+            unreachable!()
+        };
+        let read = async || {
+            call(
+                &manager,
+                (&id, 0),
+                "main",
+                "main",
+                "items",
+                "db_read",
+                json!({"limit":1}),
+            )
+            .await
+        };
         sqlx::query("UPDATE items SET note=zeroblob(270000) WHERE b='x'")
             .execute(&pool)
             .await
             .unwrap();
-        assert!(run("db_read", json!({}))
+        assert_eq!(read().await.unwrap_err().message, TOO_LARGE);
+        for note in ["\n".repeat(PAGE_BYTES / 2), "x".repeat(PAGE_BYTES - 64)] {
+            sqlx::query("UPDATE items SET note=? WHERE b='x'")
+                .bind(note)
+                .execute(&pool)
+                .await
+                .unwrap();
+            assert_eq!(read().await.unwrap_err().message, TOO_LARGE);
+        }
+        sqlx::query("UPDATE items SET note=zeroblob(3) WHERE b='x'")
+            .execute(&pool)
             .await
-            .unwrap_err()
-            .message
-            .contains("结果过大"));
+            .unwrap();
+        assert_eq!(
+            read().await.unwrap()["rows"],
+            json!([["1", "x", "base64:AAAA"]])
+        );
         manager.shutdown().await;
     }
 
@@ -581,9 +681,11 @@ mod tests {
             ("db_delete", json!({"key":{"a":1,"note":"keep"}})),
             ("db_sql", json!({"sql":"DELETE FROM items"})),
         ] {
-            assert!(call(&manager, &id, "main", "main", "items", tool, args)
-                .await
-                .is_err());
+            assert!(
+                call(&manager, (&id, 0), "main", "main", "items", tool, args)
+                    .await
+                    .is_err()
+            );
         }
         for (database, schema, table) in [
             ("other", "main", "items"),
@@ -606,7 +708,7 @@ mod tests {
         );
         assert!(call(
             &manager,
-            &read_only,
+            (&read_only, 0),
             "main",
             "main",
             "items",
@@ -618,6 +720,32 @@ mod tests {
         let session = Session::open(&manager, &id, "main", false).await.unwrap();
         manager.use_database(&id, "main").await.unwrap();
         assert!(session.check().await.is_err());
+        // 已通过入口鉴权但尚未打开独立连接的旧请求不能沿用同名库的新版本。
+        let stale = call(
+            &manager,
+            (&id, session.revision),
+            "main",
+            "main",
+            "items",
+            "db_delete",
+            json!({"key":{"a":1,"b":"x"}}),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(stale.message, INACTIVE);
+        let current = manager.codex_revision(&id, "main").await.unwrap();
+        let page = call(
+            &manager,
+            (&id, current),
+            "main",
+            "main",
+            "items",
+            "db_read",
+            json!({"filter":{"b":"x"}}),
+        )
+        .await
+        .unwrap();
+        assert_eq!(page["rows"], json!([["1", "x", "keep"]]));
         manager.shutdown().await;
         assert!(tables(&manager, &id, "main").await.is_err());
     }

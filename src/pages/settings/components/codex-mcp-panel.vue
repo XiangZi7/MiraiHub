@@ -7,6 +7,7 @@ import {
   useTemplateRef,
   watch,
 } from 'vue'
+import { useEventListener } from '@vueuse/core'
 import { useI18n } from 'vue-i18n'
 import * as mcp from '@/api/codex-mcp'
 import { errorMessage } from '@/api/ssh'
@@ -16,6 +17,7 @@ import AppIcon from '@/components/ui/AppIcon.vue'
 import AppInput from '@/components/ui/AppInput.vue'
 import AppSegmentGroup from '@/components/ui/AppSegmentGroup.vue'
 import AppSelect from '@/components/ui/AppSelect.vue'
+import { useCodexPrompt } from '@/composables/useCodexPrompt'
 import { toast } from '@/composables/useToast'
 import { translateNativeMessage } from '@/i18n/native'
 import { copyText } from '@/utils/clipboard'
@@ -24,6 +26,7 @@ import { formatDateTime } from '@/utils/time'
 import { IS_TAURI } from '@/utils/window'
 
 const { t } = useI18n()
+const { copyPrompt } = useCodexPrompt()
 const editor = useTemplateRef<HTMLElement>('editor')
 const sessions = shallowRef<Pick<mcp.Status, 'ssh' | 'databases'>>()
 const grants = shallowRef<mcp.Grant[]>([])
@@ -31,13 +34,19 @@ const pending = shallowRef('')
 const busy = computed(() => Boolean(pending.value))
 const kind = shallowRef<mcp.Target['kind']>('ssh')
 const sessionId = shallowRef('')
+const scope = shallowRef('all')
 const root = shallowRef('')
 const tableKey = shallowRef('')
+const tableRefresh = shallowRef(0)
 const tables = shallowRef<mcp.Table[]>([])
 const tableState = shallowRef<'loading' | 'error' | 'ready'>('ready')
 const editing = shallowRef<mcp.Grant>()
 const denied = { read: false, create: false, update: false, delete: false }
 const permissions = reactive<mcp.Permissions>({ ...denied })
+const scopes = computed(() => [
+  { value: 'all', label: t('全部路径') },
+  { value: 'directory', label: t('仅指定目录') },
+])
 const kinds = computed(
   () =>
     [
@@ -55,25 +64,40 @@ const operations = computed(
     ] as const
 )
 
-/** 同一地址可有多个连接，选项补充连接时间或会话标识以便区分。 */
+/** 原生会话 ID 末尾是进程内递增序号。仅重名时前置序号，窄窗口也能区分。 */
+function distinguishSessions(
+  items: { value: string; label: string; description: string }[]
+) {
+  const counts = new Map<string, number>()
+  for (const { label } of items) counts.set(label, (counts.get(label) ?? 0) + 1)
+  return items.map(item => {
+    if (counts.get(item.label) === 1) return item
+    const sequence = item.value.split('-').at(-1)
+    return { ...item, label: `#${sequence} · ${item.label}` }
+  })
+}
+
 const options = computed(() => ({
-  ssh: (sessions.value?.ssh ?? []).map(session => ({
-    value: session.id,
-    label: `${session.username}@${session.host}:${session.port}`,
-    description: `${formatDateTime(session.connectedAt)} · ${session.id.slice(0, 8)}`,
-  })),
-  database: (sessions.value?.databases ?? []).map(session => ({
-    value: session.sessionId,
-    label: `${session.endpoint} · ${session.database}`,
-    description: [
-      session.kind,
-      session.environment === 'production' && t('生产环境'),
-      session.readOnly && t('只读'),
-      session.sessionId.slice(0, 8),
-    ]
-      .filter(Boolean)
-      .join(' · '),
-  })),
+  ssh: distinguishSessions(
+    (sessions.value?.ssh ?? []).map(session => ({
+      value: session.id,
+      label: `${session.username}@${session.host}:${session.port}`,
+      description: formatDateTime(session.connectedAt),
+    }))
+  ),
+  database: distinguishSessions(
+    (sessions.value?.databases ?? []).map(session => ({
+      value: session.sessionId,
+      label: `${session.endpoint} · ${session.database}`,
+      description: [
+        session.kind,
+        session.environment === 'production' && t('生产环境'),
+        session.readOnly && t('只读'),
+      ]
+        .filter(Boolean)
+        .join(' · '),
+    }))
+  ),
 }))
 const database = computed(() =>
   kind.value === 'database'
@@ -97,7 +121,7 @@ const tableHint = computed(() => {
 
 /** 路径或表切换时权限一律归零。已授权目标必须通过修改入口显式载入。 */
 watch(
-  [root, tableKey, sessionId, kind],
+  [scope, root, tableKey, sessionId, kind],
   () => Object.assign(permissions, denied),
   { flush: 'sync' }
 )
@@ -113,26 +137,31 @@ watch(
 watch(
   sessionId,
   () => {
+    scope.value = 'all'
     root.value = ''
     tableKey.value = ''
   },
   { flush: 'sync' }
 )
 
-// 只接受当前会话返回的表，快速切换、刷新或离开设置时丢弃过期响应。
+// 后台同步只替换会话对象。同一会话且未切库时保留选表和勾选，手动刷新可重新拉表。
 watch(
-  () => (editing.value ? undefined : database.value),
-  async (session, _, onCleanup) => {
+  [
+    () => (editing.value ? undefined : database.value?.sessionId),
+    () => (editing.value ? undefined : database.value?.database),
+    () => tableRefresh.value,
+  ],
+  async ([id, db], _, onCleanup) => {
     tableKey.value = ''
     tables.value = []
-    tableState.value = session ? 'loading' : 'ready'
-    if (!session) return
+    tableState.value = id && db ? 'loading' : 'ready'
+    if (!id || !db) return
     let stale = false
     onCleanup(() => {
       stale = true
     })
     try {
-      const result = await mcp.tables(session.sessionId, session.database)
+      const result = await mcp.tables(id, db)
       if (stale) return
       tables.value = result
       tableState.value = 'ready'
@@ -146,6 +175,7 @@ watch(
 
 /** 和原生端一样去掉尾部斜杠，防止同一目录被当成新目标覆盖原授权。 */
 const validRoot = computed(() => {
+  if (scope.value === 'all') return '/'
   const path = root.value.replace(/\/+$/, '')
   const parts = path.slice(1).split('/')
   if (!path.startsWith('/') || ['proc', 'sys', 'dev'].includes(parts[0])) return
@@ -212,17 +242,12 @@ function targetLabel(item: mcp.Target): string {
   const session = options.value[item.kind].find(
     option => option.value === item.sessionId
   )
-  const scope =
-    item.kind === 'ssh'
-      ? item.root
-      : [item.schema, item.table].filter(Boolean).join('.')
-  const repeated = options.value[item.kind].some(
-    option => option.value !== item.sessionId && option.label === session?.label
-  )
   const name = session?.label ?? t('已断开')
-  return [name, repeated && item.sessionId.slice(0, 8), scope]
-    .filter(Boolean)
-    .join(' · ')
+  if (item.kind === 'ssh')
+    return `${name} · ${item.root === '/' ? t('全部路径') : item.root}`
+  // MySQL 和 SQLite 的 schema 已出现在会话名称中，只需追加表名。
+  if (session && item.schema === item.database) return `${name}.${item.table}`
+  return `${name} · ${[item.schema, item.table].filter(Boolean).join('.')}`
 }
 
 /** 只列出服务端已确认的权限，不使用表单中尚未提交的勾选。 */
@@ -240,9 +265,45 @@ function edit(item?: mcp.Grant): void {
   root.value = ''
   kind.value = item?.target.kind ?? kind.value
   sessionId.value = item?.target.sessionId ?? ''
+  scope.value =
+    item?.target.kind === 'ssh' && item.target.root !== '/'
+      ? 'directory'
+      : 'all'
   Object.assign(permissions, item?.permissions ?? denied)
   if (item) editor.value?.scrollIntoView({ block: 'nearest' })
 }
+
+/** 同步其他窗口的变更。仅在编辑的授权已失效、权限已变或目标断开时清理过期表单。 */
+function applyStatus(result: mcp.Status): void {
+  sessions.value = { ssh: result.ssh, databases: result.databases }
+  grants.value = result.grants
+  const draft = editing.value
+  if (draft) {
+    const active = result.grants.find(item => item.id === draft.id)
+    if (
+      !active ||
+      operations.value.some(
+        ({ key }) => active.permissions[key] !== draft.permissions[key]
+      )
+    )
+      edit()
+  }
+  if (
+    sessionId.value &&
+    !options.value[kind.value].some(option => option.value === sessionId.value)
+  )
+    edit()
+  if (duplicate.value) Object.assign(permissions, denied)
+}
+
+// 从主窗口返回时静默同步，不打断正在输入的目录，不让旧快照覆盖较新的操作。
+let statusVersion = 0
+useEventListener('focus', async () => {
+  if (!IS_TAURI || busy.value) return
+  const version = ++statusVersion
+  const result = await mcp.status().catch(() => undefined)
+  if (result && version === statusVersion) applyStatus(result)
+})
 
 /** 按钮操作串行执行，只有用户点击复制时才从原生端取得配置并直接写入剪贴板。 */
 async function run(
@@ -250,25 +311,18 @@ async function run(
   id = ''
 ): Promise<void> {
   if (!IS_TAURI || busy.value || (action === 'save' && !canSave.value)) return
+  statusVersion++
   pending.value = action + id
   try {
     if (action === 'refresh') {
-      const result = await mcp.status()
-      sessions.value = { ssh: result.ssh, databases: result.databases }
-      grants.value = result.grants
-      if (
-        editing.value &&
-        !result.grants.some(item => item.id === editing.value?.id)
-      )
-        edit()
-      if (
-        !options.value[kind.value].some(
-          option => option.value === sessionId.value
-        )
-      )
-        sessionId.value = ''
+      applyStatus(await mcp.status())
+      tableRefresh.value++
     } else if (action === 'save' && target.value) {
-      const saved = await mcp.grant(target.value, { ...permissions })
+      const saved = await mcp.grant(
+        target.value,
+        { ...permissions },
+        editing.value?.id
+      )
       grants.value = [
         saved,
         ...grants.value.filter(item => item.id !== saved.id),
@@ -376,11 +430,11 @@ onMounted(() => void run('refresh'))
       <p class="text-txt-2 -mt-2 text-[11px] leading-relaxed">
         {{
           t(
-            '仅授权所选目录或表。断开连接或重启 MiraiHub 后，需要重新授权并复制新配置。'
+            '仅开放勾选的操作。断开连接或重启 MiraiHub 后，需要重新授权并复制新配置。'
           )
         }}
       </p>
-      <!-- 目标选择：每次只向当前会话的一个目录或一张表开放所选操作。 -->
+      <!-- 目标选择：默认覆盖所选机器上的普通文件，也可缩小到单个目录。 -->
       <div
         ref="editor"
         class="settings-rows border-line rounded-card grid gap-3 border p-4"
@@ -438,22 +492,15 @@ onMounted(() => void run('refresh'))
               :placeholder="t('选择在线会话')"
               class="min-w-0"
             />
-            <label
+            <!-- 文件范围：默认无需输入目录，收窄范围后再指定路径。 -->
+            <AppSelect
               v-if="kind === 'ssh'"
-              class="text-txt-2 grid min-w-0 gap-1.5 text-[11px] font-medium"
-            >
-              {{ t('远端目录') }}
-              <!-- SSH 范围：手动指定绝对路径，默认不预填任何目录。 -->
-              <AppInput
-                v-model="root"
-                :disabled="busy || !sessionId"
-                monospace
-                class="h-8.5"
-                placeholder="/srv/project"
-                :spellcheck="false"
-                autocomplete="off"
-              />
-            </label>
+              v-model="scope"
+              :label="t('文件范围')"
+              :options="scopes"
+              :disabled="busy || !sessionId"
+              class="min-w-0"
+            />
             <!-- 表选择：显示表所属的 schema，支持筛选。 -->
             <AppSelect
               v-else
@@ -465,17 +512,46 @@ onMounted(() => void run('refresh'))
               :placeholder="tableHint"
               class="min-w-0"
             />
+            <label
+              v-if="kind === 'ssh' && scope === 'directory'"
+              class="text-txt-2 col-span-full grid min-w-0 gap-1.5 text-[11px] font-medium"
+            >
+              {{ t('远端目录') }}
+              <!-- 限制到目录时必须明确提供绝对路径，留空不会退回全部路径。 -->
+              <AppInput
+                v-model="root"
+                :disabled="busy || !sessionId"
+                monospace
+                class="h-8.5"
+                placeholder="/srv/project"
+                :spellcheck="false"
+                autocomplete="off"
+              />
+            </label>
           </div>
         </template>
         <template v-if="options[kind].length">
           <p class="text-txt-2 text-[11px] leading-relaxed">
-            <template v-if="kind === 'ssh'">{{
-              root && !validRoot
-                ? t('请输入绝对路径，不能授权根目录、/proc、/sys 或 /dev。')
-                : t(
-                    '远端需为 Linux 并安装 Python 3。仅支持不超过 256 KiB 的 UTF-8 文本文件，不支持符号链接和硬链接。'
+            <template v-if="kind === 'ssh'">
+              <span
+                v-if="scope === 'all'"
+                class="text-txt block"
+                >{{
+                  t(
+                    '覆盖此 SSH 账号可访问的普通文件，可能包含敏感配置。/proc、/sys 和 /dev 除外。'
                   )
-            }}</template>
+                }}</span
+              >
+              {{
+                root && !validRoot
+                  ? t(
+                      '请输入子目录的绝对路径，不能位于 /proc、/sys 或 /dev 下。'
+                    )
+                  : t(
+                      '需 Linux 和 Python 3.7+。仅支持 256 KiB 以内的 UTF-8 文本，不支持符号链接和硬链接。'
+                    )
+              }}
+            </template>
             <template v-else>{{
               database?.readOnly
                 ? t('此连接为只读，只能授权查询。')
@@ -576,6 +652,7 @@ onMounted(() => void run('refresh'))
               <AppButton
                 size="sm"
                 :disabled="busy"
+                :title="t('配置含访问令牌，仅用于本机配置文件')"
                 @click="run('copy', grant.id)"
               >
                 <!-- 配置复制：提示正在读取。 -->
@@ -592,6 +669,14 @@ onMounted(() => void run('refresh'))
                 />
                 {{ t('复制配置') }}
               </AppButton>
+              <!-- 可直接发送给 Codex 的指令与含令牌的本地配置分开复制。 -->
+              <AppButton
+                size="sm"
+                :disabled="busy"
+                :title="t('复制不含令牌的提示词，粘贴到 Codex 后补充任务')"
+                @click="copyPrompt(grant.id, permissionLabel(grant))"
+                >{{ t('复制提示词') }}</AppButton
+              >
               <!-- 目标操作：在上方原位编辑权限。 -->
               <AppButton
                 size="sm"
@@ -615,14 +700,14 @@ onMounted(() => void run('refresh'))
         <p class="text-txt-2 text-[11px] leading-relaxed wrap-anywhere">
           {{
             t(
-              '将每个目标的 TOML 配置添加到 ~/.codex/config.toml。配置含访问令牌，请勿粘贴到聊天中。'
+              '将配置添加到 ~/.codex/config.toml 并重新加载 MCP。配置含令牌，聊天时请用「复制提示词」。'
             )
           }}
         </p>
         <p class="text-txt-2 text-[11px] leading-relaxed">
           {{
             t(
-              '权限更改立即生效。撤销或停用只阻止新操作，已发出的请求不会回滚。'
+              '修改权限会同步影响已复制的配置。撤销或停用只阻止新操作，已发出的请求不会回滚。'
             )
           }}
         </p>
