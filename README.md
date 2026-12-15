@@ -41,6 +41,11 @@
   <a href="docs/redis.md"><img src="https://img.shields.io/badge/Redis-supported-DC382D?style=flat-square&amp;logo=redis&amp;logoColor=white" alt="支持 Redis" /></a>
 </p>
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/miraihub-banner-dark.png" />
+  <img src="docs/images/miraihub-banner-light.png" width="100%" alt="MiraiHub" />
+</picture>
+
 ## 📦 下载与安装
 
 | 系统 | 下载 |
