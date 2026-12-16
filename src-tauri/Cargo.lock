@@ -4020,7 +4020,7 @@ dependencies = [
 
 [[package]]
 name = "miraihub"
-version = "4.0.35"
+version = "4.0.36"
 dependencies = [
  "aes-gcm 0.10.3",
  "arboard",
