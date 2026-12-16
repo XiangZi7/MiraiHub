@@ -39,6 +39,7 @@ pub fn handler() -> impl Fn(Invoke<Wry>) -> bool + Send + Sync + 'static {
         crate::codex_mcp::codex_mcp_tables,
         crate::codex_mcp::codex_mcp_grant,
         crate::codex_mcp::codex_mcp_config,
+        crate::codex_mcp::codex_mcp_prompt,
         crate::codex_mcp::codex_mcp_revoke,
         crate::codex_mcp::codex_mcp_stop,
         // ---------- Docker ----------

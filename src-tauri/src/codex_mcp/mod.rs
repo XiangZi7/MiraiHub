@@ -1,6 +1,7 @@
 //! Codex 入站服务。每个令牌只对应一个已验证的目录或表，不复用内置 Agent 的执行权限。
 mod files;
 mod http;
+mod prompt;
 mod protocol;
 #[cfg(test)]
 mod tests;
@@ -63,6 +64,7 @@ pub(crate) struct Grant {
 struct Entry {
     grant: Grant,
     token: String,
+    ticket: Option<prompt::Ticket>,
 }
 
 struct Listener {
@@ -159,15 +161,14 @@ fn random_id<const N: usize>() -> AppResult<String> {
 
 impl Registry {
     /// 右键入口不会拿到单独授权的目录或数据库令牌。
-    fn check_access(&self, label: &str, id: &str) -> AppResult<()> {
-        if self.entries.iter().any(|e| {
-            e.grant.id == id
-                && (label == "settings" || (label == "main" && e.grant.target.machine()))
-        }) {
-            Ok(())
-        } else {
-            Err(expired())
-        }
+    fn check_access(&self, label: &str, id: &str) -> AppResult<&Entry> {
+        self.entries
+            .iter()
+            .find(|e| {
+                e.grant.id == id
+                    && (label == "settings" || (label == "main" && e.grant.target.machine()))
+            })
+            .ok_or_else(expired)
     }
 
     fn remove(&mut self, id: &str) {
@@ -191,9 +192,10 @@ impl Registry {
     }
 
     fn authenticate(&self, token: &[u8]) -> Option<&Entry> {
-        self.entries
-            .iter()
-            .find(|entry| bool::from(entry.token.as_bytes().ct_eq(token)))
+        self.entries.iter().find(|entry| {
+            bool::from(entry.token.as_bytes().ct_eq(token))
+                || entry.ticket.as_ref().is_some_and(|t| t.accepts(token))
+        })
     }
 }
 
@@ -229,6 +231,8 @@ impl Service {
                 if expected_id != Some(existing.grant.id.as_str()) {
                     return Err(expired());
                 }
+                // 旧对话不能通过修改权限获得新能力，需重新复制本机提示词。
+                existing.ticket = None;
                 existing.grant.permissions = permissions;
                 return Ok(existing.grant.clone());
             }
@@ -263,20 +267,22 @@ impl Service {
         registry.entries.push(Entry {
             grant: grant.clone(),
             token,
+            ticket: None,
         });
         Ok(grant)
     }
 
     /// 仅在已开启时清理断开的目标，不因设置面板关闭而一直保留无效监听。
     async fn prune<R: Runtime>(&self, app: &AppHandle<R>) {
-        let entries: Vec<_> = self
-            .0
-            .lock()
-            .await
-            .entries
-            .iter()
-            .map(|e| e.grant.clone())
-            .collect();
+        let entries: Vec<_> = {
+            let mut registry = self.0.lock().await;
+            for entry in &mut registry.entries {
+                if entry.ticket.as_ref().is_some_and(prompt::Ticket::expired) {
+                    entry.ticket = None;
+                }
+            }
+            registry.entries.iter().map(|e| e.grant.clone()).collect()
+        };
         for grant in entries {
             if grant.target.revision(app).await != Some(grant.revision) {
                 self.0.lock().await.remove(&grant.id);
@@ -366,6 +372,22 @@ pub(crate) async fn codex_mcp_grant(
     let app = management(&window, target.machine())?;
     app.state::<Service>()
         .grant(app, target, permissions, expected_id.as_deref())
+        .await
+}
+
+#[tauri::command]
+pub(crate) async fn codex_mcp_prompt(
+    window: WebviewWindow,
+    id: String,
+) -> AppResult<prompt::Prompt> {
+    let app = management(&window, true)?;
+    let cache = app
+        .path()
+        .app_cache_dir()
+        .map_err(|_| AppError::internal("无法创建本机临时授权，请检查缓存目录权限"))?
+        .join("mcp");
+    app.state::<Service>()
+        .prompt(app, window.label(), &id, &cache)
         .await
 }
 

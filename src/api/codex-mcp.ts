@@ -29,6 +29,19 @@ export interface Status {
 }
 export type Table = Pick<DatabaseObject, 'schema' | 'name'>
 
+export interface Prompt {
+  grant: Grant
+  address: string
+  command: string
+  shell: 'powershell' | 'sh'
+  minutes: number
+}
+
+/** 从当前连接取真实地址、权限与本机调用示例，不向页面返回认证请求头。 */
+export function prompt(id: string) {
+  return invoke<Prompt>('codex_mcp_prompt', { id })
+}
+
 /** 获取可用会话和已开放的访问范围，列表不包含访问令牌。 */
 export function status() {
   return invoke<Status>('codex_mcp_status')

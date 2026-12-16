@@ -121,14 +121,6 @@
       font-size: 11.5px;
       line-height: 18px;
       text-wrap: pretty;
-
-      code {
-        padding: 1px 4px;
-        border-radius: 4px;
-        background: var(--fill-1);
-        color: var(--label);
-        font-size: 11px;
-      }
     }
 
     footer {

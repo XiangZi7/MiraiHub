@@ -450,6 +450,16 @@ test('Codex MCP 按会话和目标独立授权，只有点击复制才取配置'
       if (command === 'codex_mcp_revoke') grants.splice(grants.findIndex(item => item.id === args.id), 1)
       if (command === 'codex_mcp_stop') grants.splice(0)
       if (command === 'codex_mcp_config') return 'sensitive-config'
+      if (command === 'codex_mcp_prompt') {
+        const grant = grants.find(item => item.id === args.id)
+        if (!grant) throw new Error('MCP 授权已失效，请重新选择目标')
+        return {
+          grant: structuredClone(grant),
+          address: grant.target.kind === 'ssh' ? 'alice@demo:22' : 'dbuser@db.test:3306',
+          shell: 'powershell', minutes: 60,
+          command: 'curl.exe -q --header @test-header http://127.0.0.1:12345/mcp'
+        }
+      }
       if (command === 'codex_mcp_tables') {
         if (args.sessionId==='old') return late.promise
         return [{schema:'a',name:'logs'}, {schema:'b',name:'logs'}]
@@ -538,6 +548,20 @@ test('Codex MCP 按会话和目标独立授权，只有点击复制才取配置'
       },
     ])
     assert.match(visible(find('li')[0]), /全部路径/)
+    assert.equal(copied.length, 0)
+    await click('复制提示词')
+    assert.deepEqual(calls.at(-1), ['codex_mcp_prompt', { id: 'ssh1' }])
+    assert.match(copied[0], /alice@demo:22.+全部路径.+读取文件/)
+    assert.match(copied[0], /curl\.exe.+127\.0\.0\.1:12345\/mcp/)
+    assert.match(copied[0], /tools\/call/)
+    assert.match(copied[0], /60.+分钟/)
+    assert.match(copied[0], /只确认连接和可用权限/)
+    assert.doesNotMatch(
+      copied[0],
+      /sensitive-config|Authorization|Bearer|config\.toml|删除文件/
+    )
+    assert.ok(!calls.some(([name]) => name === 'codex_mcp_config'))
+    copied.length = 0
     await click('撤销授权')
     await change(find('select')[0], 'ssh1')
     await change(find('permission')[0], true)
@@ -572,14 +596,13 @@ test('Codex MCP 按会话和目标独立授权，只有点击复制才取配置'
     await click('复制配置')
     assert.deepEqual(copied, ['sensitive-config'])
     assert.doesNotMatch(visible(root) + notices.join(' '), /sensitive-config/)
-    const beforePrompt = calls.length
     await click('复制提示词')
-    assert.equal(calls.length, beforePrompt)
-    assert.match(copied.at(-1), /ssh1/)
+    assert.deepEqual(calls.at(-1), ['codex_mcp_prompt', { id: 'ssh1' }])
+    assert.match(copied.at(-1), /alice@demo:22.+\/srv/)
     assert.match(copied.at(-1), /修改文件/)
     assert.doesNotMatch(
       copied.at(-1),
-      /sensitive-config|读取文件|删除文件|alice|demo|srv/
+      /sensitive-config|读取文件|删除文件|Bearer|config\.toml/
     )
     find('div').find(el =>
       el.props.class?.includes('settings-rows')
@@ -629,6 +652,10 @@ test('Codex MCP 按会话和目标独立授权，只有点击复制才取配置'
       table: 'logs',
     })
     assert.equal(find('li').length, 2)
+    await click('复制提示词')
+    assert.deepEqual(calls.at(-1), ['codex_mcp_prompt', { id: 'current' }])
+    assert.match(copied.at(-1), /dbuser@db\.test:3306.+sales\.b\.logs.+新增行/)
+    assert.doesNotMatch(copied.at(-1), /alice|读取文件|Bearer|config\.toml/)
     await change(find('select')[0], 'readonly')
     await nextTick()
     await change(find('select')[1], tables()[0].value)

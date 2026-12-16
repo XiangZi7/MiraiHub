@@ -10,7 +10,6 @@ import AppIcon from '@/components/ui/AppIcon.vue'
 import { useCodexPrompt } from '@/composables/useCodexPrompt'
 import { toast } from '@/composables/useToast'
 import { translateNativeMessage } from '@/i18n/native'
-import { copyText } from '@/utils/clipboard'
 
 const props = defineProps<{
   sessionId: string
@@ -42,15 +41,9 @@ const changed = computed(() =>
     ({ key }) => permissions[key] !== grant.value?.permissions[key]
   )
 )
-const summary = computed(() =>
-  options.value
-    .filter(({ key }) => grant.value?.permissions[key])
-    .map(({ label }) => label)
-    .join(' · ')
-)
 
 /** 开通只绑定这一条在线会话。修改已有项时附带原标识，防止把已撤销的授权重新打开。 */
-async function run(action: 'save' | 'copy' | 'revoke'): Promise<void> {
+async function run(action: 'save' | 'prompt' | 'revoke'): Promise<void> {
   if (busy.value) return
   const previous = grant.value
   busy.value = true
@@ -63,9 +56,8 @@ async function run(action: 'save' | 'copy' | 'revoke'): Promise<void> {
       )
       emit('changed', grant.value)
       toast.success(previous ? t('权限已更新') : t('已开通授权'))
-    } else if (action === 'copy' && previous) {
-      await copyText(await mcp.config(previous.id))
-      toast.success(t('Codex 配置已复制'))
+    } else if (action === 'prompt' && previous) {
+      await copyPrompt(previous.id)
     } else if (action === 'revoke' && previous) {
       await mcp.revoke(previous.id)
       grant.value = undefined
@@ -74,11 +66,7 @@ async function run(action: 'save' | 'copy' | 'revoke'): Promise<void> {
       toast.success(t('授权已撤销'))
     }
   } catch (error) {
-    toast.error(
-      action === 'copy'
-        ? t('复制失败')
-        : translateNativeMessage(errorMessage(error))
-    )
+    toast.error(translateNativeMessage(errorMessage(error)))
   } finally {
     busy.value = false
   }
@@ -150,7 +138,7 @@ async function run(action: 'save' | 'copy' | 'revoke'): Promise<void> {
             />
           </div>
         </fieldset>
-        <!-- 范围说明和接入步骤分开显示，避免把含令牌的配置当成提示词。 -->
+        <!-- 只有已保存的授权可以复制，避免把尚未保存的勾选带入提示词。 -->
         <div
           class="mcp-notes text-txt-2 grid gap-1.5 text-[11px] leading-relaxed"
         >
@@ -172,28 +160,19 @@ async function run(action: 'save' | 'copy' | 'revoke'): Promise<void> {
             </div>
           </div>
           <div
-            v-if="grant"
+            v-if="grant && !changed"
             class="flex items-start gap-2"
           >
             <AppIcon
-              name="lucide:settings-2"
+              name="lucide:message-square-text"
               :size="14"
               class="mt-0.5 shrink-0"
             />
-            <div class="min-w-0">
-              <i18n-t
-                keypath="将配置写入 {path} 后重新加载 MCP。"
-                tag="p"
-                scope="global"
-              >
-                <template #path
-                  ><code class="wrap-anywhere"
-                    >~/.codex/config.toml</code
-                  ></template
-                >
-              </i18n-t>
-              <p>{{ t('配置含令牌，聊天时请用「复制提示词」。') }}</p>
-            </div>
+            <p class="min-w-0">
+              {{
+                t('提示词包含目标地址和权限。粘贴到本机 Codex，补充任务即可。')
+              }}
+            </p>
           </div>
         </div>
       </div>
@@ -208,31 +187,19 @@ async function run(action: 'save' | 'copy' | 'revoke'): Promise<void> {
             @click="run('revoke')"
             >{{ t('撤销授权') }}</AppButton
           >
-          <template v-if="grant && !changed">
-            <AppButton
-              class="px-3 text-xs"
-              :disabled="busy"
-              :title="t('配置含访问令牌，仅用于本机配置文件')"
-              @click="run('copy')"
-            >
-              <AppIcon
-                name="lucide:copy"
-                :size="13"
-              />{{ t('复制配置') }}
-            </AppButton>
-            <AppButton
-              variant="primary"
-              class="px-3 text-xs"
-              :disabled="busy"
-              @click="copyPrompt(grant.id, summary)"
-            >
-              <AppIcon
-                name="lucide:message-square-text"
-                :size="13"
-              />
-              {{ t('复制提示词') }}
-            </AppButton>
-          </template>
+          <AppButton
+            v-if="grant && !changed"
+            variant="primary"
+            class="px-3 text-xs"
+            :disabled="busy"
+            @click="run('prompt')"
+          >
+            <AppIcon
+              name="lucide:copy"
+              :size="13"
+            />
+            {{ t('复制提示词') }}
+          </AppButton>
           <template v-else>
             <AppButton
               class="px-3 text-xs"

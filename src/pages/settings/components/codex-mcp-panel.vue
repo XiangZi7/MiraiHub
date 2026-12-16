@@ -305,9 +305,9 @@ useEventListener('focus', async () => {
   if (result && version === statusVersion) applyStatus(result)
 })
 
-/** 按钮操作串行执行，只有用户点击复制时才从原生端取得配置并直接写入剪贴板。 */
+/** 提示词和可选配置分开请求，避免并发复制覆盖剪贴板。 */
 async function run(
-  action: 'refresh' | 'save' | 'copy' | 'revoke' | 'stop',
+  action: 'refresh' | 'save' | 'prompt' | 'copy' | 'revoke' | 'stop',
   id = ''
 ): Promise<void> {
   if (!IS_TAURI || busy.value || (action === 'save' && !canSave.value)) return
@@ -329,6 +329,8 @@ async function run(
       ]
       toast.success(editing.value ? t('权限已更新') : t('已开通授权'))
       edit()
+    } else if (action === 'prompt') {
+      await copyPrompt(id)
     } else if (action === 'copy') {
       await copyText(await mcp.config(id))
       toast.success(t('Codex 配置已复制'))
@@ -429,9 +431,7 @@ onMounted(() => void run('refresh'))
     <template v-else>
       <p class="text-txt-2 -mt-2 text-[11px] leading-relaxed">
         {{
-          t(
-            '仅开放勾选的操作。断开连接或重启 MiraiHub 后，需要重新授权并复制新配置。'
-          )
+          t('仅开放勾选的操作。请保持连接，断开或重启 MiraiHub 后需重新授权。')
         }}
       </p>
       <!-- 目标选择：默认覆盖所选机器上的普通文件，也可缩小到单个目录。 -->
@@ -615,7 +615,7 @@ onMounted(() => void run('refresh'))
           </fieldset>
         </template>
       </div>
-      <!-- 当前授权：仅显示目标与权限，敏感配置仅通过复制按钮取用。 -->
+      <!-- 复制提示词是默认操作，可选的本地配置保留单独入口。 -->
       <section
         v-if="grants.length"
         class="grid gap-2"
@@ -623,6 +623,9 @@ onMounted(() => void run('refresh'))
         <h3 class="settings-group-title font-semibold">
           {{ t('已授权目标') }}
         </h3>
+        <p class="text-txt-2 text-[11px] leading-relaxed">
+          {{ t('提示词包含目标地址和权限。粘贴到本机 Codex，补充任务即可。') }}
+        </p>
         <ul class="settings-rows border-line rounded-card border">
           <li
             v-for="grant in grants"
@@ -648,35 +651,27 @@ onMounted(() => void run('refresh'))
               </p>
             </div>
             <div class="ml-auto flex flex-wrap items-center gap-1">
-              <!-- 目标操作：只复制该项的独立配置。 -->
+              <!-- 使用已保存的目标生成聊天指令，不读取配置。 -->
               <AppButton
                 size="sm"
+                variant="primary"
                 :disabled="busy"
-                :title="t('配置含访问令牌，仅用于本机配置文件')"
-                @click="run('copy', grant.id)"
+                @click="run('prompt', grant.id)"
               >
-                <!-- 配置复制：提示正在读取。 -->
                 <AppIcon
                   :name="
-                    pending === 'copy' + grant.id
+                    pending === 'prompt' + grant.id
                       ? 'lucide:loader-circle'
                       : 'lucide:copy'
                   "
                   :size="12"
                   :class="
-                    pending === 'copy' + grant.id && 'motion-safe:animate-spin'
+                    pending === 'prompt' + grant.id &&
+                    'motion-safe:animate-spin'
                   "
                 />
-                {{ t('复制配置') }}
+                {{ t('复制提示词') }}
               </AppButton>
-              <!-- 可直接发送给 Codex 的指令与含令牌的本地配置分开复制。 -->
-              <AppButton
-                size="sm"
-                :disabled="busy"
-                :title="t('复制不含令牌的提示词，粘贴到 Codex 后补充任务')"
-                @click="copyPrompt(grant.id, permissionLabel(grant))"
-                >{{ t('复制提示词') }}</AppButton
-              >
               <!-- 目标操作：在上方原位编辑权限。 -->
               <AppButton
                 size="sm"
@@ -684,6 +679,15 @@ onMounted(() => void run('refresh'))
                 :disabled="busy"
                 @click="edit(grant)"
                 >{{ t('修改权限') }}</AppButton
+              >
+              <!-- 仅供手动接入的客户端使用，避免与聊天提示词混淆。 -->
+              <AppButton
+                size="sm"
+                variant="ghost"
+                :disabled="busy"
+                :title="t('配置含访问令牌，仅用于本机配置文件')"
+                @click="run('copy', grant.id)"
+                >{{ t('复制配置（可选）') }}</AppButton
               >
               <!-- 目标操作：撤销单个授权。 -->
               <AppButton
@@ -697,17 +701,13 @@ onMounted(() => void run('refresh'))
             </div>
           </li>
         </ul>
-        <p class="text-txt-2 text-[11px] leading-relaxed wrap-anywhere">
-          {{
-            t(
-              '将配置添加到 ~/.codex/config.toml 并重新加载 MCP。配置含令牌，聊天时请用「复制提示词」。'
-            )
-          }}
+        <p class="text-txt-2 text-[11px] leading-relaxed">
+          {{ t('可选配置含令牌，请勿粘贴到聊天中。') }}
         </p>
         <p class="text-txt-2 text-[11px] leading-relaxed">
           {{
             t(
-              '修改权限会同步影响已复制的配置。撤销或停用只阻止新操作，已发出的请求不会回滚。'
+              '修改权限立即生效。撤销或停用只阻止新操作，已发出的请求不会回滚。'
             )
           }}
         </p>

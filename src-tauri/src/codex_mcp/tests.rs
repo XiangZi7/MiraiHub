@@ -4,6 +4,25 @@ use reqwest::{Client, StatusCode};
 use serde_json::{json, Value};
 use tauri::test::{mock_builder, mock_context, noop_assets};
 
+/// 在提供 curl 的本机上用生成的命令直接请求测试监听器，不读取或修改 Codex 配置。
+async fn run_prompt_command(command: &str) -> Value {
+    #[cfg(windows)]
+    let mut shell = {
+        let mut process = tokio::process::Command::new("powershell.exe");
+        process.args(["-NoProfile", "-NonInteractive", "-Command"]);
+        process
+    };
+    #[cfg(not(windows))]
+    let mut shell = {
+        let mut process = tokio::process::Command::new("sh");
+        process.arg("-c");
+        process
+    };
+    let result = shell.arg(command).output().await.unwrap();
+    assert!(result.status.success(), "本机命令调用失败");
+    serde_json::from_slice(&result.stdout).expect("MCP 响应应为 JSON")
+}
+
 /// 主窗口可以管理整机权限，但不能借公开 ID 取出目录或数据库配置。
 #[test]
 fn tab_access_only_manages_machine_grants() {
@@ -27,6 +46,7 @@ fn tab_access_only_manages_machine_grants() {
         registry.entries.push(Entry {
             grant,
             token: "test".into(),
+            ticket: None,
         });
         assert_eq!(registry.check_access("main", root).is_ok(), root == "/");
         assert!(registry.check_access("editor", root).is_err());
@@ -152,6 +172,72 @@ async fn loopback_scopes_each_token_and_rechecks_every_call() {
             .json(&json!({"jsonrpc":"2.0","id":1,"method":method,"params":params}))
     };
     let list = || post(&token, "tools/list", json!({}));
+    let cache = folder.path().join("MCP user's cache");
+    assert!(service
+        .prompt(app, "main", &grant.id, &cache)
+        .await
+        .is_err());
+    assert!(!cache.exists());
+    let prompt = serde_json::to_value(
+        service
+            .prompt(app, "settings", &grant.id, &cache)
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    let header_path = std::fs::read_dir(&cache)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let header = std::fs::read_to_string(&header_path).unwrap();
+    let ticket = header
+        .trim()
+        .strip_prefix("Authorization: Bearer ")
+        .unwrap();
+    assert!(ticket != token && ticket != token2 && ticket != grant.id);
+    assert!(!prompt.to_string().contains(&token) && !prompt.to_string().contains(ticket));
+    assert_eq!(prompt["grant"]["target"]["table"], "items");
+    assert_eq!(prompt["minutes"], 60);
+    assert!(prompt["address"].as_str().unwrap().ends_with("db.sqlite"));
+    assert!(prompt["command"].as_str().unwrap().contains(&url));
+    let direct: Value = post(ticket, "tools/list", json!({}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(direct["result"]["tools"][0]["name"], "db_read");
+    assert_eq!(direct["result"]["tools"].as_array().unwrap().len(), 1);
+    let denied: Value = post(
+        ticket,
+        "tools/call",
+        json!({"name":"db_delete","arguments":{"key":{"id":1}}}),
+    )
+    .send()
+    .await
+    .unwrap()
+    .json()
+    .await
+    .unwrap();
+    assert_eq!(denied["result"]["isError"], true);
+    // 精简 CI 镜像不依赖外部工具，开发机另行验证复制出来的实际 shell 命令。
+    if std::env::var_os("MIRAIHUB_TEST_CURL").is_some() {
+        let command = prompt["command"].as_str().unwrap();
+        assert_eq!(run_prompt_command(command).await, direct);
+        let call = command.replace(
+            r#""method":"tools/list""#,
+            r#""method":"tools/call","params":{"name":"db_read","arguments":{"limit":1}}"#,
+        );
+        assert!(
+            run_prompt_command(&call).await["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("one")
+        );
+    }
     assert_eq!(
         post("invalid", "tools/list", json!({}))
             .send()
@@ -260,6 +346,15 @@ async fn loopback_scopes_each_token_and_rechecks_every_call() {
         .await
         .unwrap();
     assert_eq!(grant.id, changed.id);
+    assert!(!header_path.exists());
+    assert_eq!(
+        post(ticket, "tools/list", json!({}))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::UNAUTHORIZED
+    );
     assert_eq!(call("db_read", json!({})).await["isError"], true);
     assert_eq!(
         call("db_create", row).await["content"][0]["text"],
@@ -280,7 +375,13 @@ async fn loopback_scopes_each_token_and_rechecks_every_call() {
         .as_str()
         .unwrap()
         .contains("two"));
+    service
+        .prompt(app, "settings", &grant.id, &cache)
+        .await
+        .unwrap();
+    assert_eq!(std::fs::read_dir(&cache).unwrap().count(), 1);
     service.0.lock().await.remove(&grant.id);
+    assert_eq!(std::fs::read_dir(&cache).unwrap().count(), 0);
     assert!(service
         .grant(app, table("items"), read, Some(&grant.id))
         .await
