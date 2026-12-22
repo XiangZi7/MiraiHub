@@ -1,5 +1,6 @@
 export interface SshConfigTransferItem {
   id: string
+  kind: 'ssh' | 'rdp'
   name: string
   host: string
   port: number

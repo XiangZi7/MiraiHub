@@ -241,7 +241,7 @@ function selectSort(id: string): void {
           v-if="transferable"
           icon="lucide:arrow-left-right"
           :size="13"
-          :title="t('导入 / 导出 SSH 配置')"
+          :title="t('导入或导出 SSH / RDP 配置')"
           @click="emit('transfer')"
         />
         <IconButton

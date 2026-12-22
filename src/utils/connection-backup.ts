@@ -7,6 +7,7 @@ import type {
   ConnectionGroup,
   ConnectionTagDefinition,
   SavedConnection,
+  SshConnectionSettings,
   UngroupedPositions,
 } from '@/types/connection'
 import type { SshAuthMethod } from '@/types/ssh'
@@ -25,6 +26,8 @@ export interface ConnectionSnapshot {
   tags: ConnectionTagDefinition[]
 }
 export type RestoreMode = 'skip' | 'update' | 'copy'
+/** 只有侧栏专用的原生导入导出命令负责转换本机 RDP 凭据。 */
+type BackupScope = 'general' | 'servers'
 export interface RestoreOptions {
   mode: RestoreMode
   credentials: boolean
@@ -136,7 +139,7 @@ function sshAuth(value: unknown): SshAuthMethod {
 }
 
 /** 校验备份中的通用字段与各协议配置，SQLite 文件连接允许保存零端口。 */
-function connection(value: unknown): SavedConnection {
+function connection(value: unknown, scope: BackupScope | 'cloud'): SavedConnection {
   const v = object(value),
     s = object(v.settings)
   const kind = choice(
@@ -172,6 +175,9 @@ function connection(value: unknown): SavedConnection {
     return { ...common, host: '', port: 0, username: '', settings: dockerSettings(s) }
   if (kind === 'rdp') {
     const settings: import('@/types/connection').RdpConnectionSettings = {}
+    // 仅接受原生端已为当前设备重新保护的密文，普通文件中的同名字段不可信。
+    if (scope === 'servers' && s.rdpCredential !== undefined)
+      settings.rdpCredential = string(s.rdpCredential, 'rdpCredential', 100_000)
     if (s.resolution !== undefined) {
       const size = object(s.resolution)
       const resolution = {
@@ -187,32 +193,46 @@ function connection(value: unknown): SavedConnection {
     return { ...common, kind, settings }
   }
   if (kind === 'ssh') {
-    return {
-      ...common,
-      settings: {
-        auth: sshAuth(s.auth),
-        timeoutSecs: number(
-          s.timeoutSecs ?? 30,
-          i18n.global.t('SSH 超时'),
-          1,
-          3600
-        ),
-        keepaliveSecs: number(
-          s.keepaliveSecs ?? 30,
-          i18n.global.t('心跳间隔'),
-          0,
-          86400
-        ),
-        terminalType:
-          optional(s.terminalType, i18n.global.t('终端类型'), 100) ||
-          'xterm-256color',
-        startupCommand: optional(
-          s.startupCommand,
-          i18n.global.t('启动命令'),
-          8192
-        ),
-      },
+    const settings: SshConnectionSettings = {
+      auth: sshAuth(s.auth),
+      timeoutSecs: number(
+        s.timeoutSecs ?? 30,
+        i18n.global.t('SSH 超时'),
+        1,
+        3600
+      ),
+      keepaliveSecs: number(
+        s.keepaliveSecs ?? 30,
+        i18n.global.t('心跳间隔'),
+        0,
+        86400
+      ),
+      terminalType:
+        optional(s.terminalType, i18n.global.t('终端类型'), 100) ||
+        'xterm-256color',
+      startupCommand: optional(
+        s.startupCommand,
+        i18n.global.t('启动命令'),
+        8192
+      ),
     }
+    if (scope !== 'general') {
+      if (s.jumpHostIds !== undefined)
+        settings.jumpHostIds = array(s.jumpHostIds, 'jumpHostIds', 100).map(
+          id => string(id, 'jumpHostId', 200)
+        )
+      if (s.proxy !== undefined) {
+        const proxy = object(s.proxy)
+        settings.proxy = {
+          kind: choice(proxy.kind, ['socks5', 'http'], 'proxy.kind'),
+          host: string(proxy.host, 'proxy.host'),
+          port: number(proxy.port, 'proxy.port', 1, 65535),
+          username: string(proxy.username, 'proxy.username'),
+          password: string(proxy.password, 'proxy.password', 8192),
+        }
+      }
+    }
+    return { ...common, kind, settings }
   }
   if (kind === 'local')
     return {
@@ -266,9 +286,12 @@ function connection(value: unknown): SavedConnection {
 }
 
 /** 文件备份和加密同步共用连接、分组、标签的字段校验与数量限制。 */
-function parseSnapshot(root: Record<string, unknown>): ConnectionSnapshot {
+function parseSnapshot(
+  root: Record<string, unknown>,
+  scope: BackupScope | 'cloud'
+): ConnectionSnapshot {
   const connections = array(root.connections, i18n.global.t('连接'), 5000).map(
-    connection
+    value => connection(value, scope)
   )
   if (new Set(connections.map(c => c.id)).size !== connections.length)
     throw new Error(i18n.global.t('备份中存在重复连接 ID'))
@@ -297,7 +320,10 @@ function parseSnapshot(root: Record<string, unknown>): ConnectionSnapshot {
 }
 
 /** 读取离线备份的格式与元数据，不接受云同步格式。 */
-export function parseConnectionBackup(value: unknown): ConnectionBackup {
+export function parseConnectionBackup(
+  value: unknown,
+  scope: BackupScope = 'general'
+): ConnectionBackup {
   const root = object(value)
   if (root.format !== 'miraihub-connections' || root.version !== 1)
     throw new Error(i18n.global.t('不支持的连接备份格式或版本'))
@@ -306,7 +332,7 @@ export function parseConnectionBackup(value: unknown): ConnectionBackup {
     version: 1,
     createdAt: number(root.createdAt, i18n.global.t('备份时间')),
     includesCredentials: root.includesCredentials === true,
-    ...parseSnapshot(root),
+    ...parseSnapshot(root, scope),
   }
 }
 
@@ -321,28 +347,13 @@ export function parseCloudSnapshot(value: unknown): CloudSnapshot {
   const root = object(value)
   const invalid = new Error(i18n.global.t('无法读取云端连接配置'))
   if (root.format !== 'miraihub-cloud' || root.version !== 1) throw invalid
-  const { connections, groups, tags } = parseSnapshot(root)
+  const { connections, groups, tags } = parseSnapshot(root, 'cloud')
   const sources = root.connections as unknown[]
   for (const [index, item] of connections.entries()) {
     const s = object(object(sources[index]).settings)
     const settings = item.settings
     if (item.kind === 'local' || item.kind === 'rdp') throw invalid
-    if ('auth' in settings) {
-      if (s.jumpHostIds !== undefined)
-        settings.jumpHostIds = array(s.jumpHostIds, 'jumpHostIds', 100).map(
-          id => string(id, 'jumpHostId', 200)
-        )
-      if (s.proxy !== undefined) {
-        const proxy = object(s.proxy)
-        settings.proxy = {
-          kind: choice(proxy.kind, ['socks5', 'http'], 'proxy.kind'),
-          host: string(proxy.host, 'proxy.host'),
-          port: number(proxy.port, 'proxy.port', 1, 65535),
-          username: string(proxy.username, 'proxy.username'),
-          password: string(proxy.password, 'proxy.password', 8192),
-        }
-      }
-    } else if ('database' in settings) {
+    if ('database' in settings) {
       if (s.mysqlFlavor !== undefined)
         settings.mysqlFlavor = choice(
           s.mysqlFlavor,
@@ -390,6 +401,7 @@ export function parseCloudSnapshot(value: unknown): CloudSnapshot {
   }
 }
 
+/** 导出或应用恢复计划前按选项清除敏感字段，不改动原始连接。 */
 function sanitized(
   source: SavedConnection,
   options: Pick<RestoreOptions, 'credentials' | 'startupCommands'>
@@ -398,12 +410,12 @@ function sanitized(
   if (c.kind === 'docker')
     return { ...c, host: '', port: 0, username: '', settings: dockerSettings(object(c.settings)) }
   if (isRdpConnection(c)) {
-    // 凭据只对本机有效，跨设备备份只保存显示与连接配置。
-    delete c.settings.rdpCredential
+    if (!options.credentials) delete c.settings.rdpCredential
     return c
   }
   if ('auth' in c.settings) {
     if (!options.credentials) {
+      if (c.settings.proxy) c.settings.proxy.password = ''
       if (c.settings.auth.type === 'password') c.settings.auth.password = ''
       if (c.settings.auth.type === 'privateKey') {
         c.settings.auth.path = ''
@@ -416,9 +428,11 @@ function sanitized(
   if ('password' in c.settings && !options.credentials) c.settings.password = ''
   return c
 }
+/** 创建交给原生端的备份数据，通用备份始终排除设备绑定的凭据。 */
 export function createConnectionBackup(
   snapshot: ConnectionSnapshot,
-  includeCredentials: boolean
+  includeCredentials: boolean,
+  scope: BackupScope = 'general'
 ): ConnectionBackup {
   return {
     format: 'miraihub-connections',
@@ -427,7 +441,7 @@ export function createConnectionBackup(
     includesCredentials: includeCredentials,
     connections: snapshot.connections.map(c =>
       sanitized(c, {
-        credentials: includeCredentials,
+        credentials: includeCredentials && (scope === 'servers' || !isRdpConnection(c)),
         startupCommands: includeCredentials,
       })
     ),

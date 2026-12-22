@@ -73,8 +73,8 @@ const emit = defineEmits<{
    * 让机器面板能用它去查系统指标与目录列表。
    */
   status: [status: SshSessionStatus, sessionId: string]
-  /** 把终端内容交给 AI，intent 区分解释与修复 */
-  askAgent: [content: string, intent?: 'explain' | 'fix']
+  /** 把失败的命令及其输出交给 AI 修复 */
+  askFix: [content: string]
   /** 用户发往远端的输入，供分屏广播使用 */
   input: [data: string]
 }>()
@@ -115,14 +115,12 @@ useTerminalColors(
 
 // 响应式状态
 const state = reactive({
-  // 仅保留用户主动选中的终端文本
-  selectedText: '',
   // Ctrl+I 自然语言生成命令的输入条是否打开
   inlineAiOpen: false,
   // 是否显示“AI 修复”提示
   fixVisible: false,
 })
-const { selectedText, inlineAiOpen, fixVisible } = toRefs(state)
+const { inlineAiOpen, fixVisible } = toRefs(state)
 
 // 命令失败检测：最后提交的命令、它所在的缓冲区行号与启发式检测截止时间
 let lastCommand = ''
@@ -140,15 +138,12 @@ const TERMINAL_REPORT = /^\x1b\[[\d;?>]*[RIOc]$/
 const FAILURE_PATTERN =
   /command not found|no such file or directory|permission denied|\berror:|fatal:|\bfailed\b|traceback \(most recent call last\)|is not recognized as|cannot access|syntax error|segmentation fault/i
 
+// 终端实例更换时重新监听输入、分屏广播和命令失败提示。
 watch(
   term,
   (terminal, _, cleanup) => {
-    state.selectedText = ''
     if (!terminal) return
     const disposables = [
-      terminal.onSelectionChange(() => {
-        state.selectedText = terminal.getSelection()
-      }),
       terminal.onData(data => {
         // 终端自动回应远端查询的报告（光标位置、焦点、设备属性）不算用户输入
         if (!TERMINAL_REPORT.test(data)) dismissFix()
@@ -167,8 +162,8 @@ watch(
   },
   { immediate: true }
 )
+// 连接状态变化时收起当前会话的 AI 工具，重新判断 Shell 标记支持情况。
 watch(status, () => {
-  state.selectedText = ''
   state.inlineAiOpen = false
   dismissFix()
   shellIntegration = false
@@ -246,13 +241,7 @@ function askFix(): void {
   const output: string[] = []
   for (let index = start; index <= end; index++)
     output.push(buffer.getLine(index)?.translateToString(true) ?? '')
-  emit('askAgent', `$ ${lastCommand}\n${output.join('\n').trimEnd()}`, 'fix')
-}
-
-// 选区交给 AI 解释
-function askExplain(content: string): void {
-  if (status.value === 'connected' && content.trim())
-    emit('askAgent', content, 'explain')
+  emit('askFix', `$ ${lastCommand}\n${output.join('\n').trimEnd()}`)
 }
 
 // 打开自然语言生成命令输入条
@@ -735,8 +724,6 @@ defineExpose({
         :split="split"
         :closable="closable"
         :available="Boolean(config)"
-        :ai="true"
-        @ask-agent="askExplain"
         @inline-ai="openInlineAi"
         @split="emit('split')"
         @split-pointer-down="emit('splitPointerDown', $event)"
@@ -796,25 +783,6 @@ defineExpose({
         class="terminal-mount"
         :class="{ invisible: status === 'connecting' }"
       />
-      <Transition
-        enter-active-class="transition-opacity duration-150 motion-reduce:transition-none"
-        enter-from-class="opacity-0"
-        leave-active-class="transition-opacity duration-100 motion-reduce:transition-none"
-        leave-to-class="opacity-0"
-      >
-        <button
-          v-if="selectedText.trim() && status === 'connected'"
-          type="button"
-          class="border-accent text-accent hover:bg-card focus-visible:outline-accent bg-panel absolute top-2.5 right-4.5 z-20 flex cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] shadow-[0_3px_12px_#0003] focus-visible:outline-2 focus-visible:outline-offset-2"
-          @pointerdown.prevent
-          @click="askExplain(selectedText)"
-        >
-          <AppIcon
-            name="lucide:sparkles"
-            :size="14"
-          />{{ t('分析选中内容') }}
-        </button>
-      </Transition>
       <Transition
         enter-active-class="transition duration-150 ease-out motion-reduce:transition-none"
         enter-from-class="translate-y-1 opacity-0"

@@ -67,6 +67,16 @@ pub struct RdpTarget {
 }
 
 impl RdpTarget {
+    /// 备份与恢复沿用连接时的目标校验，确保凭据仍绑定原主机、端口和账号。
+    pub(crate) fn for_backup(host: String, port: u16, username: String) -> AppResult<Self> {
+        Self {
+            host,
+            port,
+            username,
+        }
+        .normalize()
+    }
+
     /// 将相同的主机写法归一化，确保密码仅用于保存时指定的目标和账号。
     fn normalize(mut self) -> AppResult<Self> {
         let host = self.host.trim();
@@ -213,7 +223,7 @@ pub async fn rdp_protect_password(
 }
 
 /// 加密密码及其目标绑定，临时序列化缓冲区在加密完成后清空。
-fn protect_password(target: RdpTarget, password: String) -> AppResult<String> {
+pub(crate) fn protect_password(target: RdpTarget, password: String) -> AppResult<String> {
     if password.is_empty() || password.len() > 8192 || password.contains('\0') {
         return Err(AppError::invalid_input("请输入有效的远程桌面密码"));
     }
@@ -229,7 +239,7 @@ fn protect_password(target: RdpTarget, password: String) -> AppResult<String> {
 }
 
 /// 从凭据密文恢复密码，拒绝跨目标、损坏或来自其他系统用户的凭据。
-fn open_password(target: &RdpTarget, credential: &str) -> AppResult<String> {
+pub(crate) fn open_password(target: &RdpTarget, credential: &str) -> AppResult<String> {
     let invalid = || AppError::invalid_input("远程桌面凭据不可用，请在配置窗口重新保存密码");
     if credential.is_empty() || credential.len() > 100_000 {
         return Err(invalid());

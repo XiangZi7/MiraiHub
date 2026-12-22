@@ -483,8 +483,8 @@ export default {
   备份密码: 'Backup password',
   '可选；设置后使用密码加密，恢复时需要此密码':
     'Optional; encrypts the backup with a password required for restoration',
-  '默认导出不含密码和启动命令。加密备份使用独立密码，可在其他电脑恢复。':
-    'Passwords and startup commands are excluded by default. Encrypted backups use a separate password and can be restored on another computer.',
+  '默认导出不含密码和启动命令。要一起迁移私钥文件和 RDP 密码，请在服务器侧栏使用“导入或导出 SSH / RDP 配置”。':
+    'Passwords and startup commands are excluded by default. To transfer private key files and RDP passwords, use “Import or export SSH and RDP configurations” in the server sidebar.',
   导出连接备份: 'Export connections',
   恢复备份: 'Restore backup',
   选择备份文件: 'Choose backup file',

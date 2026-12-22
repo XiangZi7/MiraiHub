@@ -18,7 +18,6 @@ import AppSidePane from '@/components/ui/AppSidePane.vue'
 import IconButton from '@/components/ui/IconButton.vue'
 import { useWorkspaceLayoutStore } from '@/stores/workspace-layout'
 import type { MachineViewId } from '@/types'
-import type { AgentContextRequest, AgentTarget } from '@/types/agent'
 import type { AgentTerminalTarget } from '@/composables/useAgentContextBus'
 import { useMachinePaneWidth } from '@/composables/useMachinePaneWidth'
 import StatusDot from '@/components/ui/StatusDot.vue'
@@ -69,7 +68,6 @@ const {
 const filesOpen = computed(() => sideOpen.value && sideView.value === 'files')
 const agentOpen = computed(() => sideOpen.value && sideView.value === 'agent')
 const machineVisited = shallowRef(false)
-const contextRequest = shallowRef<AgentContextRequest | null>(null)
 watch(
   () => props.active && sideOpen.value,
   open => {
@@ -82,19 +80,19 @@ onScopeDispose(() => layout.removeMachinePane(paneId))
 const { term, status, sessionId, error, mount, connect, disconnect, resize } =
   useLocalTerminal()
 
-const agentTarget = computed<AgentTarget>(() => ({
-  kind: 'local',
-  sessionId: status.value === 'connected' ? sessionId.value : '',
-  database: '',
-}))
+// 只允许侧栏向当前已连接的本地终端插入命令。
+const activeSessionId = computed(() =>
+  status.value === 'connected' ? sessionId.value : ''
+)
+// 绑定当前终端，阻止会话切换后将旧命令粘贴到新会话。
 const terminalInsertTarget = computed<AgentTerminalTarget | undefined>(() => {
   const terminal = term.value
-  const id = agentTarget.value.sessionId
+  const id = activeSessionId.value
   if (!terminal || !id) return undefined
   return {
     singleLineOnly: true,
     paste: text => {
-      if (agentTarget.value.sessionId !== id || term.value !== terminal)
+      if (activeSessionId.value !== id || term.value !== terminal)
         throw new Error(t('终端未连接，无法插入'))
       // 本机 Shell 不一定启用括号粘贴，换行和控制字符可能触发执行。
       if (/[\u0000-\u001f\u007f-\u009f]/u.test(text))
@@ -104,31 +102,11 @@ const terminalInsertTarget = computed<AgentTerminalTarget | undefined>(() => {
     focus: () => terminal.focus(),
   }
 })
-watch(
-  () => agentTarget.value.sessionId,
-  () => {
-    contextRequest.value = null
-  }
-)
 
 /** 点击同一页签收起侧栏，切换文件与 AI 时沿用当前侧栏宽度。 */
 function toggleSidePane(view: MachineViewId): void {
   if (sideOpen.value && sideView.value === view) sideOpen.value = false
   else layout.openMachinePane(paneId, view)
-}
-
-/** 将用户选中的终端内容放入 AI 草稿，等用户确认发送。 */
-function askAgent(content: string): void {
-  const target = agentTarget.value
-  if (!target.sessionId || !content.trim()) return
-  contextRequest.value = {
-    id: crypto.randomUUID(),
-    target,
-    source: 'terminal',
-    intent: 'explain',
-    content,
-  }
-  layout.openMachinePane(paneId, 'agent')
 }
 
 // 按 Shell 显示的本机绝对路径读取目录，跳过无法直接解析的相对路径。
@@ -281,8 +259,6 @@ defineExpose({
           :status="status"
           available
           local
-          ai
-          @ask-agent="askAgent"
           @reconnect="reconnect"
           @disconnect="disconnect"
         >
@@ -344,17 +320,16 @@ defineExpose({
         :max="machineMaxWidth"
         :label="t('调整机器面板宽度')"
       />
+      <!-- 本地终端侧栏：机器面板提供文件浏览和当前会话的 AI 对话。 -->
       <MachinePanel
         v-model:view="sideView"
         :local-settings="settings"
         :title="title"
-        :session-id="agentTarget.sessionId"
+        :session-id="activeSessionId"
         :active="active && sideOpen"
         :width="machineWidth"
-        :context-request="contextRequest"
         :terminal-insert-target="terminalInsertTarget"
         @close="sideOpen = false"
-        @context-consumed="contextRequest = null"
       />
     </AppSidePane>
   </div>

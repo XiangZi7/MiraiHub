@@ -1,4 +1,4 @@
-//! SSH connection configuration import/export.
+//! SSH and RDP connection configuration import/export.
 //!
 //! File parsing and private-key material stay in Rust. The WebView only receives
 //! connection metadata during preview and current-format connection records after
@@ -17,6 +17,7 @@ use tauri::WebviewWindow;
 use crate::{
     backup,
     error::{AppError, AppResult},
+    rdp,
 };
 
 use super::{keys, tunnels::main_window};
@@ -30,6 +31,7 @@ const EMBEDDED_KEY: &str = "privateKeyContents";
 #[serde(rename_all = "camelCase")]
 pub struct SshConfigPreviewItem {
     id: String,
+    kind: String,
     name: String,
     host: String,
     port: u16,
@@ -84,7 +86,7 @@ fn port(value: Option<&Value>) -> AppResult<u16> {
     parsed
         .and_then(|value| u16::try_from(value).ok())
         .filter(|value| *value > 0)
-        .ok_or_else(|| invalid("SSH 端口无效"))
+        .ok_or_else(|| invalid("连接端口无效"))
 }
 
 fn integer_text(value: Option<&Value>, default: u64, min: u64, max: u64) -> u64 {
@@ -143,37 +145,46 @@ fn timestamp(value: Option<&Value>) -> i64 {
         .unwrap_or_else(|| Utc::now().timestamp_millis())
 }
 
+/// 内嵌私钥沿用密钥文件的上限，避免已成功写出的备份无法预览。
+fn key_text(value: Option<&Value>) -> AppResult<&str> {
+    let contents = value.and_then(Value::as_str).unwrap_or_default();
+    if contents.len() > keys::MAX_PRIVATE_KEY_BYTES || contents.contains('\0') {
+        return Err(invalid("备份中的私钥无效或过大"));
+    }
+    Ok(contents)
+}
+
+/// 预览只返回登录凭据是否存在，代理密码和私钥口令不能替代登录密码或密钥。
 fn connection_meta(value: &Value) -> AppResult<SshConfigPreviewItem> {
-    let connection = object(value, "SSH 配置")?;
-    if connection.get("kind").and_then(Value::as_str) != Some("ssh") {
-        return Err(invalid("备份中包含非 SSH 配置"));
-    }
-    let settings = object(
-        connection.get("settings").unwrap_or(&Value::Null),
-        "SSH 设置",
-    )?;
-    let auth = object(settings.get("auth").unwrap_or(&Value::Null), "SSH 认证")?;
-    let auth_type = text(auth.get("type"), "认证方式", true)?;
-    if !matches!(auth_type.as_str(), "password" | "privateKey" | "agent") {
-        return Err(invalid("SSH 认证方式不受支持"));
-    }
-    let has_credentials = match auth_type.as_str() {
-        "password" => !text(auth.get("password"), "密码", false)?.is_empty(),
-        "privateKey" => {
-            !text(auth.get(EMBEDDED_KEY), "内嵌私钥", false)?.is_empty()
-                || !text(auth.get("path"), "私钥路径", false)?.is_empty()
-                || !text(auth.get("passphrase"), "私钥口令", false)?.is_empty()
+    let connection = object(value, "服务器配置")?;
+    let kind = text(connection.get("kind"), "连接类型", true)?;
+    let settings = object(&value["settings"], "连接设置")?;
+    let (auth_type, has_credentials) = match kind.as_str() {
+        "rdp" => (
+            "password".to_owned(),
+            !text(settings.get("password"), "远程桌面密码", false)?.is_empty(),
+        ),
+        "ssh" => {
+            let auth = object(&value["settings"]["auth"], "SSH 认证")?;
+            let auth_type = text(auth.get("type"), "认证方式", true)?;
+            let has_credentials = match auth_type.as_str() {
+                "password" => !text(auth.get("password"), "密码", false)?.is_empty(),
+                "privateKey" => {
+                    text(auth.get("passphrase"), "私钥口令", false)?;
+                    let path = text(auth.get("path"), "私钥路径", false)?;
+                    !key_text(auth.get(EMBEDDED_KEY))?.is_empty() || !path.is_empty()
+                }
+                "agent" => false,
+                _ => return Err(invalid("SSH 认证方式不受支持")),
+            };
+            (auth_type, has_credentials)
         }
-        _ => false,
-    } || settings
-        .get("proxy")
-        .and_then(Value::as_object)
-        .and_then(|proxy| proxy.get("password"))
-        .and_then(Value::as_str)
-        .is_some_and(|password| !password.is_empty());
+        _ => return Err(invalid("仅支持 SSH / RDP 配置")),
+    };
 
     Ok(SshConfigPreviewItem {
         id: text(connection.get("id"), "连接 ID", true)?,
+        kind,
         name: text(connection.get("name"), "连接名称", true)?,
         host: text(connection.get("host"), "主机", true)?,
         port: port(connection.get("port"))?,
@@ -184,6 +195,7 @@ fn connection_meta(value: &Value) -> AppResult<SshConfigPreviewItem> {
     })
 }
 
+/// 从专用或通用备份中提取服务器连接及其共享的分组。
 fn normalize_current(payload: Value) -> AppResult<NormalizedArchive> {
     backup::valid_payload(&payload)?;
     let root = object(&payload, "连接备份")?;
@@ -192,7 +204,7 @@ fn normalize_current(payload: Value) -> AppResult<NormalizedArchive> {
         .and_then(Value::as_array)
         .ok_or_else(|| invalid("连接列表无效"))?;
     if source.len() > MAX_CONNECTIONS {
-        return Err(invalid("SSH 配置数量过多"));
+        return Err(invalid("服务器配置数量过多"));
     }
 
     let mut connections = Vec::new();
@@ -201,7 +213,10 @@ fn normalize_current(payload: Value) -> AppResult<NormalizedArchive> {
         let Some(connection) = value.as_object() else {
             return Err(invalid("备份中存在无效连接"));
         };
-        if connection.get("kind").and_then(Value::as_str) != Some("ssh") {
+        if !matches!(
+            connection.get("kind").and_then(Value::as_str),
+            Some("ssh" | "rdp")
+        ) {
             continue;
         }
         let meta = connection_meta(value)?;
@@ -220,7 +235,7 @@ fn normalize_current(payload: Value) -> AppResult<NormalizedArchive> {
         .cloned()
         .collect::<Vec<_>>();
     if groups.len() > MAX_GROUPS {
-        return Err(invalid("SSH 分组数量过多"));
+        return Err(invalid("服务器分组数量过多"));
     }
     let tags = root
         .get("tags")
@@ -259,12 +274,13 @@ fn normalize_current(payload: Value) -> AppResult<NormalizedArchive> {
     })
 }
 
+/// 将旧版 SSH 备份的认证、分组及启动命令转换成当前格式。
 fn normalize_legacy(payload: Value) -> AppResult<NormalizedArchive> {
     let root = object(&payload, "旧版 SSH 备份")?;
     if root.get("type").and_then(Value::as_str) != Some("YxcrHub.ssh-configs")
         || root.get("version").and_then(Value::as_u64) != Some(1)
     {
-        return Err(invalid("不是受支持的 SSH 配置备份"));
+        return Err(invalid("不是受支持的 SSH / RDP 配置备份"));
     }
     let source_groups = root
         .get("groups")
@@ -335,7 +351,7 @@ fn normalize_legacy(payload: Value) -> AppResult<NormalizedArchive> {
         };
         let auth_type = text(config.get("authType"), "认证方式", true)?;
         let password = text(config.get("password"), "密码", false)?;
-        let private_key = text(config.get("privateKey"), "私钥", false)?;
+        let private_key = key_text(config.get("privateKey"))?;
         let passphrase = text(config.get("passphrase"), "私钥口令", false)?;
         let auth = match auth_type.as_str() {
             "password" => {
@@ -347,7 +363,7 @@ fn normalize_legacy(payload: Value) -> AppResult<NormalizedArchive> {
                 if private_key.contains("PRIVATE KEY") {
                     let mut auth =
                         json!({ "type": "privateKey", "path": "", "passphrase": passphrase });
-                    auth[EMBEDDED_KEY] = Value::String(private_key);
+                    auth[EMBEDDED_KEY] = Value::String(private_key.to_owned());
                     auth
                 } else {
                     json!({ "type": "privateKey", "path": private_key, "passphrase": passphrase })
@@ -480,7 +496,8 @@ fn normalize(payload: Value) -> AppResult<NormalizedArchive> {
     }
 }
 
-fn redact_connection(connection: &mut Value, credentials: bool, startup_commands: bool) {
+/// 只处理 SSH 认证和命令，RDP 的设备密文由导入、导出各自转换。
+fn redact_ssh(connection: &mut Value, credentials: bool, startup_commands: bool) {
     let Some(settings) = connection
         .get_mut("settings")
         .and_then(Value::as_object_mut)
@@ -511,14 +528,35 @@ fn redact_connection(connection: &mut Value, credentials: bool, startup_commands
     }
 }
 
+/// RDP 备份不能直接复用其他设备上的密文，确认导入后才为当前系统用户重新加密。
+fn restore_rdp(connection: &mut Value, credentials: bool) -> AppResult<()> {
+    let meta = connection_meta(connection)?;
+    let settings = connection["settings"]
+        .as_object_mut()
+        .ok_or_else(|| invalid("远程桌面设置无效"))?;
+    settings.remove("rdpCredential");
+    let password = settings.remove("password");
+    if credentials && meta.has_credentials {
+        let target = rdp::RdpTarget::for_backup(meta.host, meta.port, meta.username)?;
+        let password = text(password.as_ref(), "远程桌面密码", false)?;
+        settings.insert(
+            "rdpCredential".into(),
+            Value::String(rdp::protect_password(target, password)?),
+        );
+    }
+    Ok(())
+}
+
+/// 只恢复用户选中的连接和对应凭据，内嵌私钥去重后写入本机。
 fn selected_payload(
     mut archive: NormalizedArchive,
     selected_ids: &[String],
     credentials: bool,
     startup_commands: bool,
 ) -> AppResult<Value> {
+    let credentials = credentials && archive.includes_credentials;
     if selected_ids.is_empty() || selected_ids.len() > MAX_CONNECTIONS {
-        return Err(invalid("请至少选择一个 SSH 配置"));
+        return Err(invalid("请至少选择一个 SSH / RDP 配置"));
     }
     let selected = selected_ids
         .iter()
@@ -530,12 +568,12 @@ fn selected_payload(
     let root = archive
         .payload
         .as_object_mut()
-        .ok_or_else(|| invalid("SSH 备份无效"))?;
+        .ok_or_else(|| invalid("服务器备份无效"))?;
     let (selected_groups, selected_tags) = {
         let source = root
             .get_mut("connections")
             .and_then(Value::as_array_mut)
-            .ok_or_else(|| invalid("SSH 配置列表无效"))?;
+            .ok_or_else(|| invalid("服务器配置列表无效"))?;
         source.retain(|value| {
             value
                 .get("id")
@@ -543,11 +581,15 @@ fn selected_payload(
                 .is_some_and(|id| selected.contains(id))
         });
         if source.len() != selected.len() {
-            return Err(invalid("选择的 SSH 配置已不存在，请重新读取文件"));
+            return Err(invalid("选择的服务器配置已不存在，请重新读取文件"));
         }
 
         let mut imported_keys = HashMap::<String, String>::new();
         for connection in source.iter_mut() {
+            if connection["kind"] == "rdp" {
+                restore_rdp(connection, credentials)?;
+                continue;
+            }
             let auth = connection
                 .pointer_mut("/settings/auth")
                 .and_then(Value::as_object_mut)
@@ -556,12 +598,16 @@ fn selected_payload(
                 .remove(EMBEDDED_KEY)
                 .and_then(|value| value.as_str().map(str::to_owned))
                 .unwrap_or_default();
-            if credentials && !embedded.is_empty() {
+            if credentials
+                && auth.get("type").and_then(Value::as_str) == Some("privateKey")
+                && !embedded.is_empty()
+            {
                 let path = if let Some(path) = imported_keys.get(&embedded) {
                     path.clone()
                 } else {
-                    let path = keys::import_private_key(&embedded)
-                        .map_err(AppError::from)?
+                    let passphrase = auth.get("passphrase").and_then(Value::as_str);
+                    let directory = keys::ensure_ssh_dir()?;
+                    let path = keys::import_private_key(&directory, &embedded, passphrase)?
                         .display()
                         .to_string();
                     imported_keys.insert(embedded, path.clone());
@@ -569,7 +615,7 @@ fn selected_payload(
                 };
                 auth.insert("path".into(), Value::String(path));
             }
-            redact_connection(connection, credentials, startup_commands);
+            redact_ssh(connection, credentials, startup_commands);
         }
 
         let selected_groups = source
@@ -602,35 +648,58 @@ fn selected_payload(
                 .is_some_and(|name| selected_tags.contains(name))
         });
     }
-    root.insert(
-        "includesCredentials".into(),
-        Value::Bool(credentials && archive.includes_credentials),
-    );
+    root.insert("includesCredentials".into(), Value::Bool(credentials));
     Ok(archive.payload)
 }
 
-fn validate_ssh_payload(payload: &Value) -> AppResult<()> {
-    backup::valid_payload(payload)?;
-    let connections = payload
-        .get("connections")
-        .and_then(Value::as_array)
-        .ok_or_else(|| invalid("SSH 配置列表无效"))?;
-    if connections.is_empty() || connections.len() > MAX_CONNECTIONS {
-        return Err(invalid("请至少选择一个 SSH 配置"));
+/// 在原生端打包所选服务器。只有加密备份才读取密钥文件、解开本机 RDP 凭据。
+fn pack_servers(
+    mut payload: Value,
+    password: &str,
+    include_credentials: bool,
+) -> AppResult<Vec<u8>> {
+    backup::valid_payload(&payload)?;
+    if include_credentials && !(10..=1024).contains(&password.len()) {
+        return Err(invalid("备份密码需为 10–1024 字节"));
     }
-    for connection in connections {
-        connection_meta(connection)?;
-    }
-    Ok(())
-}
-
-fn embed_private_keys(payload: &mut Value) -> AppResult<()> {
-    validate_ssh_payload(payload)?;
+    // 沿用旧标记，避免通用备份入口把内嵌私钥和 RDP 密码返回给 WebView。
+    payload["scope"] = Value::String("ssh".into());
+    payload["includesCredentials"] = Value::Bool(include_credentials);
     let connections = payload
         .get_mut("connections")
         .and_then(Value::as_array_mut)
-        .ok_or_else(|| invalid("SSH 配置列表无效"))?;
+        .ok_or_else(|| invalid("服务器配置列表无效"))?;
+    if connections.is_empty() || connections.len() > MAX_CONNECTIONS {
+        return Err(invalid("请至少选择一个 SSH / RDP 配置"));
+    }
     for connection in connections {
+        let meta = connection_meta(connection)?;
+        if meta.kind == "rdp" {
+            let settings = connection["settings"]
+                .as_object_mut()
+                .ok_or_else(|| invalid("远程桌面设置无效"))?;
+            settings.remove("password");
+            let credential = settings.remove("rdpCredential");
+            if include_credentials {
+                if let Some(credential) = credential {
+                    let target = rdp::RdpTarget::for_backup(meta.host, meta.port, meta.username)?;
+                    let secret =
+                        rdp::open_password(&target, credential.as_str().unwrap_or_default())
+                            .map_err(|_| {
+                                invalid(format!(
+                                    "无法读取「{}」的远程桌面密码，请重新保存密码后再导出",
+                                    meta.name
+                                ))
+                            })?;
+                    settings.insert("password".into(), Value::String(secret));
+                }
+            }
+            continue;
+        }
+        if !include_credentials {
+            redact_ssh(connection, false, false);
+            continue;
+        }
         let Some(auth) = connection
             .pointer_mut("/settings/auth")
             .and_then(Value::as_object_mut)
@@ -646,16 +715,29 @@ fn embed_private_keys(payload: &mut Value) -> AppResult<()> {
         if path.is_empty() {
             continue;
         }
-        let metadata = std::fs::metadata(&path)?;
-        if !metadata.is_file() || metadata.len() > 1024 * 1024 {
+        let metadata = std::fs::metadata(&path).map_err(|_| {
+            invalid(format!(
+                "无法读取「{}」的私钥文件，请检查路径和权限",
+                meta.name
+            ))
+        })?;
+        if !metadata.is_file() || metadata.len() > keys::MAX_PRIVATE_KEY_BYTES as u64 {
             return Err(invalid(format!("私钥文件无效或过大：{path}")));
         }
         let contents = std::fs::read_to_string(&path)?;
+        keys::backup_public_key(&contents, auth.get("passphrase").and_then(Value::as_str))
+            .map_err(|_| {
+                invalid(format!(
+                    "无法解析「{}」的私钥，请检查文件格式和口令",
+                    meta.name
+                ))
+            })?;
         auth.insert(EMBEDDED_KEY.into(), Value::String(contents));
     }
-    Ok(())
+    backup::pack(payload, if include_credentials { password } else { "" })
 }
 
+/// 预览 SSH / RDP 元数据，不落盘私钥或回传登录密码。
 #[tauri::command]
 pub async fn ssh_config_backup_preview(
     window: WebviewWindow,
@@ -669,7 +751,7 @@ pub async fn ssh_config_backup_preview(
             .payload
             .get("connections")
             .and_then(Value::as_array)
-            .ok_or_else(|| invalid("SSH 配置列表无效"))?
+            .ok_or_else(|| invalid("服务器配置列表无效"))?
             .iter()
             .map(connection_meta)
             .collect::<AppResult<Vec<_>>>()?;
@@ -682,9 +764,10 @@ pub async fn ssh_config_backup_preview(
         })
     })
     .await
-    .map_err(|_| AppError::internal("读取 SSH 配置失败"))?
+    .map_err(|_| AppError::internal("读取 SSH / RDP 配置失败"))?
 }
 
+/// 用户确认后恢复选中服务器，保留原有 IPC 命令名称。
 #[tauri::command]
 pub async fn ssh_config_backup_import(
     window: WebviewWindow,
@@ -700,48 +783,157 @@ pub async fn ssh_config_backup_import(
         selected_payload(archive, &selected_ids, credentials, startup_commands)
     })
     .await
-    .map_err(|_| AppError::internal("导入 SSH 配置失败"))?
+    .map_err(|_| AppError::internal("导入 SSH / RDP 配置失败"))?
 }
 
+/// 成功打包全部已选配置后再替换目标文件。
 #[tauri::command]
 pub async fn ssh_config_backup_write(
     window: WebviewWindow,
     path: String,
-    mut payload: Value,
+    payload: Value,
     password: String,
     include_credentials: bool,
 ) -> AppResult<()> {
     main_window(&window)?;
     tauri::async_runtime::spawn_blocking(move || {
-        backup::valid_payload(&payload)?;
-        payload["scope"] = Value::String("ssh".into());
-        if include_credentials {
-            if password.len() < 10 {
-                return Err(invalid("包含密码或私钥时，备份密码至少需要 10 字节"));
-            }
-            embed_private_keys(&mut payload)?;
-            payload["includesCredentials"] = Value::Bool(true);
-        } else {
-            validate_ssh_payload(&payload)?;
-            let connections = payload
-                .get_mut("connections")
-                .and_then(Value::as_array_mut)
-                .ok_or_else(|| invalid("SSH 配置列表无效"))?;
-            for connection in connections {
-                redact_connection(connection, false, false);
-            }
-            payload["includesCredentials"] = Value::Bool(false);
-        }
-        let bytes = backup::pack(payload, if include_credentials { &password } else { "" })?;
+        let bytes = pack_servers(payload, &password, include_credentials)?;
         backup::write_archive(Path::new(&path), &bytes)
     })
     .await
-    .map_err(|_| AppError::internal("导出 SSH 配置失败"))?
+    .map_err(|_| AppError::internal("导出 SSH / RDP 配置失败"))?
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 创建只含虚构账号的混合备份，隔离测试与用户的连接和私钥目录。
+    fn servers() -> Value {
+        json!({
+            "format": "miraihub-connections", "version": 1, "createdAt": 1,
+            "connections": [
+                {
+                    "id": "s", "name": "Shell", "kind": "ssh", "host": "ssh.example",
+                    "port": 22, "username": "root", "group": "Servers",
+                    "settings": {
+                        "auth": { "type": "password", "password": "ssh-test-secret" },
+                        "proxy": { "kind": "http", "host": "proxy.example", "port": 8080,
+                            "username": "proxy", "password": "proxy-test-secret" },
+                        "startupCommand": "echo startup"
+                    }
+                },
+                {
+                    "id": "r", "name": "Desktop", "kind": "rdp", "host": "RDP.example",
+                    "port": 3390, "username": "ACME\\operator", "group": "Servers",
+                    "settings": { "resolution": { "width": 1920, "height": 1080 }, "scale": "actual" }
+                }
+            ],
+            "groups": [{ "kind": "ssh", "name": "Servers", "id": "g", "createdAt": 1 }],
+            "tags": []
+        })
+    }
+
+    #[test]
+    fn basic_servers_never_read_or_export_secrets() {
+        let mut input = servers();
+        input["connections"][1]["settings"]["rdpCredential"] = json!("device-secret");
+        input["connections"][1]["settings"]["password"] = json!("injected-secret");
+        assert!(pack_servers(input.clone(), "short", true).is_err());
+        let basic = pack_servers(input.clone(), "", false).unwrap();
+        let json = String::from_utf8(basic).unwrap();
+        assert!(!json.contains("secret"));
+        assert!(!json.contains("echo startup"));
+        let archive = normalize(serde_json::from_str(&json).unwrap()).unwrap();
+        assert!(!archive.includes_credentials);
+        let selected = selected_payload(archive, &["r".into()], true, false).unwrap();
+        assert_eq!(selected["connections"].as_array().unwrap().len(), 1);
+        assert_eq!(selected["connections"][0]["username"], "ACME\\operator");
+        assert_eq!(selected["connections"][0]["settings"]["scale"], "actual");
+        assert_eq!(selected["groups"].as_array().unwrap().len(), 1);
+        input["connections"][0]["settings"]["auth"] = json!({
+            "type": "privateKey", "path": "missing-secret-key", "passphrase": "key-secret",
+            "privateKeyContents": "injected-secret"
+        });
+        assert!(!String::from_utf8(pack_servers(input, "", false).unwrap())
+            .unwrap()
+            .contains("secret"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn encrypted_servers_restore_rdp_for_the_current_user_and_keep_passwords_out_of_preview() {
+        let target = || {
+            rdp::RdpTarget::for_backup("rdp.example".into(), 3390, "ACME\\operator".into()).unwrap()
+        };
+        let mut input = servers();
+        let credential = rdp::protect_password(target(), "rdp-test-secret".into()).unwrap();
+        input["connections"][1]["settings"]["rdpCredential"] = json!(credential);
+        let mut wrong_target = input.clone();
+        wrong_target["connections"][1]["port"] = json!(3389);
+        assert!(pack_servers(wrong_target, "test-passphrase", true).is_err());
+        let bytes = pack_servers(input, "test-passphrase", true).unwrap();
+        assert!(!String::from_utf8_lossy(&bytes).contains("test-secret"));
+        let file = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(file.path(), &bytes).unwrap();
+        let mut decoded = backup::read_archive(file.path(), "test-passphrase").unwrap();
+        let desktop = &decoded["connections"][1];
+        assert!(desktop["settings"].get("rdpCredential").is_none());
+        let meta = connection_meta(desktop).unwrap();
+        assert_eq!(meta.kind, "rdp");
+        assert!(meta.has_credentials);
+        assert!(!serde_json::to_string(&meta)
+            .unwrap()
+            .contains("test-secret"));
+        decoded["connections"][1]["settings"]["rdpCredential"] = json!("untrusted-device");
+        let ids = ["s".into(), "r".into()];
+        let basic =
+            selected_payload(normalize(decoded.clone()).unwrap(), &ids, false, false).unwrap();
+        assert!(!basic.to_string().contains("test-secret"));
+        assert!(!basic.to_string().contains("rdpCredential"));
+        let restored = selected_payload(normalize(decoded).unwrap(), &ids, true, false).unwrap();
+        let ssh = &restored["connections"][0]["settings"];
+        assert_eq!(ssh["auth"]["password"], "ssh-test-secret");
+        assert_eq!(ssh["proxy"]["password"], "proxy-test-secret");
+        assert_eq!(ssh["startupCommand"], "");
+        let rdp = &restored["connections"][1]["settings"];
+        assert!(rdp.get("password").is_none());
+        assert_eq!(rdp["resolution"]["width"], 1920);
+        assert_eq!(
+            rdp::open_password(&target(), rdp["rdpCredential"].as_str().unwrap()).unwrap(),
+            "rdp-test-secret"
+        );
+    }
+
+    #[test]
+    fn private_key_files_are_embedded_and_can_be_previewed_above_the_text_limit() {
+        use russh::keys::{ssh_key::LineEnding, Algorithm, PrivateKey};
+        let mut key = PrivateKey::random(&mut rand::thread_rng(), Algorithm::Ed25519).unwrap();
+        key.set_comment("x".repeat(MAX_FIELD));
+        let pem = key.to_openssh(LineEnding::LF).unwrap();
+        assert!(pem.len() > MAX_FIELD);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("test-key");
+        let mut input = servers();
+        input["connections"][0]["settings"]["auth"] = json!({
+            "type": "privateKey", "path": path, "passphrase": "test-key-phrase",
+            "privateKeyContents": "untrusted"
+        });
+        assert!(pack_servers(input.clone(), "test-passphrase", true).is_err());
+        std::fs::write(&path, pem.as_bytes()).unwrap();
+        let packed = pack_servers(input, "test-passphrase", true).unwrap();
+        let archive = dir.path().join("test.json");
+        std::fs::write(&archive, packed).unwrap();
+        let data = normalize(backup::read_archive(&archive, "test-passphrase").unwrap()).unwrap();
+        let ssh = &data.payload["connections"][0];
+        assert!(connection_meta(ssh).unwrap().has_credentials);
+        let auth = &ssh["settings"]["auth"];
+        assert_eq!(auth[EMBEDDED_KEY].as_str(), Some(pem.as_str()));
+        assert_eq!(auth["passphrase"], "test-key-phrase");
+        let basic = selected_payload(data, &["s".into()], false, false).unwrap();
+        assert!(!basic.to_string().contains(EMBEDDED_KEY));
+        assert_eq!(basic["connections"][0]["settings"]["auth"]["path"], "");
+    }
 
     fn legacy() -> Value {
         json!({

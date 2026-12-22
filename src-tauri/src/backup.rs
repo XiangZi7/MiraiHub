@@ -231,6 +231,7 @@ pub async fn connection_backup_write(
     .await
     .map_err(|_| AppError::internal("备份任务失败"))?
 }
+/// 通用备份入口不解析侧栏的私钥文件和可迁移 RDP 密码。
 #[tauri::command]
 pub async fn connection_backup_read(
     window: WebviewWindow,
@@ -243,7 +244,7 @@ pub async fn connection_backup_read(
         valid_payload(&payload)?;
         if payload.get("scope").and_then(Value::as_str) == Some("ssh") {
             return Err(AppError::invalid_input(
-                "这是 SSH 专用备份，请从 SSH 列表的“导入 / 导出”入口恢复",
+                "这是 SSH / RDP 专用备份，请从服务器列表的“导入 / 导出”入口恢复",
             ));
         }
         Ok(payload)

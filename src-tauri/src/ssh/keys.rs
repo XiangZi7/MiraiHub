@@ -15,6 +15,9 @@ use super::models::{GenerateKeyRequest, SshKeyInfo, SshKeyKind};
 /// RSA 默认位数。与 ssh-keygen 的现代推荐一致
 const DEFAULT_RSA_BITS: u32 = 4096;
 
+/// 备份读写和导入使用相同的单把私钥大小上限。
+pub(super) const MAX_PRIVATE_KEY_BYTES: usize = 1024 * 1024;
+
 /// 扫描时跳过的文件：这些不是私钥。
 const SKIP_FILES: &[&str] = &[
     "known_hosts",
@@ -31,8 +34,8 @@ pub fn ssh_dir() -> SshResult<PathBuf> {
         .ok_or(SshError::NoHomeDir)
 }
 
-/// 确保 `~/.ssh` 存在，返回其路径。生成密钥前调用。
-fn ensure_ssh_dir() -> SshResult<PathBuf> {
+/// 确保 `~/.ssh` 存在，生成或导入密钥时由本机决定目录。
+pub(super) fn ensure_ssh_dir() -> SshResult<PathBuf> {
     let dir = ssh_dir()?;
     if !dir.exists() {
         fs::create_dir_all(&dir)?;
@@ -292,18 +295,29 @@ fn write_private_key(path: &Path, contents: &[u8]) -> SshResult<()> {
     Ok(())
 }
 
+/// 导出和恢复使用同一套解析规则。OpenSSH 无需解锁就能取出公钥，
+/// PEM 等格式则复用登录时的解析器，并保留原始私钥文件的加密状态。
+pub(super) fn backup_public_key(contents: &str, passphrase: Option<&str>) -> SshResult<String> {
+    if contents.is_empty() || contents.len() > MAX_PRIVATE_KEY_BYTES || contents.contains('\0') {
+        return Err(SshError::InvalidInput("备份中的私钥无效或过大".into()));
+    }
+    let key = match PrivateKey::from_openssh(contents) {
+        Ok(key) => key,
+        Err(_) => russh::keys::decode_secret_key(contents, passphrase.filter(|p| !p.is_empty()))?,
+    };
+    Ok(key.public_key().to_openssh()?)
+}
+
 /// 把配置备份中携带的私钥导入到 `~/.ssh`。
 ///
 /// 文件名完全由本机随机生成，既不会信任备份里的路径，也不会覆盖已有密钥。
 /// 同时写出公钥，确保它能立刻出现在 SSH Keys 页面里。
-pub(crate) fn import_private_key(contents: &str) -> SshResult<PathBuf> {
-    if contents.is_empty() || contents.len() > 1024 * 1024 || contents.contains('\0') {
-        return Err(SshError::InvalidInput("备份中的私钥无效或过大".into()));
-    }
-
-    let private_key = PrivateKey::from_openssh(contents).map_err(SshError::KeyFormat)?;
-    let public_openssh = private_key.public_key().to_openssh()?;
-    let directory = ensure_ssh_dir()?;
+pub(super) fn import_private_key(
+    directory: &Path,
+    contents: &str,
+    passphrase: Option<&str>,
+) -> SshResult<PathBuf> {
+    let public_openssh = backup_public_key(contents, passphrase)?;
 
     for _ in 0..10 {
         let label = format!(
@@ -443,6 +457,33 @@ fn restrict_dir_permissions(_path: &Path) -> SshResult<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn backup_supports_encrypted_pem_and_locked_openssh_keys() {
+        let mut rng = rand::thread_rng();
+        let key = PrivateKey::random(&mut rng, Algorithm::Ed25519).unwrap();
+        let expected = key.public_key().to_openssh().unwrap();
+        let mut pem = Vec::new();
+        russh::keys::encode_pkcs8_pem_encrypted(&key, b"test-phrase", 1000, &mut pem).unwrap();
+        let pem = String::from_utf8(pem).unwrap();
+        let directory = tempfile::tempdir().unwrap();
+        let path = import_private_key(directory.path(), &pem, Some("test-phrase")).unwrap();
+        let restored = russh::keys::load_secret_key(&path, Some("test-phrase")).unwrap();
+        assert_eq!(restored.public_key().to_openssh().unwrap(), expected);
+        assert_eq!(fs::read_to_string(&path).unwrap(), pem);
+        assert_eq!(
+            fs::read_to_string(path.with_extension("pub"))
+                .unwrap()
+                .trim(),
+            expected
+        );
+        assert!(backup_public_key(&pem, Some("wrong")).is_err());
+        let locked = key.encrypt(&mut rng, "test-phrase").unwrap();
+        let openssh = locked
+            .to_openssh(russh::keys::ssh_key::LineEnding::LF)
+            .unwrap();
+        assert_eq!(backup_public_key(&openssh, None).unwrap(), expected);
+    }
 
     #[test]
     fn rejects_path_traversal_in_label() {

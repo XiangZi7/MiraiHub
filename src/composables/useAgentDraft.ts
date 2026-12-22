@@ -143,6 +143,7 @@ export function useAgentDraft(
     state.attachments = state.attachments.filter(file => file.id !== id)
     state.attachmentError = ''
   }
+  /** 校验工作区发来的上下文并加入附件，仅在草稿为空时填入对应提示词。 */
   function addContext(request: AgentContextRequest): boolean {
     if (state.reading) return false
     state.attachmentError = ''
@@ -178,7 +179,7 @@ export function useAgentDraft(
       name:
         request.name ||
         i18n.global.t(
-          request.source === 'terminal' ? '终端选区.txt' : 'SQL 选区.sql'
+          request.source === 'terminal' ? '终端输出.txt' : 'SQL 选区.sql'
         ),
       content,
       size,

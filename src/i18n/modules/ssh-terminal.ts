@@ -29,7 +29,6 @@ export const en: Record<string, string> = {
   '启动中…': 'Starting…',
   'AI 修复': 'AI fix',
   关闭: 'Close',
-  分析选中内容: 'Analyze selection',
   广播: 'Broadcast',
   广播输入到所有分屏: 'Broadcast input to all panes',
   平铺所有分屏: 'Tile all panes',

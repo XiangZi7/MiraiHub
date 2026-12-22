@@ -429,7 +429,11 @@ async function saveConnection(): Promise<void> {
       tags: normalizedTags(),
       tagColor: form.tagColor,
       settings: {
-        auth: buildAuth(savePassword.value),
+        // 私钥口令遵循全局记忆设置，编辑私钥连接时不能被密码登录的复选框清空。
+        auth: buildAuth(
+          settings.rememberPasswords &&
+            (form.authentication === 'private-key' || savePassword.value)
+        ),
         timeoutSecs,
         keepaliveSecs,
         terminalType: form.terminalType,

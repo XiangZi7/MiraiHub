@@ -22,9 +22,12 @@ const filtered = computed(() => {
   const term = query.value.trim().toLowerCase()
   if (!term) return props.items
   return props.items.filter(item =>
-    [item.name, item.group, `${item.username}@${item.host}:${item.port}`].some(
-      value => value.toLowerCase().includes(term)
-    )
+    [
+      item.kind,
+      item.name,
+      item.group,
+      `${item.username}@${item.host}:${item.port}`,
+    ].some(value => value.toLowerCase().includes(term))
   )
 })
 // 单个备份最多有 5000 条连接，保持固定行高，仅渲染可见区域。
@@ -61,13 +64,12 @@ function setSelected(id: string, selected: boolean): void {
   selectedIds.value = [...next]
 }
 
-/** 展示备份记录中的认证类型。 */
-function authLabel(type: SshConfigTransferItem['authType']): string {
-  return {
-    password: t('密码'),
-    privateKey: t('私钥'),
-    agent: 'SSH Agent',
-  }[type]
+/** 标明连接或备份中实际配置的登录凭据，SSH Agent 无需保存密码或私钥。 */
+function authLabel(item: SshConfigTransferItem): string {
+  if (item.authType === 'agent') return 'SSH Agent'
+  if (item.authType === 'privateKey')
+    return item.hasCredentials ? t('已指定私钥') : t('未指定私钥')
+  return item.hasCredentials ? t('已保存密码') : t('未保存密码')
 }
 </script>
 
@@ -101,11 +103,10 @@ function authLabel(type: SshConfigTransferItem['authType']): string {
           >{{ selectedIds.length }} / {{ items.length }}</span
         >
         <SearchField
-          v-if="items.length > 5"
           v-model="query"
           icon="lucide:search"
-          :placeholder="t('搜索名称、地址或分组')"
-          class="h-7 max-w-56 min-w-0 flex-1 px-2"
+          :placeholder="t('搜索协议、名称、地址或分组')"
+          class="h-7 max-w-64 min-w-0 flex-1 px-2"
         />
       </div>
 
@@ -125,18 +126,19 @@ function authLabel(type: SshConfigTransferItem['authType']): string {
           >
             <AppCheckbox
               :model-value="selected.has(item.id)"
-              :label="t('选择 {value0}', { value0: item.name })"
+              :label="
+                t('选择 {value0}', {
+                  value0: `${item.kind.toUpperCase()} · ${item.name} · ${authLabel(item)}`,
+                })
+              "
               hide-label
               :disabled="disabled"
               @update:model-value="setSelected(item.id, $event)"
             />
             <span
-              class="bg-violet/10 text-violet flex size-6 shrink-0 items-center justify-center rounded-md"
+              class="bg-violet/10 text-violet w-9 shrink-0 rounded-md py-1 text-center font-mono text-[11px] font-medium"
             >
-              <AppIcon
-                name="lucide:server"
-                :size="14"
-              />
+              {{ item.kind.toUpperCase() }}
             </span>
             <span class="min-w-0 flex-1">
               <span class="text-txt block truncate text-xs font-medium">{{
@@ -153,8 +155,15 @@ function authLabel(type: SshConfigTransferItem['authType']): string {
             >
               {{ item.group }}
             </span>
-            <span class="text-txt-2 w-16 shrink-0 text-right text-[11px]">
-              {{ authLabel(item.authType) }}
+            <span
+              class="w-28 shrink-0 text-right text-[11px]"
+              :class="
+                item.hasCredentials || item.authType === 'agent'
+                  ? 'text-txt-2'
+                  : 'text-amber'
+              "
+            >
+              {{ authLabel(item) }}
             </span>
           </div>
         </div>
@@ -170,7 +179,7 @@ function authLabel(type: SshConfigTransferItem['authType']): string {
       v-else
       class="text-txt-3 px-3 py-8 text-center text-xs"
     >
-      {{ t('没有可选择的 SSH 配置') }}
+      {{ t('没有可选择的 SSH 或 RDP 配置') }}
     </p>
   </div>
 </template>

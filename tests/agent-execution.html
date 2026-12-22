@@ -473,7 +473,7 @@
                           auth: { method: 'password', password: '' },
                         },
                         title: 'demo-server',
-                        onAskAgent: ask,
+                        onAskFix: content => ask(content, 'fix'),
                       }),
                     ]
                   : [
@@ -505,7 +505,7 @@
               { id: 'last-request' },
               state.sent
                 ? JSON.stringify(state.sent)
-                : '选中终端输出或 SQL，把它附加到草稿后发送；也可输入“检查网站为什么打不开”。'
+                : '可在 AI 面板输入“检查网站为什么打不开”，或使用“配置差异流程”添加示例附件。'
             ),
           ]),
       })

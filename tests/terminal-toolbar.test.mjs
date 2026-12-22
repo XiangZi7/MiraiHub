@@ -231,6 +231,15 @@ test('SSH recording and replay import are available only from More', async t => 
   assert.deepEqual(term.pasted, [])
 })
 
+test('SSH selection supports copying without an AI selection action', async t => {
+  const { root, term } = fixture(t)
+  const menu = await openMore(root)
+  assert.ok(!menu.props.items.some(item => item.id === 'ask-agent'))
+  assert.ok(menu.props.items.some(item => item.id === 'inline-ai'))
+  await select(root, 'copy')
+  assert.deepEqual(mock.copied, [term.selected])
+})
+
 test('More opens search and leaves keyboard focus in the input', async t => {
   const { root, term } = fixture(t)
   await openMore(root)
@@ -269,6 +278,12 @@ test('local toolbar omits SSH-only recording and preserves copy/paste and Ctrl+C
   const term = terminal('')
   const { root } = fixture(t, term, true)
   const menu = await openMore(root)
+  assert.ok(
+    !menu.props.items.some(
+      item => item.id === 'ask-agent' || item.id === 'inline-ai'
+    )
+  )
+  assert.equal(term.keyHandler({ key: 'i', ctrlKey: true }), true)
   assert.ok(
     !menu.props.items.some(
       item => item.id === 'recording' || item.id === 'import-recording'

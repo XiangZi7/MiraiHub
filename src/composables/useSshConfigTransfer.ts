@@ -5,7 +5,7 @@ import * as connections from '@/api/connections'
 import * as operations from '@/api/operations'
 import { useSettings } from '@/composables/useSettings'
 import { toast } from '@/composables/useToast'
-import { isSshConnection } from '@/types/connection'
+import { isRdpConnection, isSshConnection } from '@/types/connection'
 import type {
   SshConfigTransferItem,
   SshConfigTransferPreview,
@@ -22,14 +22,14 @@ function utf8Length(value: string): number {
   return new TextEncoder().encode(value).length
 }
 
-/** 管理 SSH 备份的本地预览与用户确认后的读写操作。 */
+/** 管理侧栏 SSH / RDP 备份的本地预览与用户确认后的读写操作。 */
 export function useSshConfigTransfer(opened: MaybeRefOrGetter<boolean>) {
   const { settings } = useSettings()
   const state = reactive({
     snapshot: null as ConnectionSnapshot | null,
     loading: false,
     loadingSnapshot: false,
-    exportBasicOnly: true,
+    exportBasicOnly: false,
     exportPassword: '',
     selectedExportIds: [] as string[],
     importPath: '',
@@ -41,31 +41,34 @@ export function useSshConfigTransfer(opened: MaybeRefOrGetter<boolean>) {
     importStartupCommands: false,
   })
 
-  const exportItems = computed<SshConfigTransferItem[]>(() =>
-    (state.snapshot?.connections ?? []).flatMap(connection => {
-      if (!isSshConnection(connection)) return []
-      return [
-        {
-          id: connection.id,
-          name: connection.name,
-          host: connection.host,
-          port: connection.port,
-          username: connection.username,
-          group: connection.group,
-          authType: connection.settings.auth.type,
+  // 列表仅展示协议、连接信息和登录凭据状态，凭据本身留在原始快照中。
+  const exportItems = computed(() => {
+    const items: SshConfigTransferItem[] = []
+    for (const connection of state.snapshot?.connections ?? []) {
+      const { id, name, host, port, username, group } = connection
+      const common = { id, name, host, port, username, group }
+      if (isRdpConnection(connection)) {
+        items.push({
+          ...common,
+          kind: 'rdp',
+          authType: 'password',
+          hasCredentials: Boolean(connection.settings.rdpCredential),
+        })
+      } else if (isSshConnection(connection)) {
+        const { auth } = connection.settings
+        items.push({
+          ...common,
+          kind: 'ssh',
+          authType: auth.type,
           hasCredentials:
-            connection.settings.auth.type === 'password'
-              ? Boolean(connection.settings.auth.password)
-              : connection.settings.auth.type === 'privateKey'
-                ? Boolean(
-                    connection.settings.auth.path ||
-                    connection.settings.auth.passphrase
-                  )
-                : false,
-        },
-      ]
-    })
-  )
+            auth.type === 'password'
+              ? Boolean(auth.password)
+              : auth.type === 'privateKey' && Boolean(auth.path),
+        })
+      }
+    }
+    return items
+  })
   const canImportCredentials = computed(() => settings.rememberPasswords)
 
   let visit = 0
@@ -107,6 +110,7 @@ export function useSshConfigTransfer(opened: MaybeRefOrGetter<boolean>) {
         clearPreview()
         state.snapshot = null
         state.selectedExportIds = []
+        state.exportBasicOnly = false
         state.exportPassword = ''
         state.importPath = ''
         state.importPassword = ''
@@ -118,10 +122,13 @@ export function useSshConfigTransfer(opened: MaybeRefOrGetter<boolean>) {
 
   /** 只打包已选连接及其使用的分组与标签。 */
   function selectedSnapshot(): ConnectionSnapshot {
-    if (!state.snapshot) throw new Error(i18n.global.t('SSH 配置尚未加载完成'))
+    if (!state.snapshot)
+      throw new Error(i18n.global.t('SSH / RDP 配置尚未加载完成'))
     const ids = new Set(state.selectedExportIds)
     const selectedConnections = state.snapshot.connections.filter(
-      connection => ids.has(connection.id) && isSshConnection(connection)
+      connection =>
+        ids.has(connection.id) &&
+        (isSshConnection(connection) || isRdpConnection(connection))
     )
     const groupNames = new Set(
       selectedConnections.map(connection =>
@@ -149,21 +156,28 @@ export function useSshConfigTransfer(opened: MaybeRefOrGetter<boolean>) {
   async function exportSelected(): Promise<boolean> {
     if (state.loading || state.loadingSnapshot) return false
     if (!state.selectedExportIds.length) {
-      toast.error(i18n.global.t('请至少选择一个 SSH 配置'))
+      toast.error(i18n.global.t('请至少选择一个 SSH / RDP 配置'))
       return false
     }
-    if (!state.exportBasicOnly && utf8Length(state.exportPassword) < 10) {
-      toast.error(i18n.global.t('包含密码和私钥时，备份密码至少需要 10 字节'))
+    const passwordBytes = utf8Length(state.exportPassword)
+    if (
+      !state.exportBasicOnly &&
+      (passwordBytes < 10 || passwordBytes > 1024)
+    ) {
+      toast.error(i18n.global.t('备份密码需为 10–1024 字节'))
       return false
     }
 
     state.loading = true
     try {
       const destination = await save({
-        title: i18n.global.t('导出 SSH 配置'),
-        defaultPath: `MiraiHub-ssh-${new Date().toISOString().slice(0, 10)}.json`,
+        title: i18n.global.t('导出 SSH / RDP 配置'),
+        defaultPath: `MiraiHub-ssh-rdp-${new Date().toISOString().slice(0, 10)}.json`,
         filters: [
-          { name: i18n.global.t('MiraiHub SSH 配置'), extensions: ['json'] },
+          {
+            name: i18n.global.t('MiraiHub SSH / RDP 配置'),
+            extensions: ['json'],
+          },
         ],
       })
       if (!destination) return false
@@ -171,7 +185,8 @@ export function useSshConfigTransfer(opened: MaybeRefOrGetter<boolean>) {
       const includeCredentials = !state.exportBasicOnly
       const payload = createConnectionBackup(
         selectedSnapshot(),
-        includeCredentials
+        includeCredentials,
+        'servers'
       )
       await operations.writeSshConfigBackup(
         destination,
@@ -181,7 +196,7 @@ export function useSshConfigTransfer(opened: MaybeRefOrGetter<boolean>) {
       )
       state.exportPassword = ''
       toast.success({
-        title: i18n.global.t('SSH 配置已导出'),
+        title: i18n.global.t('SSH / RDP 配置已导出'),
         description: i18n.global.t('已导出 {value0} 条配置到 {value1}', {
           value0: state.selectedExportIds.length,
           value1: destination,
@@ -217,11 +232,11 @@ export function useSshConfigTransfer(opened: MaybeRefOrGetter<boolean>) {
     const session = visit
     try {
       const path = await open({
-        title: i18n.global.t('选择 SSH 配置文件'),
+        title: i18n.global.t('选择 SSH / RDP 配置文件'),
         directory: false,
         multiple: false,
         filters: [
-          { name: i18n.global.t('SSH 配置备份'), extensions: ['json'] },
+          { name: i18n.global.t('SSH / RDP 配置备份'), extensions: ['json'] },
         ],
       })
       if (session !== visit || typeof path !== 'string') return
@@ -271,7 +286,7 @@ export function useSshConfigTransfer(opened: MaybeRefOrGetter<boolean>) {
   async function importSelected(): Promise<boolean> {
     if (!state.importPreview || state.loading) return false
     if (!state.selectedImportIds.length) {
-      toast.error(i18n.global.t('请至少选择一个 SSH 配置'))
+      toast.error(i18n.global.t('请至少选择一个 SSH / RDP 配置'))
       return false
     }
     state.loading = true
@@ -286,7 +301,7 @@ export function useSshConfigTransfer(opened: MaybeRefOrGetter<boolean>) {
       const skipped = state.selectedImportIds.length - importableIds.length
       if (!importableIds.length) {
         state.importPassword = ''
-        toast.info(i18n.global.t('所选 SSH 配置均已存在，未重复导入'))
+        toast.info(i18n.global.t('所选 SSH / RDP 配置均已存在，未重复导入'))
         return true
       }
       const imported = parseConnectionBackup(
@@ -296,7 +311,8 @@ export function useSshConfigTransfer(opened: MaybeRefOrGetter<boolean>) {
           importableIds,
           state.importCredentials && settings.rememberPasswords,
           state.importStartupCommands
-        )
+        ),
+        'servers'
       )
       const plan = restorePlan(
         current,
@@ -318,7 +334,7 @@ export function useSshConfigTransfer(opened: MaybeRefOrGetter<boolean>) {
       state.importPassword = ''
       state.snapshot = plan.next
       toast.success({
-        title: i18n.global.t('SSH 配置导入完成'),
+        title: i18n.global.t('SSH / RDP 配置导入完成'),
         description: i18n.global.t(
           '新增 {value0} 条，跳过 {value1} 条同 ID 配置。不会自动连接服务器。',
           { value0: added, value1: skipped + planSkipped }

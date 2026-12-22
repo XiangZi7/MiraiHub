@@ -128,14 +128,14 @@ test('selected context stays exact, preserves typed prompts and reaches the mode
   scope.stop()
 })
 
-test('context count, UTF-8 size and content validation reject invalid selections without changing drafts', () => {
+test('terminal repair drafts validate output and attachment limits before adding context', () => {
   const scope = effectScope()
   const draft = scope.run(() => useAgentDraft(async () => true))
   const request = {
     id: 'one',
     source: 'terminal',
-    intent: 'explain',
-    content: '有效选区',
+    intent: 'fix',
+    content: '$ example\ncommand not found',
   }
   for (const content of [' ', 'bad\0text', '文'.repeat(21334)]) {
     assert.equal(draft.addContext({ ...request, content }), false)
@@ -143,6 +143,7 @@ test('context count, UTF-8 size and content validation reject invalid selections
   }
   for (let i = 0; i < 16; i++)
     assert.equal(draft.addContext({ ...request, id: String(i) }), true)
+  assert.equal(draft.attachments.value[0].name, 'Terminal output.txt')
   assert.equal(draft.addContext({ ...request, id: 'overflow' }), false)
   assert.equal(draft.attachments.value.length, 16)
   draft.removeFile('0')

@@ -284,8 +284,8 @@ const entries = {
     '{count} table drafts will be lost when this connection closes.',
   ],
   'ssh.importPreview': [
-    '已识别 {format} 格式，共 {count} 条 SSH 配置',
-    'Detected {format} format with {count} SSH configurations',
+    '已识别 {format} 格式，共 {count} 条连接配置',
+    'Detected {format} format with {count} connection profiles',
   ],
   'batch.selectServers': ['选择服务器（{count}）', 'Select servers ({count})'],
   'batch.processed': [

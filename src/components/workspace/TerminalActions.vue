@@ -43,8 +43,6 @@ const props = defineProps<{
   closable?: boolean
   local?: boolean
   available: boolean
-  /** 是否提供 AI 相关操作（分析选区、自然语言生成命令） */
-  ai?: boolean
 }>()
 const emit = defineEmits<{
   split: []
@@ -53,7 +51,6 @@ const emit = defineEmits<{
   close: []
   reconnect: []
   disconnect: []
-  askAgent: [content: string]
   inlineAi: []
 }>()
 const castInput = useTemplateRef<HTMLInputElement>('castInput')
@@ -104,37 +101,27 @@ const {
   menuX,
   menuY,
 } = toRefs(state)
+// 右键与更多菜单共用操作列表，只有 SSH 终端支持自然语言生成命令。
 const items = computed(() => {
-  const aiItems = props.ai
-    ? [
-        {
-          id: 'ask-agent',
-          label: t('让 AI 分析选区'),
-          icon: 'lucide:sparkles',
-          disabled: !state.hasSelection || props.status !== 'connected',
-        },
-        ...(!props.local
-          ? [
-              {
-                id: 'inline-ai',
-                label: t('用自然语言生成命令'),
-                icon: 'lucide:wand-sparkles',
-                shortcut: 'Ctrl+I',
-                disabled: props.status !== 'connected',
-              },
-            ]
-          : []),
-      ]
-    : []
   return [
-    ...aiItems,
+    ...(!props.local
+      ? [
+          {
+            id: 'inline-ai',
+            label: t('用自然语言生成命令'),
+            icon: 'lucide:wand-sparkles',
+            shortcut: 'Ctrl+I',
+            disabled: props.status !== 'connected',
+          },
+        ]
+      : []),
     {
       id: 'search',
       label: t('搜索终端内容'),
       icon: 'lucide:search',
       shortcut: 'Ctrl+F',
       disabled: !props.terminal,
-      separatorBefore: props.ai,
+      separatorBefore: !props.local,
     },
     {
       id: 'copy',
@@ -294,6 +281,7 @@ watch(
   () => [state.query, state.caseSensitive, state.regex, state.wholeWord],
   () => search(1, true)
 )
+// 绑定当前终端的搜索插件、选区状态和快捷键，切换实例时一并清理。
 watch(
   () => props.terminal,
   (terminal, _previous, onCleanup) => {
@@ -352,7 +340,7 @@ watch(
         return false
       }
       // Ctrl+I 在终端里等同 Tab，只在 AI 可用时接管。
-      if (props.ai && modifier && !event.shiftKey && key === 'i') {
+      if (!props.local && modifier && !event.shiftKey && key === 'i') {
         event.preventDefault()
         if (event.type === 'keydown' && props.status === 'connected')
           emit('inlineAi')
@@ -406,11 +394,7 @@ async function runAction(id: string): Promise<void> {
       terminal.clear()
       search(1, true)
     } else if (id === 'disconnect') emit('disconnect')
-    else if (id === 'ask-agent') {
-      const text = terminal.getSelection()
-      if (text.trim() && props.status === 'connected') emit('askAgent', text)
-      return
-    } else if (id === 'inline-ai') {
+    else if (id === 'inline-ai') {
       emit('inlineAi')
       return
     }

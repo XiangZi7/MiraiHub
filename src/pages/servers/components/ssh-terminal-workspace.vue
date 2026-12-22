@@ -142,19 +142,15 @@ function toggleFiles(): void {
     machineOpen.value = true
   }
 }
-// 把终端内容交给 AI 面板；主会话优先，未连接时退回发起请求的分屏会话
-function askAgent(
-  paneId: string,
-  content: string,
-  intent: 'explain' | 'fix' = 'explain'
-): void {
+// 把失败的命令和输出加入 AI 修复草稿，主会话未连接时使用发起请求的分屏会话。
+function askFix(paneId: string, content: string): void {
   const session = state.sessionId || paneSessions.get(paneId)
   if (!session) return
   state.contextRequest = {
     id: crypto.randomUUID(),
     target: { kind: 'ssh', sessionId: session, database: '' },
     source: 'terminal',
-    intent,
+    intent: 'fix',
     content,
   }
   machineView.value = 'agent'
@@ -293,6 +289,7 @@ defineExpose({
         @reset="distributeEvenly"
       >
         <template #pane="{ pane, index }">
+          <!-- SSH 分屏区：终端面板负责当前会话的交互和命令报错提示。 -->
           <TerminalPanel
             :ref="el => setPanelRef(pane.id, el)"
             :config="config"
@@ -311,7 +308,7 @@ defineExpose({
             @status="
               (status, session) => statusChanged(pane.id, status, session)
             "
-            @ask-agent="(content, intent) => askAgent(pane.id, content, intent)"
+            @ask-fix="askFix(pane.id, $event)"
             @input="broadcastInput(pane.id, $event)"
           >
             <template

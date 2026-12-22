@@ -70,7 +70,7 @@ async function finishImport(): Promise<void> {
     <Transition name="ssh-config-transfer">
       <AppDialog
         v-if="open"
-        :title="t('SSH 配置导入导出')"
+        :title="t('SSH / RDP 配置导入导出')"
         wide
         trap-focus
         @close="closeDialog"
@@ -78,7 +78,7 @@ async function finishImport(): Promise<void> {
         <AppSegmentGroup
           class="ssh-config-transfer-tabs mb-3.5 grid grid-cols-2 gap-0.5 rounded-lg p-0.5"
           role="group"
-          :aria-label="t('SSH 配置导入导出')"
+          :aria-label="t('SSH / RDP 配置导入导出')"
         >
           <button
             type="button"
@@ -128,9 +128,13 @@ async function finishImport(): Promise<void> {
           >
             <AppCheckbox
               v-model="state.exportBasicOnly"
-              :label="t('仅导出基础信息')"
+              :label="t('仅导出基础信息（不加密）')"
               :description="
-                t('不包含密码、私钥文件、私钥路径、密钥口令和启动命令。')
+                state.exportBasicOnly
+                  ? t(
+                      '保留账号和连接设置，不包含登录密码、代理密码、私钥文件及路径、私钥口令和启动命令。'
+                    )
+                  : ''
               "
               :disabled="state.loading"
             />
@@ -146,7 +150,7 @@ async function finishImport(): Promise<void> {
                 />
                 {{
                   t(
-                    '完整备份会读取所选连接使用的私钥并加密保存，恢复时需要同一密码。'
+                    '完整备份会加密保存所选连接的账号、已保存的密码、SSH 代理设置、关联的私钥文件及口令和启动命令。恢复时需要相同的备份密码。'
                   )
                 }}
               </p>
@@ -154,6 +158,7 @@ async function finishImport(): Promise<void> {
                 v-model="state.exportPassword"
                 type="password"
                 autocomplete="new-password"
+                required
                 :label="t('备份密码')"
                 :placeholder="t('至少 10 字节')"
                 :disabled="state.loading"
@@ -305,7 +310,9 @@ async function finishImport(): Promise<void> {
                 :label="t('导入密码和私钥')"
                 :description="
                   canImportCredentials
-                    ? t('旧版备份中的内嵌私钥将保存到本机 ~/.ssh。')
+                    ? t(
+                        '内嵌私钥将保存到本机 ~/.ssh，RDP 密码将为当前系统用户重新加密。'
+                      )
                     : t('当前已关闭“记住密码”，因此敏感凭据不会导入。')
                 "
                 :disabled="state.loading || !canImportCredentials"
@@ -338,7 +345,7 @@ async function finishImport(): Promise<void> {
             v-else
             compact
             icon="lucide:file-input"
-            :title="t('选择 SSH 配置备份')"
+            :title="t('选择 SSH / RDP 配置备份')"
             :description="t('选择后自动识别文件，确认导入前可预览并勾选连接。')"
           />
         </div>
