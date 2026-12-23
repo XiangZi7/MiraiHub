@@ -16,7 +16,10 @@ const boundary = dataModule(`
 const { mock } = await import(boundary)
 const menu = dataModule(`
   import {h} from ${vue};
-  export default {props:['open','items'],emits:['select','close'],setup:(props,{emit})=>()=>props.open?h('div',{role:'menu',items:props.items},props.items.map(item=>h('button',{'data-action':item.id,disabled:item.disabled,checked:item.checked,onClick:()=>{if(!item.disabled){emit('select',item.id);emit('close')}}},item.label))):null};
+  export default {props:['open','items'],emits:['select','close'],setup:(props,{emit,slots})=>()=>props.open?h('div',{role:'menu',items:props.items},[
+    slots.tools?.(),
+    ...props.items.map(item=>h('button',{'data-action':item.id,disabled:item.disabled,checked:item.checked,onClick:()=>{if(!item.disabled){emit('select',item.id);emit('close')}}},item.label))
+  ]):null};
 `)
 const replay = dataModule(
   `import {h} from ${vue}; export default {props:['cast'],setup:props=>()=>h('div',{'data-replay':true,cast:props.cast})};`
@@ -202,6 +205,24 @@ async function select(root, id) {
   button.props.onClick()
   await flush()
 }
+
+test('Twilight keeps saved commands on the SSH toolbar when other tools move into More', async t => {
+  const { skinRuntime } = await load('src/utils/skin-state.ts')
+  const previous = skinRuntime.layout
+  skinRuntime.layout = 'twilight'
+  t.after(() => {
+    skinRuntime.layout = previous
+  })
+  const { root } = fixture(t)
+  const menu = await openMore(root)
+  const toolbar = all(root).find(el => el.props.role === 'group')
+  assert.ok(all(menu).some(el => el.props.class === 'terminal-tools'))
+  const commands = all(root).filter(
+    el => el.props.class === 'terminal-command-action'
+  )
+  assert.equal(commands.length, 1)
+  assert.equal(commands[0].parent, toolbar)
+})
 
 test('SSH recording and replay import are available only from More', async t => {
   const { root, term } = fixture(t)

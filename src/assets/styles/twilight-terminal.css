@@ -232,8 +232,7 @@
   }
 
   .terminal-actions > .icon-btn,
-  .terminal-tools .icon-btn,
-  .terminal-tools .command-trigger {
+  .terminal-tools .icon-btn {
     width: 28px;
     height: 28px;
     padding: 0;
@@ -360,8 +359,7 @@
       gap: 4px;
       padding-inline: 6px;
     }
-    .terminal-actions .icon-btn,
-    .terminal-actions .command-trigger {
+    .terminal-actions .icon-btn {
       width: 22px;
     }
     .terminal-mount {

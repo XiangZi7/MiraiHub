@@ -229,8 +229,9 @@ useEventListener(window, 'resize', () => {
   <button
     ref="trigger"
     type="button"
-    class="command-trigger"
+    class="command-trigger icon-btn"
     :title="t('常用指令')"
+    :aria-label="t('常用指令')"
     :aria-expanded="open"
     aria-haspopup="dialog"
     @click="toggle"
@@ -484,21 +485,23 @@ useEventListener(window, 'resize', () => {
 </template>
 
 <style scoped>
-.command-trigger {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  padding: 4px 7px;
-  border-radius: 5px;
-  font-size: 10px;
-  color: var(--color-txt-3);
-}
-.command-trigger:hover,
 .command-trigger[aria-expanded='true'] {
   background: var(--color-hover);
   color: var(--color-txt);
 }
+.terminal-command-menu,
+.command-drag-preview {
+  /* 暮光的面板色是半透明白，取浮层色绘制实底，避免 WebView2 重新采样终端。 */
+  background-color: var(--color-canvas);
+  @supports (color: rgb(from white r g b / 1)) {
+    background-color: rgb(
+      from var(--mat-elevated, var(--color-panel)) r g b / 1
+    );
+  }
+}
 .terminal-command-menu {
+  /* 命令正文、搜索占位和操作提示都需要在实色底上可读。 */
+  --color-txt-4: color-mix(in srgb, var(--color-txt-2) 85%, var(--color-txt));
   position: fixed;
   z-index: 100;
   display: flex;
@@ -506,9 +509,6 @@ useEventListener(window, 'resize', () => {
   border: 1px solid var(--color-line-strong);
   border-radius: 8px;
   box-shadow: var(--shadow-pop);
-  /* 直接绘制面板底色，避免 WebView2 动画首帧重新采样后方终端和工具栏。 */
-  background-color: var(--color-canvas);
-  background-color: oklch(from var(--color-panel) l c h / 1);
   outline: none;
   overflow: hidden;
 }
@@ -551,7 +551,6 @@ useEventListener(window, 'resize', () => {
 }
 .command-drag-preview {
   border-color: var(--color-accent);
-  background: var(--color-panel);
   pointer-events: none;
 }
 .command-insert:disabled {

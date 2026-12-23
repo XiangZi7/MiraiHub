@@ -451,19 +451,19 @@ function insertCommand(command: string): void {
     role="group"
     :aria-label="t('终端操作')"
   >
+    <div
+      v-if="!local"
+      class="terminal-command-action"
+    >
+      <TerminalCommandMenu
+        :connected="status === 'connected' && Boolean(terminal)"
+        @insert="insertCommand"
+      />
+    </div>
     <Teleport
       :to="toolsTarget ?? 'body'"
       :disabled="!compactTools || !toolsTarget"
     >
-      <div
-        v-if="!local"
-        class="terminal-command-action"
-      >
-        <TerminalCommandMenu
-          :connected="status === 'connected' && Boolean(terminal)"
-          @insert="insertCommand"
-        />
-      </div>
       <IconButton
         v-if="!local"
         icon="lucide:rows-2"
