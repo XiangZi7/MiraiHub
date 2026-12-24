@@ -86,7 +86,7 @@ onMounted(() => {
 
 <template>
   <section
-    class="border-line-strong bg-panel shadow-pop pop-in absolute top-2 right-3 left-3 z-20 flex max-h-[85%] flex-col gap-2 rounded-lg border p-2 font-sans"
+    class="floating-surface border-line-strong bg-panel shadow-pop pop-in absolute top-2 right-3 left-3 z-20 flex max-h-[85%] flex-col gap-2 rounded-lg border p-2 font-sans"
     :aria-label="title"
     @keydown.esc.stop.prevent="close"
   >

@@ -791,7 +791,7 @@ defineExpose({
       >
         <div
           v-if="fixVisible && !inlineAiOpen"
-          class="border-accent bg-panel absolute right-4 bottom-3 z-20 flex items-center overflow-hidden rounded-full border text-[11px] shadow-[0_3px_12px_#0003]"
+          class="floating-surface border-accent bg-panel absolute right-4 bottom-3 z-20 flex items-center overflow-hidden rounded-full border text-[11px] shadow-[0_3px_12px_#0003]"
         >
           <button
             type="button"

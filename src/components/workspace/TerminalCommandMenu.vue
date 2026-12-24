@@ -13,12 +13,14 @@ import { storeToRefs } from 'pinia'
 import { onClickOutside, useEventListener } from '@vueuse/core'
 import AppIcon from '@/components/ui/AppIcon.vue'
 import AppInput from '@/components/ui/AppInput.vue'
+import AppMenuSurface from '@/components/ui/AppMenuSurface.vue'
 import IconButton from '@/components/ui/IconButton.vue'
 import AppButton from '@/components/ui/AppButton.vue'
 import TerminalCommandEditor from '@/components/workspace/TerminalCommandEditor.vue'
 import TerminalSnippetDialog from '@/components/workspace/terminal-snippet-dialog.vue'
 import BatchOperationDialog from '@/components/operations/BatchOperationDialog.vue'
 import { snippetVariables } from '@/utils/terminal-snippets'
+import { skinRuntime } from '@/utils/skin-state'
 import { toast } from '@/composables/useToast'
 import { useTerminalCommandsStore } from '@/stores/terminal-commands'
 import { terminalCommandLabel } from '@/constants/terminal-commands'
@@ -270,6 +272,7 @@ useEventListener(window, 'resize', () => {
         tabindex="-1"
         @keydown.esc.prevent.stop="escape"
       >
+        <AppMenuSurface v-if="skinRuntime.layout === 'twilight'" />
         <header
           class="border-line-soft flex shrink-0 items-center gap-2 border-b px-3 py-2"
         >
@@ -491,7 +494,7 @@ useEventListener(window, 'resize', () => {
 }
 .terminal-command-menu,
 .command-drag-preview {
-  /* 暮光的面板色是半透明白，取浮层色绘制实底，避免 WebView2 重新采样终端。 */
+  /* 普通皮肤保留原有实底，暮光的菜单玻璃由 AppMenuSurface 单独绘制。 */
   background-color: var(--color-canvas);
   @supports (color: rgb(from white r g b / 1)) {
     background-color: rgb(
@@ -500,7 +503,7 @@ useEventListener(window, 'resize', () => {
   }
 }
 .terminal-command-menu {
-  /* 命令正文、搜索占位和操作提示都需要在实色底上可读。 */
+  /* 命令正文、搜索占位和操作提示共用可读的次级文字色。 */
   --color-txt-4: color-mix(in srgb, var(--color-txt-2) 85%, var(--color-txt));
   position: fixed;
   z-index: 100;

@@ -592,6 +592,16 @@
     }
   }
 
+  /* 设计器和辅助表格也使用表头材质，不放大侧栏、卡片的白色叠层。 */
+  .database-glass-header > tr > th,
+  thead.sticky:is(.bg-panel, .bg-pane, .bg-card) {
+    background-color: var(--mat-header);
+  }
+
+  thead.sticky:is(.bg-panel, .bg-pane, .bg-card) {
+    color: var(--label-2);
+  }
+
   /* 表头吸附在滚动区内，选区与行状态沿用现有交互。 */
   .database-grid,
   .docker-container-list {
@@ -619,17 +629,16 @@
       padding-block: 0;
       border: 0;
       box-shadow: inset 0 -1px 0 var(--sep-strong);
-      background-color: var(--mat-header);
       font-weight: 600;
     }
   }
 
   &:is(.material-solid, .reduce-motion)
-    :is(.database-grid, .docker-container-list)
-    thead
-    th {
-    background-color: var(--color-canvas);
-    background-color: oklch(from var(--mat-header) l c h);
+    :is(
+      .database-glass-header > tr > th,
+      thead.sticky:is(.bg-panel, .bg-pane, .bg-card)
+    ) {
+    background: linear-gradient(var(--mat-header) 0 0), var(--color-canvas);
   }
 
   .database-grid {
@@ -996,6 +1005,7 @@
   backdrop-filter: none;
 }
 /* prettier-ignore */
-:root[data-skin-layout=twilight]:not(.material-solid, .reduce-motion) :is(.database-grid, .docker-container-list) .database-glass-header--sticky {
+:root[data-skin-layout=twilight]:not(.material-solid, .reduce-motion) :is(.database-grid, .docker-container-list) .database-glass-header--sticky,
+:root[data-skin-layout=twilight]:not(.material-solid, .reduce-motion) thead.sticky:is(.bg-panel, .bg-pane, .bg-card) {
   backdrop-filter: blur(18px) saturate(180%);
 }

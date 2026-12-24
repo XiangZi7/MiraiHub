@@ -810,6 +810,32 @@
     box-shadow: var(--shadow-pop);
   }
 
+  /* 浮层延续窗口的色调，边缘高光和强调色随皮肤切换。 */
+  --twilight-popover:
+    linear-gradient(180deg, var(--glass-highlight), transparent 30%),
+    linear-gradient(
+      145deg,
+      color-mix(in srgb, var(--accent) 12%, transparent),
+      transparent 60%
+    ),
+    color-mix(in srgb, var(--mat-window) 62%, var(--mat-elevated));
+  --twilight-popover-rim:
+    inset 0 0 0 1px var(--rim-mid), inset 0 1px var(--rim-top),
+    inset 0 -1px var(--rim-end);
+  --twilight-popover-shadow: var(--twilight-popover-rim), var(--shadow-pop);
+  --twilight-popover-filter: blur(28px) saturate(190%);
+  --twilight-drag-filter: blur(12px) saturate(165%);
+  --twilight-drag-bg: var(--mat-elevated);
+
+  /* 关闭采样时，用画布补齐半透明材质，避免终端文字透过浮层。 */
+  &:is(.material-solid, .reduce-motion) {
+    --twilight-popover:
+      linear-gradient(var(--mat-elevated) 0 0), var(--color-canvas);
+    --twilight-popover-filter: none;
+    --twilight-drag-filter: none;
+    --twilight-drag-bg: var(--twilight-popover);
+  }
+
   .palette-backdrop {
     background: rgb(0 0 0 / 20%);
 
@@ -879,5 +905,26 @@
 /* prettier-ignore */
 :root[data-skin-layout=twilight].reduce-motion .overlay-surface,
 :root[data-skin-layout=twilight].material-solid .overlay-surface {
+  background: var(--twilight-popover);
+  backdrop-filter: none;
+}
+
+/* 拖动预览每帧改变位置，降低采样半径。菜单另由 AppMenuSurface 处理透明 WebView。 */
+/* prettier-ignore */
+:root[data-skin-layout=twilight] :is(.floating-surface, .metrics-details, .path-suggestions, .ai-model-menu, .markdown-feedback) {
+  background: var(--twilight-popover);
+  box-shadow: var(--twilight-popover-shadow);
+  backdrop-filter: var(--twilight-popover-filter);
+}
+/* prettier-ignore */
+:root[data-skin-layout=twilight] :is(.tab-drag-ghost, .connection-drag-ghost, .designer-drag-ghost, .command-drag-preview, .file-drag-preview, .split-drop-hint) {
+  background: var(--twilight-drag-bg);
+  border-radius: 9px;
+  box-shadow: var(--twilight-popover-shadow);
+  backdrop-filter: var(--twilight-drag-filter);
+}
+/* prettier-ignore */
+:root[data-skin-layout=twilight]:is(.material-solid, .reduce-motion) .app-menu-backdrop {
+  background: var(--twilight-popover);
   backdrop-filter: none;
 }

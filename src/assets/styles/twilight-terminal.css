@@ -56,12 +56,8 @@
       max-width: 424px;
       border: 0;
       border-radius: 16px;
-      background: var(--mat-elevated);
-      box-shadow:
-        inset 0 0 0 1px var(--rim-mid),
-        inset 0 1px var(--rim-top),
-        inset 0 -1px var(--rim-end),
-        var(--shadow-pop);
+      background: var(--twilight-popover);
+      box-shadow: var(--twilight-popover-shadow);
     }
 
     .overlay-surface > header {
@@ -138,22 +134,6 @@
         background: color-mix(in srgb, var(--sys-red) 12%, transparent);
       }
     }
-  }
-
-  /* 使用主题的玻璃强度和强调色。纯色、低动态模式不采样终端原文。 */
-  &:not(.material-solid, .reduce-motion) .ssh-mcp-dialog .overlay-surface {
-    background:
-      linear-gradient(180deg, var(--glass-highlight), transparent 30%),
-      linear-gradient(
-        145deg,
-        color-mix(in srgb, var(--accent) 10%, transparent),
-        transparent 60%
-      ),
-      color-mix(in srgb, var(--mat-window) 62%, var(--mat-elevated));
-  }
-
-  &:is(.material-solid, .reduce-motion) .ssh-mcp-dialog .overlay-surface {
-    background: oklch(from var(--mat-elevated) l c h);
   }
 
   .terminal-header > [role='status'] {
@@ -297,9 +277,113 @@
     }
   }
 
-  .metrics-details,
-  .path-suggestions {
-    background: var(--mat-elevated);
+  .command-trigger[aria-expanded='true'] {
+    background: var(--fill-2);
+    color: var(--accent);
+  }
+
+  /* 玻璃层留在列表外，滚动和拖动时不移动背景。 */
+  .terminal-command-menu {
+    isolation: isolate;
+    border: 0;
+    border-radius: 15px;
+    background: transparent;
+    box-shadow: var(--shadow-pop);
+
+    .app-menu-backdrop {
+      border-radius: inherit;
+      background: var(--twilight-popover);
+      box-shadow: var(--twilight-popover-rim);
+    }
+
+    > header {
+      padding: 10px 9px 4px 14px;
+      border: 0;
+
+      h3 {
+        font-size: 13px;
+        font-weight: 600;
+      }
+
+      .btn {
+        background: transparent;
+        border-color: transparent;
+        box-shadow: none;
+        color: var(--label-2);
+
+        &:hover {
+          background: var(--fill-2);
+          color: var(--label);
+        }
+
+        &[aria-pressed='true'] {
+          background: var(--fill-2);
+          color: var(--accent);
+        }
+      }
+    }
+
+    .app-input {
+      background: var(--fill-1);
+      border-radius: 8px;
+
+      &:not(:focus) {
+        border-color: var(--sep);
+      }
+    }
+
+    .command-row {
+      border-radius: 8px;
+      padding-right: 4px;
+
+      &:is(:hover, :focus-within) {
+        background: var(--fill-2);
+      }
+    }
+
+    .command-insert {
+      padding: 6px 4px;
+      font-size: 12px;
+      font-weight: 500;
+      line-height: 16px;
+
+      code {
+        font-size: 11px;
+        font-weight: 400;
+        line-height: 16px;
+      }
+    }
+
+    .command-drag-handle {
+      color: var(--label-3);
+      &:hover {
+        color: var(--label);
+      }
+    }
+
+    > footer {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      padding: 10px 12px;
+      background: var(--row-alt);
+
+      .btn {
+        color: color-mix(in srgb, var(--accent) 55%, var(--label));
+        background: color-mix(in srgb, var(--accent) 15%, var(--fill-1));
+        border-color: transparent;
+        box-shadow: none;
+      }
+
+      .btn:hover {
+        background: color-mix(in srgb, var(--accent) 24%, var(--fill-2));
+      }
+
+      p {
+        font-size: 11px;
+      }
+    }
   }
 
   .terminal-metrics {

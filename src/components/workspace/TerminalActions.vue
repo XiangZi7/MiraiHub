@@ -535,7 +535,7 @@ function insertCommand(command: string): void {
     />
     <div
       v-if="searchOpen"
-      class="border-line panel-fade-in focus-within:border-violet/65 focus-within:ring-violet/20 absolute top-full right-0 z-30 mt-2 flex w-[min(21rem,calc(100cqw-16px))] flex-wrap items-center gap-1 rounded-lg border bg-[var(--color-canvas)] p-2 shadow-lg focus-within:ring-2"
+      class="floating-surface border-line panel-fade-in focus-within:border-violet/65 focus-within:ring-violet/20 absolute top-full right-0 z-30 mt-2 flex w-[min(21rem,calc(100cqw-16px))] flex-wrap items-center gap-1 rounded-lg border bg-[var(--color-canvas)] p-2 shadow-lg focus-within:ring-2"
       role="search"
       @keydown.esc.stop="closeSearch"
     >

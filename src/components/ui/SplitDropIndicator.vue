@@ -66,7 +66,7 @@ const area = computed(() => {
     aria-live="polite"
   >
     <span
-      class="border-violet/55 bg-panel text-txt shadow-pop flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px]"
+      class="split-drop-hint border-violet/55 bg-panel text-txt shadow-pop flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px]"
     >
       <AppIcon
         :name="hint.icon"

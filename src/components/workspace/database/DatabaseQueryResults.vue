@@ -606,7 +606,7 @@ async function copyResult(): Promise<void> {
       <Transition name="fade">
         <div
           v-if="loading && elapsed >= 300"
-          class="border-line-strong bg-panel/92 shadow-pop absolute top-2 right-3 z-30 flex items-center gap-2 rounded-md border px-2 py-1 text-[11px] backdrop-blur"
+          class="floating-surface border-line-strong bg-panel/92 shadow-pop absolute top-2 right-3 z-30 flex items-center gap-2 rounded-md border px-2 py-1 text-[11px] backdrop-blur"
           aria-live="polite"
         >
           <AppIcon

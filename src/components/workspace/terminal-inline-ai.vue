@@ -139,7 +139,7 @@ function submit(): void {
   >
     <div
       v-if="open"
-      class="glass border-line absolute inset-x-3 bottom-3 z-30 flex flex-col gap-2 rounded-lg border p-2 shadow-lg"
+      class="floating-surface glass border-line absolute inset-x-3 bottom-3 z-30 flex flex-col gap-2 rounded-lg border p-2 shadow-lg"
       @keydown.esc.stop.prevent="close"
     >
       <div class="flex items-center gap-2">

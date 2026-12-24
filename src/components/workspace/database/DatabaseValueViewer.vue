@@ -579,7 +579,7 @@ const lengthLabel = computed(() => {
         :aria-label="t('字段备注')"
         tabindex="0"
         autofocus
-        class="scroll-thin border-line-strong bg-panel text-txt-2 shadow-pop fixed inset-auto m-0 max-w-[calc(100vw-16px)] overflow-auto rounded-lg border px-3 py-2.5 text-xs leading-relaxed wrap-anywhere whitespace-pre-wrap select-text"
+        class="floating-surface scroll-thin border-line-strong bg-panel text-txt-2 shadow-pop fixed inset-auto m-0 max-w-[calc(100vw-16px)] overflow-auto rounded-lg border px-3 py-2.5 text-xs leading-relaxed wrap-anywhere whitespace-pre-wrap select-text"
         :style="columnCommentPosition"
       >
         {{ columnComment }}

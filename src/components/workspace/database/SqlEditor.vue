@@ -1031,7 +1031,7 @@ defineExpose({ runnableSql, revealRange, startAiFix })
     >
       <div
         ref="autocomplete"
-        class="border-line-strong bg-panel/96 shadow-pop scroll-thin fixed z-80 max-h-40 w-52 overflow-y-auto rounded-lg border p-1 font-mono backdrop-blur-xl"
+        class="floating-surface border-line-strong bg-panel/96 shadow-pop scroll-thin fixed z-80 max-h-40 w-52 overflow-y-auto rounded-lg border p-1 font-mono backdrop-blur-xl"
         :style="autocompleteStyle"
         role="listbox"
       >

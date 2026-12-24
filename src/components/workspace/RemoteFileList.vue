@@ -509,7 +509,7 @@ defineExpose({ focus, reveal })
   <Teleport to="body">
     <div
       v-if="transferDrag.preview.visible"
-      class="bg-panel border-line text-txt pointer-events-none fixed z-100 flex max-w-64 items-center gap-2 rounded-lg border px-3 py-2 text-xs shadow-xl"
+      class="file-drag-preview bg-panel border-line text-txt pointer-events-none fixed z-100 flex max-w-64 items-center gap-2 rounded-lg border px-3 py-2 text-xs shadow-xl"
       :style="{
         left: `${transferDrag.preview.x}px`,
         top: `${transferDrag.preview.y}px`,

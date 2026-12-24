@@ -62,6 +62,42 @@ for (const file of [
   })
 }
 
+test('暮光常用指令的玻璃层和数据库表头在生产压缩后保留各自的材质', async () => {
+  const menu = parse(
+    readFileSync(
+      new URL(
+        '../src/components/workspace/TerminalCommandMenu.vue',
+        import.meta.url
+      ),
+      'utf8'
+    )
+  ).descriptor
+  assert.match(menu.template.content, /<AppMenuSurface\b/)
+
+  const path = fileURLToPath(
+    new URL('../src/assets/styles/main.css', import.meta.url)
+  )
+  const result = await compile(readFileSync(path, 'utf8'), {
+    base: dirname(path),
+    onDependency() {},
+  })
+  const css = postcss.parse(productionCss(result.build([])))
+  const surfaces = new Map()
+  css.walkDecls(/^background(-color)?$/, declaration => {
+    const selector = declaration.parent.selector
+    if (!selector?.includes('[data-skin-layout=twilight]')) return
+    if (selector.endsWith('.terminal-command-menu .app-menu-backdrop'))
+      surfaces.set('menu', declaration.value)
+    if (
+      selector.includes('.database-glass-header>tr>th') &&
+      !selector.includes('reduce-motion')
+    )
+      surfaces.set('header', declaration.value)
+  })
+  assert.equal(surfaces.get('menu'), 'var(--twilight-popover)')
+  assert.equal(surfaces.get('header'), 'var(--mat-header)')
+})
+
 test('SSH 与本地终端共用透明底色，生产压缩后仍覆盖 xterm 的黑底', async () => {
   for (const file of [
     'src/components/workspace/TerminalPanel.vue',

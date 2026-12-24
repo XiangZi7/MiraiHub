@@ -721,8 +721,8 @@ onMounted(async () => {
 </template>
 
 <style scoped>
-/* 卡片采用皮肤的实色表面，让表单控件原有的面板底色在明暗模式下都清晰可见。 */
+/* 暮光的分组底色需要透出面板，其他皮肤沿用实色卡片。 */
 .card {
-  background-color: oklch(from var(--color-card) l c h / 1);
+  background-color: var(--group-bg, oklch(from var(--color-card) l c h / 1));
 }
 </style>

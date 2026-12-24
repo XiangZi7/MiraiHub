@@ -73,6 +73,7 @@
         async (command, args) => {
           if (command === 'db_table_detail')
             return { ...detail, primaryKey: state.hasPrimaryKey ? ['id'] : [] }
+          if (command === 'db_referencing_keys') return []
           if (command === 'db_fetch_rows')
             return {
               columns: detail.columns.map(({ name, dataType }) => ({
